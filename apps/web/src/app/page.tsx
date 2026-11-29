@@ -32,7 +32,7 @@ export default function Home() {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4">
       <div className="glass animate-rise flex flex-col items-center gap-4 px-12 py-10 text-center" role="status" aria-live="polite">
-        <p className="text-3xl font-semibold tracking-[0.35em]"><BrandName /><//p>
+        <p className="text-3xl font-semibold tracking-[0.35em]"><BrandName /></p>
         {state === "loading" ? (
           <>
             <div
