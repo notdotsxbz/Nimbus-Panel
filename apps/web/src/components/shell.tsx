@@ -1,4 +1,5 @@
 "use client";
+import { BrandName } from "@/components/branding";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -82,7 +83,7 @@ export function Shell({
   const sidebar = (
     <nav aria-label="Primary" className="flex h-full flex-col gap-6 overflow-y-auto p-5">
       <Link href="/" className="px-2 text-lg font-semibold tracking-[0.3em]">
-        NIMBUS
+        <BrandName />
       </Link>
       {sections.map((section) => (
         <div key={section.title}>
