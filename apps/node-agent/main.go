@@ -123,6 +123,7 @@ func heartbeatLoop(cfg *Config, client *http.Client) {
 		if err == nil {
 			payload, _ := json.Marshal(hb)
 			req, _ := http.NewRequest(http.MethodPut, cfg.APIURL+"/api/v1/nodes/agent/heartbeat", bytesReader(payload))
+			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("x-nimbus-node", cfg.NodeID)
 			req.Header.Set("authorization", "Bearer "+cfg.AgentToken)
 			if resp, err := client.Do(req); err == nil {
