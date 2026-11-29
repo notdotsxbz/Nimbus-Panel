@@ -233,6 +233,9 @@ export class AppearanceService implements OnModuleInit {
       defaultAnimationPreset: s.defaultAnimationPreset,
       animationsEnabled: s.animationsEnabled,
       backgroundImageData: s.backgroundImageData ?? null,
+      panelName: s.panelName ?? "NIMBUS",
+      logoUrl: s.logoUrl ?? "",
+      fontFamily: s.fontFamily ?? "system",
     };
   }
 
@@ -241,6 +244,23 @@ export class AppearanceService implements OnModuleInit {
     const num = (v: unknown, min: number, max: number) =>
       typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined;
 
+    if (dto.panelName !== undefined) {
+      if (typeof dto.panelName !== "string" || !dto.panelName.trim() || dto.panelName.trim().length > 48) throw new BadRequestException("Panel name must contain 1–48 characters");
+      settings.panelName = dto.panelName.trim();
+    }
+    if (dto.logoUrl !== undefined) {
+      if (typeof dto.logoUrl !== "string" || dto.logoUrl.length > 2048) throw new BadRequestException("Invalid logo URL");
+      const value = dto.logoUrl.trim();
+      if (value) {
+        try { const url = new URL(value); if (url.protocol !== "https:" || url.username || url.password) throw new Error("invalid"); }
+        catch { throw new BadRequestException("Logo must be an HTTPS image URL"); }
+      }
+      settings.logoUrl = value;
+    }
+    if (dto.fontFamily !== undefined) {
+      if (typeof dto.fontFamily !== "string" || !["system", "arial", "verdana", "georgia", "trebuchet", "mono"].includes(dto.fontFamily)) throw new BadRequestException("Unsupported website font");
+      settings.fontFamily = dto.fontFamily;
+    }
     if (dto.backgroundImageData !== undefined) {
       const image = typeof dto.backgroundImageData === "string" ? dto.backgroundImageData.trim() : "";
       const isDataImage = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(image);
