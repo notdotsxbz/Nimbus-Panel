@@ -70,6 +70,19 @@ func (s *AgentServer) servicePath(serviceID string) (string, error) {
 	return dir, nil
 }
 
+// Store bounded startup output locally before cleanup, outside customer data.
+// Never send raw logs in API errors because application logs may contain secrets.
+func (s *AgentServer) captureInstallDiagnostics(serviceID, container string) {
+	output, _ := docker("logs", "--tail", "100", container)
+	if len(output) > 32768 { output = output[len(output)-32768:] }
+	dir := filepath.Join(s.cfg.DataDir, "install-diagnostics")
+	if os.MkdirAll(dir, 0700) != nil { return }
+	file, err := os.CreateTemp(dir, serviceID+"-*.log")
+	if err != nil { return }
+	_, _ = file.WriteString(output)
+	_ = file.Close()
+}
+
 func hasContainerEnvironment(entries []string, key, value string) bool {
 	for _, entry := range entries {
 		if entry == key+"="+value { return true }
@@ -153,7 +166,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		args := []string{"run", "-d", "--name", "nimbus-" + serviceID,
 			"--memory", fmt.Sprintf("%dm", req.RAMMb),
 			"--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0),
-			"--restart", "unless-stopped",
+			"--restart", "no",
 			"--security-opt", "no-new-privileges",
 			"-v", dir + ":/data",
 			"-w", "/data"}
@@ -170,7 +183,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	inspectJSON, inspectErr := docker("inspect", "nimbus-"+serviceID)
 	var inspected []inspectResult
 	if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
-	for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status == "starting" && attempt < 120; attempt++ {
+	for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && attempt < 120; attempt++ {
 		time.Sleep(2 * time.Second)
 		inspectJSON, inspectErr = docker("inspect", "nimbus-"+serviceID)
 		inspected = nil
@@ -181,13 +194,15 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
         if len(inspected) > 0 {
             if !inspected[0].State.Running { reason = "container stopped during startup; check container logs and memory allocation" } else if inspected[0].State.Health != nil { reason = "container health check did not become healthy: " + inspected[0].State.Health.Status }
         }
-        _, _ = docker("rm", "-f", "nimbus-"+serviceID)
+        s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID)
+		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
         http.Error(w, reason, http.StatusBadGateway)
 		return
 	}
 	environmentVerified := true
 	for key, value := range req.Env { if !hasContainerEnvironment(inspected[0].Config.Env, key, value) { environmentVerified = false; break } }
 	if !environmentVerified {
+		s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID)
 		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
 		http.Error(w, "new container environment verification failed", http.StatusBadGateway)
 		return
@@ -207,8 +222,25 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !versionVerified {
+		s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID)
 		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
 		http.Error(w, "new container failed application version verification", http.StatusBadGateway)
+		return
+	}
+	// Do not report success for a container that exited during version verification.
+	finalJSON, finalErr := docker("inspect", "nimbus-"+serviceID)
+	inspected = nil
+	if finalErr == nil { finalErr = json.Unmarshal([]byte(finalJSON), &inspected) }
+	if finalErr != nil || len(inspected) == 0 || !inspected[0].State.Running || (inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy") {
+		s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID)
+		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
+		http.Error(w, "container stopped during startup; check container logs and memory allocation", http.StatusBadGateway)
+		return
+	}
+	if _, err := docker("update", "--restart", "unless-stopped", "nimbus-"+serviceID); err != nil {
+		s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID)
+		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
+		http.Error(w, "container restart policy could not be configured", http.StatusBadGateway)
 		return
 	}
 	healthStatus := "not-configured"
@@ -270,6 +302,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		if _, err := docker("stop", "--time", "30", oldName); err != nil { http.Error(w, "could not stop existing container: "+err.Error(), http.StatusBadGateway); return }
 		if _, err := docker("rename", oldName, previousName); err != nil { _, _ = docker("start", oldName); http.Error(w, "could not stage existing container: "+err.Error(), http.StatusBadGateway); return }
 		rollback := func() error {
+			s.captureInstallDiagnostics(serviceID, oldName)
 			_, _ = docker("rm", "-f", oldName)
 			if _, err := docker("rename", previousName, oldName); err != nil { return err }
 			if _, err := docker("start", oldName); err != nil { return err }
@@ -285,7 +318,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		var inspected []inspectResult
 		if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
 		// If the image defines a Docker health check, wait up to 60 seconds for it.
-		for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status == "starting" && attempt < 30; attempt++ {
+		for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && attempt < 120; attempt++ {
 			time.Sleep(2 * time.Second)
 			inspectJSON, inspectErr = docker("inspect", oldName)
 			inspected = nil
@@ -305,7 +338,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 		versionVerified := req.VersionProbe == ""
 		if req.VersionProbe == "minecraft-log" {
-			for attempt := 0; attempt < 30; attempt++ {
+			for attempt := 0; attempt < 120; attempt++ {
 				logs, logErr := docker("logs", "--tail", "500", oldName)
 				if logErr == nil && minecraftLogHasVersion(logs, req.ExpectedVersion) { versionVerified = true; break }
 				time.Sleep(2 * time.Second)
