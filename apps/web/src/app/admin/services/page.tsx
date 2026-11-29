@@ -211,6 +211,17 @@ export default function AdminServices() {
     finally { setWorkingId(null); }
   };
 
+  const retryInstall = async (service: ServiceRow) => {
+    if (!window.confirm("Retry this failed installation without replacing an existing container?")) return;
+    setWorkingId(service._id);
+    try {
+      const result = await api.post<ServiceRow>(`/services/${service._id}/retry-install`, {});
+      const failure = [...(result.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok);
+      show(result.status === "online" ? "Installation verified" : failure?.detail ?? "Installation failed", result.status === "online" ? "ok" : "err");
+    } catch (err) { show(err instanceof Error ? err.message : "Retry failed", "err"); }
+    finally { await load(); setWorkingId(null); }
+  };
+
   const visibleServices = services.filter(service => {
     const ownerId = typeof service.ownerId === "object" ? service.ownerId?._id : service.ownerId;
     const owner = typeof service.ownerId === "object" ? service.ownerId?.username : users.find(user => user._id === ownerId)?.username;
@@ -262,7 +273,7 @@ export default function AdminServices() {
                 </td>
                 <td className="px-5 py-3"><StatusBadge status={s.status} /></td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>Delete</button>{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>Delete</button>{s.status === "error" && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (
