@@ -27,7 +27,7 @@ export function RocketLoadingScreen() {
         </svg>
         <div className="nimbus-rocket-smoke" />
       </div>
-      <div className="nimbus-rocket-brand"><BrandName /><//div>
+      <div className="nimbus-rocket-brand"><BrandName /></div>
       <div className="nimbus-rocket-powered">Powered by <strong>ASTREVONE</strong></div>
       <span className="sr-only">Loading</span>
     </div>
