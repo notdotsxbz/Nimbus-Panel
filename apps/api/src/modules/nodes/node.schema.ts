@@ -6,6 +6,7 @@ import type { NodeHeartbeat } from "@nimbus/shared";
 export class Node {
   @Prop({ required: true, unique: true }) name!: string;
   @Prop({ required: true }) ip!: string;
+  @Prop({ enum: ["aws", "vps"], default: "vps" }) provider!: string;
   @Prop({ default: 22 }) sshPort!: number;
   @Prop({ default: "root" }) sshUsername!: string;
   @Prop() sshKeyFingerprint?: string; // never store raw private keys on the control plane
