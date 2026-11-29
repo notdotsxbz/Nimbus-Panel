@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { BrandingSync } from "@/components/branding";
 import { AppearanceSync } from "@/components/appearance-sync";
 import { BackgroundImage } from "@/components/background-image";
 import { RocketLoadingScreen } from "@/components/rocket-loading-screen";
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans">
         <BackgroundImage />
         <AppearanceSync />
+        <BrandingSync />
         <RocketLoadingScreen />
         <div className="relative z-10 min-h-dvh">{children}</div>
       </body>
