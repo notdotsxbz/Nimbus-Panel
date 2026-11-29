@@ -16,6 +16,8 @@ export class Node {
   @Prop() architecture?: string; // amd64 | arm64 | ...
   @Prop() location?: string;
   @Prop({ required: true }) agentUrl!: string; // https://node-ip:7443
+  @Prop({ select: false }) enrollmentJtiHash?: string;
+  @Prop({ select: false, type: Date }) enrollmentExpiresAt?: Date;
   @Prop({ select: false }) agentTokenHash?: string; // HMAC of per-node credential
   @Prop({ select: false }) agentTokenEncrypted?: string; // AES-GCM encrypted credential for control-plane to agent calls
   @Prop({ required: true }) cpuCores!: number;
