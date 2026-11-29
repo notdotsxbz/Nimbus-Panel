@@ -142,7 +142,7 @@ export default function AdminNodes() {
       // Show the saved node immediately, even if the subsequent list refresh fails.
       setNodes((existing) => existing.some((n) => n._id === res.node._id) ? existing : [...existing, res.node]);
       setOpen(false);
-      setEnroll({ name: res.node.name, token: res.enrollmentToken });
+      setEnroll({ name: res.node.name, token: res.enrollmentToken, forceReenroll: true });
       show("Node registered. Install the agent to bring it online.", "ok");
       void load();
     } catch (err) {
@@ -368,7 +368,7 @@ export default function AdminNodes() {
               <button className="btn-ghost flex-1 text-xs" onClick={() => void toggleMaintenance(detail)}>
                 {detail.maintenanceMode ? "Exit maintenance" : "Maintenance"}
               </button>
-              <button className="btn-ghost flex-1 text-xs" onClick={() => void revokeCredentials()}>Revoke credentials</button>
+              <button className="btn-ghost flex-1 text-xs" onClick={() => void revokeCredentials()}>Reconnect node</button>
               <button className="btn-danger flex-1 text-xs" onClick={() => void openDelete()}>Delete Node</button>
             </div>
           </div>
