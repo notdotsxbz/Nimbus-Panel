@@ -52,6 +52,12 @@ export class ServicesController {
     return this.services.unsuspend(id, actor);
   }
 
+  @Post(":id/retry-install")
+  @Roles("owner", "admin")
+  retryInstall(@Param("id") id: string, @CurrentUser() actor: AuthUser) {
+    return this.services.retryInstall(id, actor);
+  }
+
   @Delete(":id")
   @Roles("owner", "admin")
   remove(@Param("id") id: string, @CurrentUser() actor: AuthUser) {
