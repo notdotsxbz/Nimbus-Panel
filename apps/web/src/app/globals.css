@@ -229,3 +229,8 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 @keyframes nimbus-smoke { from { transform: scale(1); opacity: .4; } to { transform: scale(1.5); opacity: .9; } }
 @keyframes nimbus-powered-glow { from { opacity: .55; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .nimbus-rocket-loader, .nimbus-rocket, .nimbus-rocket-flame, .nimbus-rocket-flame-inner, .nimbus-rocket-smoke, .nimbus-rocket-powered { animation: none !important; } }
+
+/* Global administrator-selected font; keep code and terminal monospace. */
+body.font-sans, body .font-sans { font-family: var(--nb-brand-font, system-ui, sans-serif); }
+button, input, select, textarea { font-family: inherit; }
+code, pre, .font-mono { font-family: ui-monospace, monospace; }

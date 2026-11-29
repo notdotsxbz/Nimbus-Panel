@@ -1,4 +1,5 @@
 "use client";
+import { BrandName } from "@/components/branding";
 
 import { useEffect, useState } from "react";
 
@@ -26,7 +27,7 @@ export function RocketLoadingScreen() {
         </svg>
         <div className="nimbus-rocket-smoke" />
       </div>
-      <div className="nimbus-rocket-brand">NIMBUS</div>
+      <div className="nimbus-rocket-brand"><BrandName /></div>
       <div className="nimbus-rocket-powered">Powered by <strong>ASTREVONE</strong></div>
       <span className="sr-only">Loading</span>
     </div>

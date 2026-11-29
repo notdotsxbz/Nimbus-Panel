@@ -60,6 +60,7 @@ export default function AdminNodes() {
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [nodesLoadError, setNodesLoadError] = useState(false);
   const [open, setOpen] = useState(false);
+  const [provider, setProvider] = useState<"aws" | "vps">("vps");
   const [enroll, setEnroll] = useState<{ name: string; token: string; forceReenroll?: boolean } | null>(null);
   const [detail, setDetail] = useState<NodeRow | null>(null);
   const [workloads, setWorkloads] = useState<WorkloadRow[] | null>(null);
@@ -127,6 +128,7 @@ export default function AdminNodes() {
     setCreating(true);
     try {
       const res = await api.post<{ node: NodeRow; enrollmentToken: string }>("/nodes", {
+        provider,
         name: f.get("name"),
         ip: f.get("ip"),
         sshPort: Number(f.get("sshPort") || 22),
@@ -289,6 +291,7 @@ export default function AdminNodes() {
       <Modal open={open} title="Add Node" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="grid grid-cols-2 gap-4">
           <p className="col-span-2 text-xs text-muted">1. Enter your VPS details below. 2. Copy the generated installation command. 3. Run it on your compute VPS and check that its heartbeat becomes online.</p>
+          <div className="col-span-2"><label className="label">Server provider</label><select className="input" value={provider} onChange={e => setProvider(e.target.value === "aws" ? "aws" : "vps")}><option value="vps">Normal VPS / dedicated server</option><option value="aws">AWS EC2</option></select><p className="mt-2 text-xs text-muted">{provider === "aws" ? "Use an existing Ubuntu or Debian EC2 instance. Enter its reachable IPv4 address. In its security group allow TCP 7443 from the panel server only, plus the required customer service ports. Connect using EC2 Instance Connect or your configured SSH access, then run the generated enrollment command. No AWS access keys are needed." : "Use an existing Ubuntu or Debian VPS. Allow TCP 7443 from the panel server and required customer service ports in the provider firewall. Connect over SSH and run the generated enrollment command."}</p></div>
           <div className="col-span-2"><label className="label" htmlFor="n-name">Node name</label><input id="n-name" name="name" required className="input" placeholder="minecraft-1" /></div>
           <div><label className="label" htmlFor="n-ip">IP address</label><input id="n-ip" name="ip" required className="input" placeholder="103.45.67.89" autoComplete="off" /></div>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced connection settings (optional)</summary><div className="mt-3 grid grid-cols-2 gap-4"><div><label className="label" htmlFor="n-sshport">SSH port</label><input id="n-sshport" name="sshPort" type="number" min={1} max={65535} defaultValue={22} required className="input" /></div>

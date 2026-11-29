@@ -33,6 +33,7 @@ const decryptAgentToken = (value?: string) => {
 };
 
 export interface NodeDto {
+  provider?: "aws" | "vps";
   name: string;
   ip: string;
   sshPort: number;
@@ -210,6 +211,7 @@ export class NodesService {
   async create(dto: NodeDto, actorId: string) {
     const node = await this.nodes.create({
       ...dto,
+      provider: dto.provider === "aws" ? "aws" : "vps",
       agentUrl: `https://${dto.ip}:7443`,
       status: "enrolling",
     });

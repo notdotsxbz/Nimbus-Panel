@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { applyBranding } from "@/components/branding";
 import { api } from "@/lib/api";
 import { applySnapshot, syncAppearance } from "@/lib/theme";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
@@ -21,6 +22,9 @@ interface ThemeRow {
 }
 
 interface Settings {
+  panelName?: string;
+  logoUrl?: string;
+  fontFamily?: string;
   allowCustomerThemes: boolean;
   allowCustomerAnimations: boolean;
   allowCustomThemes: boolean;
@@ -135,6 +139,7 @@ export default function AppearanceStudio() {
     try {
       const updated = await api.patch<Settings>("/appearance/settings", patch);
       setSettings(updated);
+      applyBranding({ panelName: updated.panelName ?? "NIMBUS", logoUrl: updated.logoUrl ?? "", fontFamily: updated.fontFamily ?? "system" });
       show("Settings updated", "ok");
       void syncAppearance(true);
     } catch (err) {
@@ -160,6 +165,15 @@ export default function AppearanceStudio() {
         </p>
       </header>
 
+      <GlassCard className="p-5">
+        <h2 className="mb-3 text-lg font-semibold">Panel branding</h2>
+        <form key={JSON.stringify([settings.panelName, settings.logoUrl, settings.fontFamily])} className="grid gap-3" onSubmit={event => { event.preventDefault(); const f = new FormData(event.currentTarget); void patchSettings({ panelName: String(f.get("panelName")), logoUrl: String(f.get("logoUrl")), fontFamily: String(f.get("fontFamily")) }); }}>
+          <label>Panel name<input name="panelName" className="input" required maxLength={48} defaultValue={settings.panelName ?? "NIMBUS"} /></label>
+          <label>Logo URL (HTTPS, blank for no logo)<input name="logoUrl" type="url" className="input" defaultValue={settings.logoUrl ?? ""} /></label>
+          <label>Website font<select name="fontFamily" className="input" defaultValue={settings.fontFamily ?? "system"}><option value="system">System default</option><option value="arial">Arial</option><option value="verdana">Verdana</option><option value="georgia">Georgia</option><option value="trebuchet">Trebuchet MS</option><option value="mono">Monospace</option></select></label>
+          <button className="btn-primary" type="submit">Save branding</button>
+        </form>
+      </GlassCard>
       <div role="tablist" aria-label="Appearance sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
         {TABS.map((t) => (
           <button
