@@ -255,6 +255,20 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return { deleted: true };
   }
 
+  /** Owner-attested recovery only: never claims remote deletion or erases host data. */
+  async removeOrphan(id: string, actor: AuthUser, confirmedId: string, verifiedAbsent: boolean) {
+    if (actor.role !== "owner") throw new ForbiddenException("Only the owner can remove orphaned records");
+    if (confirmedId !== id || verifiedAbsent !== true) throw new BadRequestException("Verify the container is absent on the host and confirm the exact service ID");
+    const service = await this.get(id, actor);
+    if (!["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
+    const node = await this.nodes.get(service.nodeId.toString());
+    if (node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
+    await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
+    await this.services.deleteOne({ _id: service._id });
+    await this.audit.log({ actorId: actor.id, action: "services.orphanRecordRemoved", targetType: "service", targetId: id, sensitive: true, detail: "Owner attested container absence; no remote cleanup performed" });
+    return { deleted: true, remoteCleanupVerified: false, dataRetained: true };
+  }
+
   /** Stop expired workloads before marking them expired; retry transient node failures. */
   async expireSweep(): Promise<number> {
     const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active" }).limit(100);
