@@ -176,13 +176,13 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
     const node = await this.nodes.get(service.nodeId.toString());
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
-    const versionProbe = service.versionProbe ?? (service.type === "minecraft" && /^itzg\\/minecraft-server(?::|@)/.test(service.dockerImage) ? "minecraft-log" : "");
+    const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
     const expectedVersion = service.expectedVersion ?? (versionProbe === "minecraft-log" ? service.softwareVersion ?? "" : "");
     if (service.software && !service.versionProbe && versionProbe !== "minecraft-log") throw new BadRequestException("Legacy catalog installation lacks verification settings; use normal deletion and assign the published version again");
     if (versionProbe && !expectedVersion) throw new BadRequestException("Installation verification settings are missing; assign the published software again");
     const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active" }, { $set: { status: "installing" } }, { new: true });
     if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
-    if (versionProbe === "minecraft-log" && /^itzg\\/minecraft-server(?::|@)/.test(locked.dockerImage)) {
+    if (versionProbe === "minecraft-log" && (locked.dockerImage.startsWith("itzg/minecraft-server:") || locked.dockerImage.startsWith("itzg/minecraft-server@"))) {
       if (locked.ramMb < 1024) { locked.status = "error"; await locked.save(); throw new BadRequestException("Minecraft requires at least 1024 MB RAM"); }
       locked.envVars.set("MEMORY", Math.min(Math.floor(locked.ramMb * 0.75), locked.ramMb - 256) + "M");
       locked.envVars.delete("INIT_MEMORY");
