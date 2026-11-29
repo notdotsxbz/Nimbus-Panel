@@ -15,6 +15,8 @@ interface AllocationRow {
 }
 
 export default function AdminNetwork() {
+  const [nodes, setNodes] = useState<{ _id: string; name: string; ip: string; status: string }[]>([]);
+  const [ip, setIp] = useState("");
   const [rows, setRows] = useState<AllocationRow[]>([]);
   const { show, node } = useToast();
 
@@ -29,6 +31,7 @@ export default function AdminNetwork() {
 
   useEffect(() => {
     void load();
+    void api.get<typeof nodes>("/nodes").then(setNodes).catch((err: Error) => show(err.message, "err"));
   }, []);
 
   const allocate = async (e: FormEvent<HTMLFormElement>) => {
@@ -69,12 +72,12 @@ export default function AdminNetwork() {
       <GlassCard className="p-5">
         <form onSubmit={allocate} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="col-span-2 sm:col-span-1">
-            <label className="label" htmlFor="a-node">Node ID</label>
-            <input id="a-node" name="nodeId" required className="input" placeholder="Mongo ObjectId" />
+            <label className="label" htmlFor="a-node">Node</label>
+            <select id="a-node" name="nodeId" required className="input" defaultValue="" onChange={e => setIp(nodes.find(n => n._id === e.target.value)?.ip ?? "")}><option value="" disabled>Select node</option>{nodes.filter(n => n.status !== "retired").map(n => <option key={n._id} value={n._id}>{n.name}</option>)}</select>
           </div>
           <div>
             <label className="label" htmlFor="a-ip">IP</label>
-            <input id="a-ip" name="ip" required className="input" placeholder="103.45.67.89" />
+            <input id="a-ip" name="ip" value={ip} onChange={e => setIp(e.target.value)} required className="input" placeholder="103.45.67.89" />
           </div>
           <div>
             <label className="label" htmlFor="a-port">Port</label>
