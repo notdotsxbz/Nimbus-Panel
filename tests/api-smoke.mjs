@@ -293,6 +293,8 @@ async function call(path, { method = "GET", token, body } = {}) {
   const n2enroll = await call("/nodes/agent/enroll", { method: "POST", body: { nodeId: n2id, jti: n2claims.jti } });
   check("test node enrolled (active/online)", n2enroll.status === 201 && !!n2enroll.body?.agentToken);
 
+  const n2hb = await fetch(`${BASE}/nodes/agent/heartbeat`, { method: "PUT", headers: { "content-type": "application/json", "x-nimbus-node": n2id, authorization: "Bearer " + n2enroll.body.agentToken }, body: JSON.stringify({ cpuPercent: 0, ramUsedBytes: 0, ramTotalBytes: 4294967296, diskUsedBytes: 0, diskTotalBytes: 53687091200, containersRunning: 0, uptimeSeconds: 1, agentVersion: "test" }) });
+  check("node heartbeat accepted before provisioning", n2hb.status === 200);
   const upd = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { location: "test-updated", ramTotalMb: 8192 } });
   check("node edit (metadata/capacity)", upd.status === 200 && upd.body?.ramTotalMb === 8192);
 
@@ -340,6 +342,9 @@ async function call(path, { method = "GET", token, body } = {}) {
 
   const heartbeatGone = await fetch(`${BASE}/nodes/agent/heartbeat`, { method: "PUT", headers: { "content-type": "application/json", "x-nimbus-node": n2id, authorization: "Bearer deadbeef" }, body: "{}" });
   check("deleted node rejects agent heartbeats", heartbeatGone.status === 404, `status=${heartbeatGone.status}`);
+  const reused = await call("/nodes", { method: "POST", token: ownerToken, body: { name: "smoke-node-del-" + suffix, ip: "192.0.2.200", sshPort: 22, sshUsername: "root", cpuCores: 2, ramTotalMb: 4096, diskTotalGb: 50 } });
+  check("retired node name can be reused with a fresh identity", reused.status === 201 && reused.body?.node?._id !== n2id);
+  if (reused.body?.node?._id) await call(`/nodes/${reused.body.node._id}`, { method: "DELETE", token: ownerToken, body: { mode: "safe" } });
 
   // ── Console & file manager permissions ────────────────────────
   const svcRow = await call("/services", { token: ownerToken });
