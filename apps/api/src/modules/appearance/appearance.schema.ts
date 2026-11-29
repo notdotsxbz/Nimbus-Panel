@@ -33,6 +33,9 @@ export class AppearanceSettings {
   @Prop({ type: Number, default: 0.8 }) animationIntensity!: number; // 0–1.2
   @Prop({ default: false }) allowCustomThemes!: boolean;
   @Prop({ maxlength: 1_500_000 }) backgroundImageData?: string;
+  @Prop({ default: "NIMBUS", maxlength: 48 }) panelName!: string;
+  @Prop({ default: "", maxlength: 2048 }) logoUrl!: string;
+  @Prop({ default: "system", enum: ["system", "arial", "verdana", "georgia", "trebuchet", "mono"] }) fontFamily!: string;
   @Prop() updatedAt!: Date;
 }
 
