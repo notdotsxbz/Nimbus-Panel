@@ -27,6 +27,14 @@ export async function minecraftRuntime(version: string, type: string): Promise<s
       if (old && Number(old[1]) <= 16) major = 8;
     }
     if (!Number.isInteger(major) || major < 8 || major > 99) throw new BadRequestException("Official Java runtime requirement is unavailable for this version");
+    if (kind === "PAPER" || kind === "FOLIA" || kind === "PURPUR") {
+      const legacy = /^1[.](\d+)(?:[.](\d+))?$/.exec(version);
+      if (legacy) {
+        const minor = Number(legacy[1]), patch = Number(legacy[2] ?? 0);
+        const recommended = minor >= 20 ? 21 : minor >= 17 ? 17 : minor === 16 && patch >= 5 ? 16 : minor >= 12 ? 11 : 8;
+        major = Math.max(major, recommended);
+      }
+    }
     if (kind === "PAPER" || kind === "FOLIA") {
       const builds = (await axios.get("https://fill.papermc.io/v3/projects/" + kind.toLowerCase() + "/versions/" + encodeURIComponent(version) + "/builds", options)).data;
       if (!Array.isArray(builds) || !builds.some((x: any) => typeof x?.downloads?.["server:default"]?.url === "string")) throw new BadRequestException("No downloadable " + kind + " build exists for this Minecraft version");
@@ -43,6 +51,9 @@ export async function minecraftRuntime(version: string, type: string): Promise<s
     } else if (kind !== "VANILLA") {
       throw new BadRequestException("Unsupported Minecraft installation adapter");
     }
+    const tags = (await axios.get("https://raw.githubusercontent.com/itzg/docker-minecraft-server/refs/heads/master/images.json", options)).data;
+    const imageRows = Array.isArray(tags) ? tags : Array.isArray(tags?.images) ? tags.images : [];
+    if (!imageRows.some((item: any) => item?.tag === "java" + major)) throw new BadRequestException("No supported Minecraft Docker runtime exists for Java " + major);
     if (cache.size >= 500) cache.clear();
     cache.set(key, { major, expires: Date.now() + 300000 });
     return "itzg/minecraft-server:java" + major;
