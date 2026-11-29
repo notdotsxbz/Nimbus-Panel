@@ -38,6 +38,9 @@ const j = async (p, o = {}) => {
   const payload = JSON.parse(Buffer.from(enrollTok.split(".")[1], "base64url").toString("utf8"));
   check("enrollment token carries nodeId + jti", payload.nid === nodeId && !!payload.jti && payload.exp > Date.now() / 1000);
 
+  const forged = await j("/nodes/agent/enroll", { method: "POST", body: { nodeId, jti: crypto.randomBytes(32).toString("hex") } });
+  check("forged enrollment challenge rejected", forged.status === 400);
+
   // agent completes enrollment
   const enroll = await j("/nodes/agent/enroll", { method: "POST", body: { nodeId, jti: payload.jti } });
   check("agent enrollment returns permanent credential", enroll.status === 201 && !!enroll.body?.agentToken, "status=" + enroll.status);

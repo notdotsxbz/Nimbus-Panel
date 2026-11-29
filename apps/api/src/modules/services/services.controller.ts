@@ -58,6 +58,12 @@ export class ServicesController {
     return this.services.remove(id, actor);
   }
 
+  @Post(":id/remove-orphan")
+  @Roles("owner")
+  removeOrphan(@Param("id") id: string, @CurrentUser() actor: AuthUser, @Body() dto: { confirmedId: string; verifiedAbsent: boolean }) {
+    return this.services.removeOrphan(id, actor, dto.confirmedId, dto.verifiedAbsent);
+  }
+
   /** start | stop | restart | reinstall */
   @Post(":id/power/:action")
   power(

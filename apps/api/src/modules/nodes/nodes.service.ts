@@ -4,6 +4,7 @@ import { JwtService } from "@nestjs/jwt";
 import { Model, Types } from "mongoose";
 import * as bcrypt from "bcryptjs";
 import axios from "axios";
+import { isIP } from "node:net";
 import { Agent as HttpsAgent } from "node:https";
 import { createHmac, randomBytes, timingSafeEqual, createHash, createCipheriv, createDecipheriv } from "node:crypto";
 import { env } from "../../config/env";
@@ -56,6 +57,7 @@ export class NodesService {
   ) {}
 
   async list() {
+    await this.nodes.updateMany({ online: true, status: { $ne: "retired" }, lastHeartbeatAt: { $not: { $gte: new Date(Date.now() - 60_000) } } }, { $set: { online: false } });
     return this.nodes.find({ status: { $ne: "retired" } }).sort({ name: 1 });
   }
 
@@ -68,11 +70,14 @@ export class NodesService {
   /** Admin edit of node metadata/capacity. Registration identity is immutable. */
   async updateNode(id: string, dto: Partial<NodeDto>, actorId: string) {
     const node = await this.get(id);
+    if (node.status === "retired") throw new BadRequestException("Node is retired");
+    if (dto.ip !== undefined && (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4)) throw new BadRequestException("Enter a valid IPv4 address");
+    if (dto.ip !== undefined) dto.ip = dto.ip.trim();
     const editable = ["name", "ip", "sshPort", "sshUsername", "os", "location", "cpuCores", "ramTotalMb", "diskTotalGb"] as const;
     for (const key of editable) {
       if (dto[key] !== undefined) (node as unknown as Record<string, unknown>)[key] = dto[key];
     }
-    if (dto.ip && dto.ip !== node.ip) node.agentUrl = `https://${dto.ip}:7443`;
+    if (dto.ip) node.agentUrl = `https://${dto.ip}:7443`;
     await node.save();
     await this.audit.log({ actorId, action: "nodes.update", targetType: "node", targetId: id, sensitive: true });
     return node;
@@ -122,8 +127,8 @@ export class NodesService {
    */
   async revokeCredentials(id: string, actorId: string) {
     const node = await this.get(id);
-    node.agentTokenHash = undefined;
-    node.agentTokenEncrypted = undefined;
+    if (node.status === "retired") throw new BadRequestException("Register a new node instead");
+    await this.nodes.updateOne({ _id: node._id }, { $unset: { agentTokenHash: "", agentTokenEncrypted: "" } });
     node.status = "enrolling";
     node.online = false;
     await node.save();
@@ -184,37 +189,43 @@ export class NodesService {
       // with the node in force mode (displayed in the dialog beforehand).
       await this.allocations.deleteMany({ nodeId: node._id });
     }
-    node.status = "retired";
-    node.online = false;
-    node.agentTokenHash = undefined; // revoke credentials permanently
-    node.agentTokenEncrypted = undefined;
-    await node.save();
+    const originalName = node.name;
+    const wasOnline = node.online;
+    await this.nodes.updateOne({ _id: node._id }, { $set: { status: "retired", online: false, name: `retired-${node._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
+    if (mode === "safe") await this.allocations.deleteMany({ nodeId: node._id, serviceId: null });
     await this.audit.log({
       actorId: actor.id,
       action: `nodes.delete.${mode}`,
       targetType: "node",
       targetId: id,
-      detail: `node=${node.name} ip=${node.ip} workloads=${services.length} allocationsInUse=${inUseAllocations}`,
+      detail: `node=${originalName} ip=${node.ip} workloads=${services.length} allocationsInUse=${inUseAllocations}`,
       sensitive: true,
     });
     return {
       deleted: true,
       mode,
-      node: { id, name: node.name, ip: node.ip },
+      node: { id, name: originalName, ip: node.ip },
       affectedWorkloads: mode === "force" ? services.map((s) => s.name) : [],
       note:
         "Control-plane registration removed and credentials revoked. The remote machine, its software, backups and customer data were NOT modified." +
-        (node.online ? "" : " WARNING: the node was unreachable — remote cleanup could not be verified."),
+        (wasOnline ? "" : " WARNING: the node was unreachable — remote cleanup could not be verified."),
     };
   }
 
   async create(dto: NodeDto, actorId: string) {
+    if (typeof dto.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(dto.name.trim()) || dto.name.startsWith("retired-")) throw new BadRequestException("Use a valid node name (1–64 letters, digits, dots, underscores or hyphens)");
+    if (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4) throw new BadRequestException("Enter a valid IPv4 address");
+    dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim() };
+    const retired = await this.nodes.findOne({ name: dto.name, status: "retired" });
+    if (retired) await this.nodes.updateOne({ _id: retired._id, status: "retired" }, { $set: { name: `retired-${retired._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
+    if (await this.nodes.exists({ name: dto.name })) throw new BadRequestException("Node name is already in use");
+    if (await this.nodes.exists({ ip: dto.ip, status: { $ne: "retired" } })) throw new BadRequestException("This server is already registered. Reconnect the existing node instead.");
     const node = await this.nodes.create({
       ...dto,
       provider: dto.provider === "aws" ? "aws" : "vps",
       agentUrl: `https://${dto.ip}:7443`,
       status: "enrolling",
-    });
+    }).catch((err: { code?: number }) => { if (err.code === 11000) throw new BadRequestException("Node name is already in use"); throw err; });
     const enrollmentToken = await this.issueEnrollmentToken(node);
     await this.audit.log({
       actorId,
@@ -228,8 +239,10 @@ export class NodesService {
 
   /** Single-use, short-lived enrollment token signed with the shared secret. */
   async issueEnrollmentToken(node: NodeDocument): Promise<string> {
+    const jti = randomBytes(32).toString("hex");
+    await this.nodes.updateOne({ _id: node._id, status: "enrolling" }, { $set: { enrollmentJtiHash: hashAgentToken(jti), enrollmentExpiresAt: new Date(Date.now() + env.enrollmentTokenTtlMinutes * 60_000) } });
     return this.jwt.sign(
-      { nid: node._id!.toString(), jti: randomBytes(16).toString("hex") },
+      { nid: node._id!.toString(), jti },
       {
         secret: env.agentSharedSecret,
         expiresIn: `${env.enrollmentTokenTtlMinutes}m`,
@@ -239,16 +252,10 @@ export class NodesService {
 
   /** Agent completes enrollment and receives its permanent node credential. */
   async completeEnrollment(nodeId: string, jti: string): Promise<string> {
-    const node = await this.nodes.findById(nodeId);
-    if (!node) throw new NotFoundException("Unknown node");
-    if (node.status !== "enrolling") throw new BadRequestException("Enrollment already completed");
+    if (!/^[a-f\d]{24}$/i.test(nodeId) || typeof jti !== "string" || !jti) throw new BadRequestException("Invalid enrollment credentials");
     const agentToken = randomBytes(32).toString("hex");
-    node.status = "active";
-    node.online = true;
-    node.lastHeartbeatAt = new Date();
-    node.agentTokenHash = hashAgentToken(agentToken);
-    node.agentTokenEncrypted = encryptAgentToken(agentToken);
-    await node.save();
+    const node = await this.nodes.findOneAndUpdate({ _id: nodeId, status: "enrolling", enrollmentJtiHash: hashAgentToken(jti), enrollmentExpiresAt: { $gt: new Date() } }, { $set: { status: "active", online: false, agentTokenHash: hashAgentToken(agentToken), agentTokenEncrypted: encryptAgentToken(agentToken) }, $unset: { enrollmentJtiHash: "", enrollmentExpiresAt: "", lastHeartbeatAt: "" } });
+    if (!node) throw new BadRequestException("Enrollment expired or already used; reconnect the node to generate a fresh command");
     await this.audit.log({ action: "nodes.enrolled", targetType: "node", targetId: nodeId });
     return agentToken;
   }

@@ -240,18 +240,33 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async remove(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
     // Never remove the database record until the node confirms cleanup.
-    const node = await this.nodes.get(service.nodeId.toString());
     try {
+      const node = await this.nodes.get(service.nodeId.toString());
+      if (node.status === "retired") throw new Error("Node retired");
       const result = await this.nodes.agentCall(node, `/services/${service._id}/delete`);
       if (result?.status !== "deleted") throw new Error("Agent did not confirm deletion");
     } catch {
-      throw new BadRequestException("The compute node could not confirm container deletion. Verify the node is reachable and its NIMBUS agent supports the delete operation. The service record has been retained.");
+      throw new BadRequestException("Deletion could not be verified on the compute node. Reconnect the node and retry. If the container is absent and the node cannot be recovered, use the owner-only verified orphan cleanup procedure. No service data was removed.");
     }
     // Release only allocations belonging to the deleted service.
     await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
     await this.services.deleteOne({ _id: service._id });
     await this.audit.log({ actorId: actor.id, action: "services.delete", targetType: "service", targetId: id, sensitive: true });
     return { deleted: true };
+  }
+
+  /** Owner-attested recovery only: never claims remote deletion or erases host data. */
+  async removeOrphan(id: string, actor: AuthUser, confirmedId: string, verifiedAbsent: boolean) {
+    if (actor.role !== "owner") throw new ForbiddenException("Only the owner can remove orphaned records");
+    if (confirmedId !== id || verifiedAbsent !== true) throw new BadRequestException("Verify the container is absent on the host and confirm the exact service ID");
+    const service = await this.get(id, actor);
+    if (!["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
+    const node = await this.nodes.get(service.nodeId.toString());
+    if (node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
+    await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
+    await this.services.deleteOne({ _id: service._id });
+    await this.audit.log({ actorId: actor.id, action: "services.orphanRecordRemoved", targetType: "service", targetId: id, sensitive: true, detail: "Owner attested container absence; no remote cleanup performed" });
+    return { deleted: true, remoteCleanupVerified: false, dataRetained: true };
   }
 
   /** Stop expired workloads before marking them expired; retry transient node failures. */
