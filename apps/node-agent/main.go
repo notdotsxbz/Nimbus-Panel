@@ -127,7 +127,8 @@ func heartbeatLoop(cfg *Config, client *http.Client) {
 			req.Header.Set("authorization", "Bearer "+cfg.AgentToken)
 			if resp, err := client.Do(req); err == nil {
 				resp.Body.Close()
-			}
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 { log.Printf("heartbeat rejected: HTTP %d; check registration and reconnect if credentials were revoked", resp.StatusCode) }
+			} else { log.Printf("heartbeat request failed: %v", err) }
 		} else {
 			log.Printf("heartbeat collection: %v", err)
 		}
