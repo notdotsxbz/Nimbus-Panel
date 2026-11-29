@@ -210,7 +210,7 @@ export default function RegisterPage() {
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-[-20%] h-[60vh] w-[80vw] -translate-x-1/2 rounded-full bg-white/[0.04] blur-3xl" />
       <div className="glass-raised animate-rise relative z-10 w-full max-w-md p-7 sm:p-8">
-        <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /><//h1>
+        <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
         <p className="mt-2 text-center text-sm text-muted">A better home for every service you run.</p>
 
         <div className="mt-7 flex items-center justify-between gap-2">
