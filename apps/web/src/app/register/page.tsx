@@ -1,4 +1,5 @@
 "use client";
+import { BrandName } from "@/components/branding";
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -209,7 +210,7 @@ export default function RegisterPage() {
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-[-20%] h-[60vh] w-[80vw] -translate-x-1/2 rounded-full bg-white/[0.04] blur-3xl" />
       <div className="glass-raised animate-rise relative z-10 w-full max-w-md p-7 sm:p-8">
-        <h1 className="text-center text-xl font-semibold tracking-[0.35em]">NIMBUS</h1>
+        <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /><//h1>
         <p className="mt-2 text-center text-sm text-muted">A better home for every service you run.</p>
 
         <div className="mt-7 flex items-center justify-between gap-2">
@@ -310,7 +311,7 @@ export default function RegisterPage() {
           <div className="glass-raised my-auto w-full max-w-xl p-7 sm:p-8">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-400/10 text-2xl text-emerald-300">✓</div>
             <p className="mt-4 text-center text-xs font-semibold uppercase tracking-[0.25em] text-emerald-300">Account ready</p>
-            <h2 id="welcome-title" className="mt-2 text-center text-2xl font-semibold">Welcome to NIMBUS</h2>
+            <h2 id="welcome-title" className="mt-2 text-center text-2xl font-semibold">Welcome to <BrandName /></h2>
             <p className="mt-2 text-center text-sm text-muted">Your account has been created and you are now signed in.</p>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               {[
