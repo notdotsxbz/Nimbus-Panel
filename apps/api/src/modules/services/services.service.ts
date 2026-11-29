@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
+import axios from "axios";
 import { Model, Types } from "mongoose";
 import type { PowerAction, ServiceStatus } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
@@ -27,6 +28,29 @@ export interface CreateServiceDto {
   expiresAt?: string;
   versionProbe?: string;
   expectedVersion?: string;
+}
+
+/** Return known agent diagnostics only; never expose arbitrary upstream bodies or credentials. */
+function installationFailure(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const body = error.response?.data;
+    if (typeof body === "string") {
+      const message = body.trim();
+      const allowed = [
+        "container installation failed (Docker run); check image availability, resource limits and existing container name",
+        "container inspection or image verification failed",
+        "container stopped during startup; check container logs and memory allocation",
+        "new container failed image/running/health verification",
+        "new container environment verification failed",
+        "new container failed application version verification",
+      ];
+      if (allowed.includes(message) || /^container health check did not become healthy: (starting|unhealthy|healthy)$/.test(message)) return message;
+    }
+    if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") return "Node installation request timed out; check the node connection and container state before retrying";
+    if (!error.response) return "Unable to reach the compute agent; verify node address and TCP 7443";
+    return "Compute agent returned HTTP " + error.response.status + "; inspect the node container state";
+  }
+  return error instanceof BadRequestException ? error.message : "Installation failed; inspect the node container state";
 }
 
 @Injectable()
@@ -101,19 +125,32 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       status: "installing" as ServiceStatus,
       subscriptionStatus: "active",
     });
+    await this.installExisting(service, node, dto.versionProbe ?? "", dto.expectedVersion ?? "");
+    await this.audit.log({
+      actorId: actor.id,
+      action: "services.create",
+      targetType: "service",
+      targetId: service._id!.toString(),
+      sensitive: true,
+    });
+    return service;
+  }
+
+  private async installExisting(service: ServiceDocument, node: Awaited<ReturnType<NodesService["get"]>>, versionProbe: string, expectedVersion: string) {
+    const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
     // Fire install to the node agent; agent confirms with real container state.
     try {
       const installed = await this.nodes.agentCall(node, `/services/${service._id!.toString()}/install`, {
-        dockerImage: dto.dockerImage,
-        cpuPercent: dto.cpuPercent,
-        ramMb: dto.ramMb,
-        diskGb: dto.diskGb,
-        startupCommand: dto.startupCommand ?? [],
-        env: dto.envVars ?? {},
-        versionProbe: dto.versionProbe ?? "",
-        expectedVersion: dto.expectedVersion ?? "",
-      }, "POST", 120_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
-      if (installed.status !== "online" || installed.running !== true || installed.installedImage !== dto.dockerImage || !installed.containerId || (dto.versionProbe && installed.versionVerified !== true) || (Object.keys(dto.envVars ?? {}).length > 0 && installed.environmentVerified !== true)) {
+        dockerImage: service.dockerImage,
+        cpuPercent: service.cpuPercent,
+        ramMb: service.ramMb,
+        diskGb: service.diskGb,
+        startupCommand: service.startupCommand ?? [],
+        env: environment,
+        versionProbe: versionProbe ?? "",
+        expectedVersion: expectedVersion ?? "",
+      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
+      if (installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
       service.containerId = installed.containerId;
@@ -125,18 +162,36 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         at: new Date(),
         action: "install",
         ok: false,
-        detail: (err as Error).message,
+        detail: installationFailure(err),
       });
     }
     await service.save();
-    await this.audit.log({
-      actorId: actor.id,
-      action: "services.create",
-      targetType: "service",
-      targetId: service._id!.toString(),
-      sensitive: true,
-    });
-    return service;
+
+  }
+
+  /** Retry only failed first installations; never overwrite a confirmed workload. */
+  async retryInstall(id: string, actor: AuthUser) {
+    if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can retry installation");
+    const service = await this.get(id, actor);
+    if (service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
+    const node = await this.nodes.get(service.nodeId.toString());
+    if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
+    const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
+    const expectedVersion = service.expectedVersion ?? (versionProbe === "minecraft-log" ? service.softwareVersion ?? "" : "");
+    if (service.software && !service.versionProbe && versionProbe !== "minecraft-log") throw new BadRequestException("Legacy catalog installation lacks verification settings; use normal deletion and assign the published version again");
+    if (versionProbe && !expectedVersion) throw new BadRequestException("Installation verification settings are missing; assign the published software again");
+    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active" }, { $set: { status: "installing" } }, { new: true });
+    if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
+    if (versionProbe === "minecraft-log" && (locked.dockerImage.startsWith("itzg/minecraft-server:") || locked.dockerImage.startsWith("itzg/minecraft-server@"))) {
+      if (locked.ramMb < 1024) { locked.status = "error"; await locked.save(); throw new BadRequestException("Minecraft requires at least 1024 MB RAM"); }
+      locked.envVars.set("MEMORY", Math.min(Math.floor(locked.ramMb * 0.75), locked.ramMb - 256) + "M");
+      locked.envVars.delete("INIT_MEMORY");
+      locked.envVars.delete("MAX_MEMORY");
+      await locked.save();
+    }
+    await this.installExisting(locked, node, versionProbe, expectedVersion);
+    await this.audit.log({ actorId: actor.id, action: "services.retryInstall", targetType: "service", targetId: id, sensitive: true });
+    return locked;
   }
 
   /** Start / stop / restart / reinstall with state validation and real node confirmation. */

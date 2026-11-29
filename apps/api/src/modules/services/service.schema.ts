@@ -23,6 +23,8 @@ export class Service {
   @Prop({ type: Map, of: String, default: {} }) envVars!: Map<string, string>; // encrypted at rest by field-level hook
   @Prop() software?: string; // paper, vanilla, nodejs20, python312, …
   @Prop() softwareVersion?: string;
+  @Prop() versionProbe?: string;
+  @Prop() expectedVersion?: string;
   @Prop() primaryAllocationId?: string;
   @Prop() subdomain?: string;
   @Prop() customDomain?: string;

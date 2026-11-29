@@ -492,6 +492,11 @@ async function call(path, { method = "GET", token, body } = {}) {
   const custBcast = await call("/notifications/broadcast", { method: "POST", token: custToken, body: { title: "nope", body: "nope" } });
   check("customer cannot broadcast (admin-only)", custBcast.status === 403, `status=${custBcast.status}`);
 
+  const retryPath = "/services/" + svc.body?._id + "/retry-install";
+  const customerRetry = await call(retryPath, { method: "POST", token: custToken, body: {} });
+  check("customer cannot retry admin installation", customerRetry.status === 403);
+  const suspendedRetry = await call(retryPath, { method: "POST", token: ownerToken, body: {} });
+  check("suspended retired-node service cannot retry installation", suspendedRetry.status === 400);
   const orphanPath = "/services/" + svc.body?._id + "/remove-orphan";
   const deniedOrphan = await call(orphanPath, { method: "POST", token: custToken, body: { confirmedId: svc.body?._id, verifiedAbsent: true } });
   check("customer cannot remove orphan record", deniedOrphan.status === 403);
