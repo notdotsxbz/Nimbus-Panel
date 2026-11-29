@@ -23,6 +23,7 @@ while [ $# -gt 0 ]; do
     *) die "Unknown argument: $1" ;;
   esac
 done
+[ ! -f /etc/systemd/system/nimbus-api.service ] && ! systemctl cat nimbus-api.service >/dev/null 2>&1 || die "This is the panel VPS. Run this installer on a separate compute node."
 [ -n "${API_URL}" ] && [ -n "${TOKEN}" ] || die "Usage: --api https://panel:port --token TOKEN [--force-reenroll]"
 
 . /etc/os-release
@@ -60,15 +61,17 @@ mkdir -p /etc/nimbus /var/lib/nimbus/services /var/lib/nimbus/backups
 chmod 750 /var/lib/nimbus
 
 # A fresh single-use token after revocation must replace the saved local credential.
-if [ "${FORCE_REENROLL}" -eq 1 ]; then
+if [ "${FORCE_REENROLL}" -eq 1 ] || [ -s /etc/nimbus/agent-token ]; then
   log "Preparing credential re-enrollment (service data and TLS certificate are preserved)…"
   systemctl stop nimbus-agent >/dev/null 2>&1 || true
   rm -f /etc/nimbus/agent-token /etc/nimbus/node-id
 fi
 
 log "Generating agent TLS certificate (self-signed, agent-local)…"
-openssl req -x509 -newkey rsa:2048 -keyout /etc/nimbus/agent.key -out /etc/nimbus/agent.crt \
-  -days 825 -nodes -subj "/CN=nimbus-agent" 2>/dev/null
+if [ ! -s /etc/nimbus/agent.key ] || [ ! -s /etc/nimbus/agent.crt ]; then
+  openssl req -x509 -newkey rsa:2048 -keyout /etc/nimbus/agent.key -out /etc/nimbus/agent.crt \
+    -days 825 -nodes -subj "/CN=nimbus-agent" 2>/dev/null
+fi
 chmod 600 /etc/nimbus/agent.key
 
 log "Enrolling with ${API_URL} (performed by the agent service on first start)…"
@@ -92,9 +95,15 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now nimbus-agent
+systemctl enable nimbus-agent
+systemctl restart nimbus-agent
+for attempt in $(seq 1 30); do
+  if [ -s /etc/nimbus/agent-token ] && [ -s /etc/nimbus/node-id ] && systemctl is-active --quiet nimbus-agent; then break; fi
+  sleep 2
+done
+[ -s /etc/nimbus/agent-token ] && [ -s /etc/nimbus/node-id ] && systemctl is-active --quiet nimbus-agent || die "Enrollment was not confirmed. Inspect journalctl -u nimbus-agent (do not share tokens)."
 
 log "Firewall guidance: allow your service port range (default 4001-4050 tcp+udp)."
 command -v ufw >/dev/null && { ufw allow 4001:4050/tcp >/dev/null 2>&1; ufw allow 4001:4050/udp >/dev/null 2>&1; ufw allow 7443/tcp >/dev/null 2>&1; } || true
 
-log "Node enrolled. Verify it shows ONLINE in Admin → Nodes."
+log "Node credential saved and agent running. Verify a fresh heartbeat in Admin → Nodes."
