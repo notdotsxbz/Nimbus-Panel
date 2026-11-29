@@ -164,33 +164,37 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		args = append(args, req.StartupCommand...)
 	containerID, runErr := docker(args...)
 	if runErr != nil {
-		http.Error(w, "container installation failed: "+runErr.Error(), http.StatusBadGateway)
+		http.Error(w, "container installation failed (Docker run); check image availability, resource limits and existing container name", http.StatusBadGateway)
 		return
 	}
 	inspectJSON, inspectErr := docker("inspect", "nimbus-"+serviceID)
 	var inspected []inspectResult
 	if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
-	for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status == "starting" && attempt < 30; attempt++ {
+	for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status == "starting" && attempt < 120; attempt++ {
 		time.Sleep(2 * time.Second)
 		inspectJSON, inspectErr = docker("inspect", "nimbus-"+serviceID)
 		inspected = nil
 		if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
 	}
 	if inspectErr != nil || len(inspected) == 0 || !inspected[0].State.Running || inspected[0].Config.Image != req.DockerImage || (inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy") {
-		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
-		http.Error(w, "new container failed image/running/health verification", http.StatusBadGateway)
+        reason := "container inspection or image verification failed"
+        if len(inspected) > 0 {
+            if !inspected[0].State.Running { reason = "container stopped during startup; check container logs and memory allocation" } else if inspected[0].State.Health != nil { reason = "container health check did not become healthy: " + inspected[0].State.Health.Status }
+        }
+        _, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
+        http.Error(w, reason, http.StatusBadGateway)
 		return
 	}
 	environmentVerified := true
 	for key, value := range req.Env { if !hasContainerEnvironment(inspected[0].Config.Env, key, value) { environmentVerified = false; break } }
 	if !environmentVerified {
-		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
+		_, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
 		http.Error(w, "new container environment verification failed", http.StatusBadGateway)
 		return
 	}
 	versionVerified := req.VersionProbe == ""
 	if req.VersionProbe == "minecraft-log" {
-		for attempt := 0; attempt < 30; attempt++ {
+		for attempt := 0; attempt < 120; attempt++ {
 			logs, logErr := docker("logs", "--tail", "500", "nimbus-"+serviceID)
 			if logErr == nil && minecraftLogHasVersion(logs, req.ExpectedVersion) { versionVerified = true; break }
 			time.Sleep(2 * time.Second)
@@ -203,7 +207,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !versionVerified {
-		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
+		_, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
 		http.Error(w, "new container failed application version verification", http.StatusBadGateway)
 		return
 	}
