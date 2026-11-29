@@ -1,3 +1,4 @@
+import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
@@ -541,16 +542,12 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (config.method !== "docker-image-template" || typeof template !== "string" || (!hasImageVersion && !hasEnvironmentVersion)) throw new BadRequestException("This catalog entry has no verified Docker installation adapter");
     const safeVersion = version.version.replace(/[^A-Za-z0-9_.-]/g, "");
     if (!safeVersion || safeVersion !== version.version) throw new BadRequestException("The selected version cannot be safely used in a container tag");
-    const dockerImage = template.replaceAll("{version}", safeVersion);
+    let dockerImage = template.replaceAll("{version}", safeVersion);
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
-    // Reserve native JVM and container overhead rather than letting the default heap consume the entire limit.
-    if (serviceType === "minecraft" && /^itzg\/minecraft-server(?::|@)/.test(dockerImage)) {
-      if (!Number.isInteger(input.ramMb) || input.ramMb < 1024) throw new BadRequestException("Minecraft requires at least 1024 MB container RAM; 2048 MB or more is recommended");
-      const heapMb = Math.min(Math.floor(input.ramMb * 0.75), input.ramMb - 256);
-      resolvedEnvironment.MEMORY = `${heapMb}M`;
-      delete resolvedEnvironment.INIT_MEMORY;
-      delete resolvedEnvironment.MAX_MEMORY;
+    if (serviceType === "minecraft" && isMinecraftImage(dockerImage)) {
+      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA");
+      applyMinecraftMemory(resolvedEnvironment, input.ramMb);
     }
     const versionProbe = typeof config.versionProbe === "string" ? config.versionProbe : "";
     if (hasEnvironmentVersion && !hasImageVersion && !versionProbe) throw new BadRequestException("This installer requires a version verification probe");
@@ -595,9 +592,13 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (software.installationConfig?.method !== "docker-image-template" || typeof template !== "string" || (!hasImageVersion && !hasEnvironmentVersion)) throw new BadRequestException("This catalog entry has no verified installation adapter yet");
     const safeVersion = version.version.replace(/[^A-Za-z0-9_.-]/g, "");
     if (!safeVersion || safeVersion !== version.version) throw new BadRequestException("The selected version cannot be safely used as a container tag");
-    const dockerImage = template.replaceAll("{version}", safeVersion);
+    let dockerImage = template.replaceAll("{version}", safeVersion);
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(configuredEnvironment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
+    if (service.type === "minecraft" && isMinecraftImage(dockerImage)) {
+      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA");
+      applyMinecraftMemory(resolvedEnvironment, service.ramMb);
+    }
     const versionProbe = software.installationConfig?.versionProbe ?? "";
     const beforeStatus = service.status;
     const previousState = { dockerImage: service.dockerImage, software: service.software, softwareVersion: service.softwareVersion, containerId: service.containerId };
@@ -846,7 +847,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       const groups = (response.data as any)?.versions;
       const rows = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups).flatMap((group: any) => Array.isArray(group) ? group : []) : null;
       if (!Array.isArray(rows)) throw new BadRequestException("PaperMC release source returned an invalid response");
-      return [...new Set(rows.filter((version: unknown): version is string => typeof version === "string"))].map((version: string) => ({ version, sourceUrl: "https://papermc.io/downloads/" + project, metadata: { project } }));
+      return [...new Set(rows.filter((version: unknown): version is string => typeof version === "string"))].map((version: string) => ({ version, prerelease: /[-]|snapshot/i.test(version), sourceUrl: "https://papermc.io/downloads/" + project, metadata: { project } }));
     }
     if (software.sourceType === "papermc-v3") {
       const minecraftVersion = software.sourceConfig.minecraftVersion;
