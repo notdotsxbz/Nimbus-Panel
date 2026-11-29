@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 
 interface ServiceRow {
@@ -201,6 +201,16 @@ export default function AdminServices() {
     finally { setWorkingId(null); }
   };
 
+  const removeOrphan = async (service: ServiceRow) => {
+    const confirmedId = window.prompt(`Owner recovery: only proceed after independently checking the compute host and confirming that the container nimbus-${service._id} and any previous upgrade containers are absent. This removes the panel record, not remote files. Type the exact service ID: ${service._id}`);
+    if (confirmedId !== service._id) return;
+    if (!window.confirm("I verified that no container exists for this service and understand remote cleanup is not performed. Remove the record?")) return;
+    setWorkingId(service._id);
+    try { await api.post(`/services/${service._id}/remove-orphan`, { confirmedId, verifiedAbsent: true }); show("Orphan record removed; remote data retained", "ok"); await load(); }
+    catch (err) { show(err instanceof Error ? err.message : "Recovery failed", "err"); }
+    finally { setWorkingId(null); }
+  };
+
   const visibleServices = services.filter(service => {
     const ownerId = typeof service.ownerId === "object" ? service.ownerId?._id : service.ownerId;
     const owner = typeof service.ownerId === "object" ? service.ownerId?.username : users.find(user => user._id === ownerId)?.username;
@@ -252,7 +262,7 @@ export default function AdminServices() {
                 </td>
                 <td className="px-5 py-3"><StatusBadge status={s.status} /></td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>Delete</button></div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>Delete</button>{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (
