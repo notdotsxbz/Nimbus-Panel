@@ -181,14 +181,14 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
         if len(inspected) > 0 {
             if !inspected[0].State.Running { reason = "container stopped during startup; check container logs and memory allocation" } else if inspected[0].State.Health != nil { reason = "container health check did not become healthy: " + inspected[0].State.Health.Status }
         }
-        _, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
+        _, _ = docker("rm", "-f", "nimbus-"+serviceID)
         http.Error(w, reason, http.StatusBadGateway)
 		return
 	}
 	environmentVerified := true
 	for key, value := range req.Env { if !hasContainerEnvironment(inspected[0].Config.Env, key, value) { environmentVerified = false; break } }
 	if !environmentVerified {
-		_, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
+		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
 		http.Error(w, "new container environment verification failed", http.StatusBadGateway)
 		return
 	}
@@ -207,7 +207,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !versionVerified {
-		_, _ = docker("stop", "--time", "10", "nimbus-"+serviceID)
+		_, _ = docker("rm", "-f", "nimbus-"+serviceID)
 		http.Error(w, "new container failed application version verification", http.StatusBadGateway)
 		return
 	}
