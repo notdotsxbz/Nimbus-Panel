@@ -544,6 +544,14 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const dockerImage = template.replaceAll("{version}", safeVersion);
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
+    // Reserve native JVM and container overhead rather than letting the default heap consume the entire limit.
+    if (serviceType === "minecraft" && /^itzg\/minecraft-server(?::|@)/.test(dockerImage)) {
+      if (!Number.isInteger(input.ramMb) || input.ramMb < 1024) throw new BadRequestException("Minecraft requires at least 1024 MB container RAM; 2048 MB or more is recommended");
+      const heapMb = Math.min(Math.floor(input.ramMb * 0.75), input.ramMb - 256);
+      resolvedEnvironment.MEMORY = `${heapMb}M`;
+      delete resolvedEnvironment.INIT_MEMORY;
+      delete resolvedEnvironment.MAX_MEMORY;
+    }
     const versionProbe = typeof config.versionProbe === "string" ? config.versionProbe : "";
     if (hasEnvironmentVersion && !hasImageVersion && !versionProbe) throw new BadRequestException("This installer requires a version verification probe");
     const startedAt = new Date();
@@ -554,7 +562,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       serviceId: result._id, requestedBy: new Types.ObjectId(actor.id), softwareId: software._id, versionId: version._id,
       previousSoftware: "", previousVersion: "", requestedSoftware: software.identifier, requestedVersion: version.version,
       status: installSucceeded ? "completed" : "failed", progress: installSucceeded ? 100 : 0,
-      error: installSucceeded ? "" : "Initial installation did not complete; service status: " + result.status,
+      error: installSucceeded ? "" : ([...result.activity].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "Initial installation did not complete; service status: " + result.status),
       warning: versionProbe ? "" : "Container/image verified without an application-specific version probe",
       verification: { containerId: result.containerId ?? "", installedImage: dockerImage, containerRunning: installSucceeded, versionProbe: versionProbe || null, versionVerified: versionProbe ? installSucceeded : null },
       startedAt, completedAt,
