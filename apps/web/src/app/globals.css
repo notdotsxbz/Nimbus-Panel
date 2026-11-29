@@ -223,6 +223,18 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 .nimbus-rocket-brand { font-size: 1.35rem; letter-spacing: .48em; margin-left: .48em; font-weight: 700; }
 .nimbus-rocket-powered { font-size: .78rem; color: #94a3b8; letter-spacing: .12em; animation: nimbus-powered-glow 1s ease-in-out infinite alternate; }
 .nimbus-rocket-powered strong { color: #e2e8f0; letter-spacing: .17em; }
+.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-stage { animation: nimbus-rocket-launch .65s cubic-bezier(.55,.03,.9,.35) both; }
+.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket { animation: none; }
+.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-flame { animation-duration: .08s; }
+.nimbus-rocket-loader[data-phase="fading"] .nimbus-rocket-stage { visibility: hidden; }
+.nimbus-rocket-loader[data-phase="fading"] { animation: nimbus-loader-out .35s ease-out both; }
+@keyframes nimbus-rocket-launch {
+  from { transform: translateY(0); opacity: 1; }
+  15% { transform: translateY(5px); opacity: 1; }
+  90% { opacity: 1; }
+  to { transform: translateY(calc(-100vh - 180px)); opacity: 0; }
+}
+@keyframes nimbus-loader-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes nimbus-loader-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes nimbus-rocket-hover { from { transform: translateY(3px); } to { transform: translateY(-5px); } }
 @keyframes nimbus-flame { from { transform: scaleY(.75); } to { transform: scaleY(1.15); } }
