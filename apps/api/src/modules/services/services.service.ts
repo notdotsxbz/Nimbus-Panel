@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
+import axios from "axios";
 import { Model, Types } from "mongoose";
 import type { PowerAction, ServiceStatus } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
@@ -27,6 +28,29 @@ export interface CreateServiceDto {
   expiresAt?: string;
   versionProbe?: string;
   expectedVersion?: string;
+}
+
+/** Return known agent diagnostics only; never expose arbitrary upstream bodies or credentials. */
+function installationFailure(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const body = error.response?.data;
+    if (typeof body === "string") {
+      const message = body.trim();
+      const allowed = [
+        "container installation failed (Docker run); check image availability, resource limits and existing container name",
+        "container inspection or image verification failed",
+        "container stopped during startup; check container logs and memory allocation",
+        "new container failed image/running/health verification",
+        "new container environment verification failed",
+        "new container failed application version verification",
+      ];
+      if (allowed.includes(message) || /^container health check did not become healthy: (starting|unhealthy|healthy)$/.test(message)) return message;
+    }
+    if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") return "Node installation request timed out; check the node connection and container state before retrying";
+    if (!error.response) return "Unable to reach the compute agent; verify node address and TCP 7443";
+    return "Compute agent returned HTTP " + error.response.status + "; inspect the node container state";
+  }
+  return error instanceof BadRequestException ? error.message : "Installation failed; inspect the node container state";
 }
 
 @Injectable()
@@ -112,7 +136,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         env: dto.envVars ?? {},
         versionProbe: dto.versionProbe ?? "",
         expectedVersion: dto.expectedVersion ?? "",
-      }, "POST", 120_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
+      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
       if (installed.status !== "online" || installed.running !== true || installed.installedImage !== dto.dockerImage || !installed.containerId || (dto.versionProbe && installed.versionVerified !== true) || (Object.keys(dto.envVars ?? {}).length > 0 && installed.environmentVerified !== true)) {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
@@ -125,7 +149,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         at: new Date(),
         action: "install",
         ok: false,
-        detail: (err as Error).message,
+        detail: installationFailure(err),
       });
     }
     await service.save();
