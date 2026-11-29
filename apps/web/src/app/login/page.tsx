@@ -1,4 +1,5 @@
 "use client";
+import { BrandName } from "@/components/branding";
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
@@ -101,7 +102,7 @@ export default function LoginPage() {
     <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4">
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-[-20%] h-[60vh] w-[80vw] -translate-x-1/2 rounded-full bg-white/[0.04] blur-3xl" />
       <div className="glass-raised animate-rise w-full max-w-sm p-8">
-        <h1 className="text-center text-xl font-semibold tracking-[0.35em]">NIMBUS</h1>
+        <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /><//h1>
         <p className="mt-1 text-center text-xs text-muted">One platform. Every service.</p>
 
         <form onSubmit={onSubmit} className="mt-8 space-y-4" aria-describedby={error ? "login-error" : undefined}>
