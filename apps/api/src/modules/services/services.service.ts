@@ -1,3 +1,4 @@
+import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory } from "../software/minecraft-runtime";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
@@ -180,15 +181,14 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const expectedVersion = service.expectedVersion ?? (versionProbe === "minecraft-log" ? service.softwareVersion ?? "" : "");
     if (service.software && !service.versionProbe && versionProbe !== "minecraft-log") throw new BadRequestException("Legacy catalog installation lacks verification settings; use normal deletion and assign the published version again");
     if (versionProbe && !expectedVersion) throw new BadRequestException("Installation verification settings are missing; assign the published software again");
-    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active" }, { $set: { status: "installing" } }, { new: true });
-    if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
-    if (versionProbe === "minecraft-log" && (locked.dockerImage.startsWith("itzg/minecraft-server:") || locked.dockerImage.startsWith("itzg/minecraft-server@"))) {
-      if (locked.ramMb < 1024) { locked.status = "error"; await locked.save(); throw new BadRequestException("Minecraft requires at least 1024 MB RAM"); }
-      locked.envVars.set("MEMORY", Math.min(Math.floor(locked.ramMb * 0.75), locked.ramMb - 256) + "M");
-      locked.envVars.delete("INIT_MEMORY");
-      locked.envVars.delete("MAX_MEMORY");
-      await locked.save();
+    let runtimeImage = service.dockerImage;
+    const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
+    if (versionProbe === "minecraft-log" && isMinecraftImage(runtimeImage)) {
+      runtimeImage = await minecraftRuntime(expectedVersion, environment.TYPE ?? "VANILLA");
+      applyMinecraftMemory(environment, service.ramMb);
     }
+    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active" }, { $set: { status: "installing", dockerImage: runtimeImage, envVars: environment, versionProbe, expectedVersion } }, { new: true });
+    if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
     await this.installExisting(locked, node, versionProbe, expectedVersion);
     await this.audit.log({ actorId: actor.id, action: "services.retryInstall", targetType: "service", targetId: id, sensitive: true });
     return locked;
