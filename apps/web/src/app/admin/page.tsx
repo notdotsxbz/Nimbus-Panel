@@ -18,7 +18,11 @@ export default function AdminDashboard() {
   useEffect(() => {
     const user = currentUser();
     if (!user) return;
-    void (async () => {
+    let alive = true;
+    let running = false;
+    const refresh = async () => {
+      if (running || !alive) return;
+      running = true;
       try {
         const [services, nodesRaw] = await Promise.all([
           api.get<DashboardData["services"]>("/services/stats"),
@@ -28,6 +32,8 @@ export default function AdminDashboard() {
         // /nodes returns a plain array; tolerate both shapes defensively
         const nodeList = Array.isArray(nodesRaw) ? nodesRaw : nodesRaw.items ?? [];
         const online = nodeList.filter((n) => n.online).length;
+        if (!alive) return;
+        setError(null);
         setData({
           users: usersRes.total,
           services,
@@ -39,9 +45,14 @@ export default function AdminDashboard() {
           },
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load dashboard");
-      }
-    })();
+        if (alive) setError(err instanceof Error ? err.message : "Failed to load dashboard");
+      } finally { running = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 15000);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
   }, []);
 
   if (error) {
