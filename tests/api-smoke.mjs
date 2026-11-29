@@ -492,6 +492,16 @@ async function call(path, { method = "GET", token, body } = {}) {
   const custBcast = await call("/notifications/broadcast", { method: "POST", token: custToken, body: { title: "nope", body: "nope" } });
   check("customer cannot broadcast (admin-only)", custBcast.status === 403, `status=${custBcast.status}`);
 
+  const orphanPath = "/services/" + svc.body?._id + "/remove-orphan";
+  const deniedOrphan = await call(orphanPath, { method: "POST", token: custToken, body: { confirmedId: svc.body?._id, verifiedAbsent: true } });
+  check("customer cannot remove orphan record", deniedOrphan.status === 403);
+  const unconfirmedOrphan = await call(orphanPath, { method: "POST", token: ownerToken, body: { confirmedId: svc.body?._id, verifiedAbsent: false } });
+  check("orphan removal requires explicit verification", unconfirmedOrphan.status === 400);
+  const removedOrphan = await call(orphanPath, { method: "POST", token: ownerToken, body: { confirmedId: svc.body?._id, verifiedAbsent: true } });
+  check("owner can remove verified orphan without claiming remote cleanup", removedOrphan.status === 201 && removedOrphan.body?.remoteCleanupVerified === false);
+  const removedCheck = await call("/services/" + svc.body?._id, { token: ownerToken });
+  check("orphan record no longer exists", removedCheck.status === 404);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => {
