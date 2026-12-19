@@ -525,20 +525,33 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   check("external service list requires API key", noApiKey.status === 401);
   const customerKey = await call("/api-keys", { token: custToken });
   check("customer cannot manage admin API keys", customerKey.status === 403);
-  const scoped = await call("/api-keys", { method: "POST", token: ownerToken, body: { name: "Smoke read only", scopes: ["virtual-machines:read"], days: 1 } });
-  check("admin creates expiring scoped API key", scoped.status === 201 && !!scoped.body?.secret && !!scoped.body?.id);
+  // The seeded owner still has mustChangePassword=true. External credentials must
+  // not be issued until account setup is complete; use a separate initialized admin.
+  const keyBody = { name: "Smoke read only", scopes: ["virtual-machines:read"], days: 1 };
+  const bootstrapKey = await call("/api-keys", { method: "POST", token: ownerToken, body: keyBody });
+  check("bootstrap owner cannot issue external credentials before account setup", bootstrapKey.status === 403, "status=" + bootstrapKey.status);
+  const keyAdminName = "keyadmin" + suffix;
+  const keyAdmin = await call("/users", { method: "POST", token: ownerToken, body: { email: keyAdminName + "@example.com", username: keyAdminName, password: "smoke-key-admin-123", role: "admin" } });
+  check("initialized API key admin created", keyAdmin.status === 201 && keyAdmin.body?.mustChangePassword === false, "status=" + keyAdmin.status);
+  const keyLogin = await call("/auth/test-login", { method: "POST", body: { identifier: keyAdminName, password: "smoke-key-admin-123" } });
+  check("initialized admin authenticated", keyLogin.status === 200 && !!keyLogin.body?.token, "status=" + keyLogin.status);
+  const keyToken = keyLogin.body?.token;
+  const scoped = await call("/api-keys", { method: "POST", token: keyToken, body: keyBody });
+  check("admin creates expiring scoped API key", scoped.status === 201 && !!scoped.body?.secret && typeof scoped.body?.id === "string", "status=" + scoped.status);
   if (scoped.body?.secret && scoped.body?.id) {
     const secret = scoped.body.secret;
     const scopedRead = await call("/external/virtual-machines", { apiKey: secret });
-    check("API key permits granted read scope", scopedRead.status === 200 && Array.isArray(scopedRead.body));
+    check("API key permits granted read scope", scopedRead.status === 200 && Array.isArray(scopedRead.body), "status=" + scopedRead.status);
     const scopedDenied = await call("/external/services", { apiKey: secret });
     check("API key cannot exceed scope", scopedDenied.status === 403);
     const normalDenied = await call("/auth/me", { apiKey: secret });
     check("API key cannot authenticate normal panel routes", normalDenied.status === 401);
-    const keys = await call("/api-keys", { token: ownerToken });
-    check("API key list does not disclose secret or digest", keys.status === 200 && Array.isArray(keys.body) && !JSON.stringify(keys.body).includes(secret) && keys.body.every(key => !key.digest));
-    const revoked = await call("/api-keys/" + scoped.body.id, { method: "DELETE", token: ownerToken });
-    check("admin revokes own external key", revoked.status === 200);
+    const keys = await call("/api-keys", { token: keyToken });
+    check("API key list does not disclose secret or digest", keys.status === 200 && Array.isArray(keys.body) && !JSON.stringify(keys.body).includes(secret) && keys.body.every(key => !key.digest) && keys.body.some(key => key._id === scoped.body.id), "status=" + keys.status);
+    const crossRevoke = await call("/api-keys/" + scoped.body.id, { method: "DELETE", token: ownerToken });
+    check("another operator cannot revoke a key they do not own", crossRevoke.status === 403, "status=" + crossRevoke.status);
+    const revoked = await call("/api-keys/" + scoped.body.id, { method: "DELETE", token: keyToken });
+    check("admin revokes own external key", revoked.status === 200 && revoked.body?.ok === true, "status=" + revoked.status);
     const revokedDenied = await call("/external/virtual-machines", { apiKey: secret });
     check("revoked API key is denied", revokedDenied.status === 401);
   }
