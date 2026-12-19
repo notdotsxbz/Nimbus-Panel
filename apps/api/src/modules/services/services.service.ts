@@ -3,7 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
 import { Model, Types } from "mongoose";
-import type { PowerAction, ServiceStatus } from "@nimbus/shared";
+import type { PowerAction, ServiceStatus, ServiceType } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
@@ -11,6 +11,12 @@ import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
 import { User, UserDocument } from "../users/user.schema";
+
+const SERVICE_TYPES = ["minecraft", "discord", "website", "backend", "nodejs", "python", "vps", "vds", "mongodb", "database", "docker", "custom", "lavalink"] as const satisfies readonly ServiceType[];
+
+function isServiceType(value: unknown): value is ServiceType {
+  return SERVICE_TYPES.some(type => type === value);
+}
 
 export interface CreateServiceDto {
   name: string;
@@ -105,6 +111,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (dto.ramMb <= 0 || dto.diskGb <= 0) throw new BadRequestException("Invalid resource limits");
     if (dto.expiresAt !== undefined && (!Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())) throw new BadRequestException("Expiry must be a future date");
     if (["vps", "vds"].includes(String(dto.type ?? "").toLowerCase())) throw new BadRequestException("VPS/VDS provisioning is unavailable until a KVM/libvirt provider and virtualization Node Agent are installed and verified. This endpoint provisions Docker workloads only.");
+    if (!isServiceType(dto.type)) throw new BadRequestException("Unsupported service type");
     const customer = await this.users.findById(dto.ownerId);
     if (!customer || customer.role !== "customer" || customer.suspended || customer.deletedAt) throw new BadRequestException("Choose an active customer account");
     const node = await this.nodes.get(dto.nodeId);
@@ -120,6 +127,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
     const service = await this.services.create({
       ...dto,
+      type: dto.type,
+      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+      envVars: new Map(Object.entries(dto.envVars ?? {})),
       ownerId: new Types.ObjectId(dto.ownerId),
       nodeId: new Types.ObjectId(dto.nodeId),
       startupCommand: dto.startupCommand ?? [],
