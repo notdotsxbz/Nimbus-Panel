@@ -121,8 +121,17 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!node.online || node.maintenanceMode) {
       throw new BadRequestException("Node is offline or in maintenance mode");
     }
-    const [ram, disk] = await Promise.all([this.allocatedRam(dto.nodeId), this.allocatedDisk(dto.nodeId)]);
-    if (ram + dto.ramMb > node.ramTotalMb) throw new BadRequestException(`Insufficient RAM capacity on node: ${ram} MiB reserved + ${dto.ramMb} MiB requested exceeds ${node.ramTotalMb} MiB total. Failed installs without containers do not reserve capacity.`);
+    let [ram, disk] = await Promise.all([this.allocatedRam(dto.nodeId), this.allocatedDisk(dto.nodeId)]);
+    if (ram + dto.ramMb > node.ramTotalMb || disk + dto.diskGb > node.diskTotalGb) {
+      // Reconcile a bounded batch of older failed installs before rejecting capacity.
+      const failed = await this.services.find({nodeId:node._id,status:"error",containerId:null,containerAbsentVerified:{$ne:true},deletionPending:{$ne:true}}).limit(20);
+      await Promise.all(failed.map(async row => {
+        const presence = await this.nodes.agentCall(node,`/services/${row._id}/presence`,undefined,"GET",3000).catch(()=>null);
+        if (presence?.absent === true) await this.services.updateOne({_id:row._id,status:"error",containerId:null,deletionPending:{$ne:true}},{$set:{containerAbsentVerified:true}});
+      }));
+      [ram,disk] = await Promise.all([this.allocatedRam(dto.nodeId),this.allocatedDisk(dto.nodeId)]);
+    }
+    if (ram + dto.ramMb > node.ramTotalMb) throw new BadRequestException(`Insufficient RAM capacity on node: ${ram} MiB reserved + ${dto.ramMb} MiB requested exceeds ${node.ramTotalMb} MiB total. Only agent-verified absent failed installs release reservations.`);
     if (disk + dto.diskGb > node.diskTotalGb) throw new BadRequestException(`Insufficient disk capacity on node: ${disk} GiB reserved + ${dto.diskGb} GiB requested exceeds ${node.diskTotalGb} GiB total.`);
 
     const service = await this.services.create({
@@ -203,10 +212,15 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
       service.containerId = installed.containerId;
+      service.containerAbsentVerified = false;
       service.status = "online";
       service.activity.push({ at: new Date(), action: "install", ok: true, detail: "container=" + installed.containerId });
     } catch (err) {
       service.status = "error";
+      // A timeout may have created a container. Fail closed unless the agent
+      // can verify absence after the lifecycle operation has finished.
+      const presence = await this.nodes.agentCall(node, `/services/${service._id}/presence`, undefined, "GET").catch(() => null);
+      service.containerAbsentVerified = presence?.absent === true;
       service.activity.push({
         at: new Date(),
         action: "install",
@@ -222,7 +236,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async retryInstall(id: string, actor: AuthUser) {
     if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can retry installation");
     const service = await this.get(id, actor);
-    if (service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
+    if (service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
     const node = await this.nodes.get(service.nodeId.toString());
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
     const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
@@ -235,7 +249,11 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       runtimeImage = await minecraftRuntime(expectedVersion, environment.TYPE ?? "VANILLA");
       applyMinecraftMemory(environment, service.ramMb);
     }
-    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active" }, { $set: { status: "installing", dockerImage: runtimeImage, envVars: environment, versionProbe, expectedVersion } }, { new: true });
+    const presence = await this.nodes.agentCall(node, `/services/${service._id}/presence`, undefined, "GET").catch(() => null);
+    if (presence?.absent !== true) throw new BadRequestException("Cannot verify the failed service has no container. Update the node agent or delete the service safely before retrying.");
+    const [ram,disk] = await Promise.all([this.allocatedRam(service.nodeId.toString(), id),this.allocatedDisk(service.nodeId.toString(), id)]);
+    if (ram + service.ramMb > node.ramTotalMb || disk + service.diskGb > node.diskTotalGb) throw new BadRequestException("Insufficient node RAM or disk capacity to retry installation");
+    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active", deletionPending: { $ne: true } }, { $set: { status: "installing", containerAbsentVerified: false, dockerImage: runtimeImage, envVars: environment, versionProbe, expectedVersion } }, { new: true });
     if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
     await this.installExisting(locked, node, versionProbe, expectedVersion);
     await this.audit.log({ actorId: actor.id, action: "services.retryInstall", targetType: "service", targetId: id, sensitive: true });
@@ -259,8 +277,12 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     const node = await this.nodes.get((service.nodeId as Types.ObjectId).toString());
     const before = service.status;
-    service.status =
+    const nextStatus =
       action === "start" ? "starting" : action === "stop" ? "stopping" : action === "restart" ? "restarting" : "installing";
+    const locked = await this.services.updateOne({_id:service._id,status:before,deletionPending:{$ne:true}},{$set:{status:nextStatus,containerAbsentVerified:false}});
+    if (!locked.modifiedCount) throw new BadRequestException("Service state changed or deletion pending");
+    service.status = nextStatus;
+    service.containerAbsentVerified = false;
     service.activity.push({ at: new Date(), action, ok: true });
     await service.save();
     try {
@@ -315,6 +337,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async suspend(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
+    if (service.deletionPending || ["installing","updating","starting","stopping","restarting"].includes(service.status)) throw new BadRequestException("Service operation or deletion pending");
     if (service.subscriptionStatus === "suspended") return service;
     if (service.subscriptionStatus === "expired") throw new BadRequestException("Extend the expiry before suspending or restoring the service");
     // Do not claim suspension until the node confirms the container stopped.
@@ -331,6 +354,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async unsuspend(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
+    if (service.deletionPending) throw new BadRequestException("Service deletion pending");
     if (service.expiresAt && service.expiresAt <= new Date()) throw new BadRequestException("Extend the expiry date before unsuspending");
     if (service.subscriptionStatus !== "suspended") throw new BadRequestException("Service is not suspended");
     service.subscriptionStatus = "active";
@@ -342,14 +366,19 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async remove(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
+    if (["installing","updating","starting","stopping","restarting"].includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
+    const locked = await this.services.updateOne({_id:service._id,status:{$nin:["installing","updating","starting","stopping","restarting"]}},{$set:{deletionPending:true}});
+    if (!locked.matchedCount) throw new BadRequestException("Service state changed; refresh before deleting");
+    // Keep deletion pending on failure so retries cannot revive a partly removed
+    // workload. Repeating Delete is safe and retains the data directory.
     // Never remove the database record until the node confirms cleanup.
     try {
       const node = await this.nodes.get(service.nodeId.toString());
       if (node.status === "retired") throw new Error("Node retired");
-      const result = await this.nodes.agentCall(node, `/services/${service._id}/delete`);
+      const result = await this.nodes.agentCall(node, `/services/${service._id}/delete`, undefined, "POST", 25_000);
       if (result?.status !== "deleted") throw new Error("Agent did not confirm deletion");
     } catch {
-      throw new BadRequestException("Deletion could not be verified on the compute node. Reconnect the node and retry. If the container is absent and the node cannot be recovered, use the owner-only verified orphan cleanup procedure. No service data was removed.");
+      throw new BadRequestException("Deletion could not be verified on the compute node. Reconnect the node and retry. If the container is absent and the node cannot be recovered, use the owner-only verified orphan cleanup procedure. The panel record and data directory were retained; retry deletion after updating the node agent.");
     }
     // Release only allocations belonging to the deleted service.
     await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
@@ -364,8 +393,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (confirmedId !== id || verifiedAbsent !== true) throw new BadRequestException("Verify the container is absent on the host and confirm the exact service ID");
     const service = await this.get(id, actor);
     if (!["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
-    const node = await this.nodes.get(service.nodeId.toString());
-    if (node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
+    const node = await this.nodes.get(service.nodeId.toString()).catch(error => { if (error instanceof NotFoundException) return null; throw error; });
+    if (node && node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
     await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
     await this.services.deleteOne({ _id: service._id });
     await this.audit.log({ actorId: actor.id, action: "services.orphanRecordRemoved", targetType: "service", targetId: id, sensitive: true, detail: "Owner attested container absence; no remote cleanup performed" });
@@ -374,7 +403,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** Stop expired workloads before marking them expired; retry transient node failures. */
   async expireSweep(): Promise<number> {
-    const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active" }).limit(100);
+    const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active", deletionPending:{$ne:true},status:{$nin:["installing","updating","starting","stopping","restarting"]} }).limit(100);
     let stopped = 0;
     for (const service of expired) {
       try {
@@ -405,19 +434,19 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return { total, active, expired, suspended, byType: byStatus };
   }
 
-  private allocatedRam(nodeId: string) {
+  private allocatedRam(nodeId: string, excludeId?: string) {
     return this.services
       .aggregate<{ total: number }>([
-        { $match: { nodeId: new Types.ObjectId(nodeId), $nor: [{ status: "error", containerId: null }] } },
+        { $match: { nodeId: new Types.ObjectId(nodeId), ...(excludeId ? { _id: { $ne: new Types.ObjectId(excludeId) } } : {}), $nor: [{ status: "error", containerId: null, containerAbsentVerified: true }] } },
         { $group: { _id: null, total: { $sum: "$ramMb" } } },
       ])
       .then((r) => (r[0]?.total ?? 0));
   }
 
-  private allocatedDisk(nodeId: string) {
+  private allocatedDisk(nodeId: string, excludeId?: string) {
     return this.services
       .aggregate<{ total: number }>([
-        { $match: { nodeId: new Types.ObjectId(nodeId), $nor: [{ status: "error", containerId: null }] } },
+        { $match: { nodeId: new Types.ObjectId(nodeId), ...(excludeId ? { _id: { $ne: new Types.ObjectId(excludeId) } } : {}), $nor: [{ status: "error", containerId: null, containerAbsentVerified: true }] } },
         { $group: { _id: null, total: { $sum: "$diskGb" } } },
       ])
       .then((r) => (r[0]?.total ?? 0));

@@ -15,6 +15,7 @@ interface ServiceRow {
   nodeId: { _id: string; name: string } | string;
   expiresAt?: string;
   subscriptionStatus?: string;
+  deletionPending?: boolean;
   activity?: { action: string; ok: boolean; detail?: string }[];
 }
 
@@ -190,7 +191,7 @@ export default function AdminServices() {
   };
 
   const serviceAction = async (service: ServiceRow, action: "suspend" | "unsuspend" | "delete") => {
-    if (!window.confirm(action === "delete" ? `Permanently delete "${service.name}" and its container? This cannot be undone.` : `${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
+    if (!window.confirm(action === "delete" ? `Permanently delete "${service.name}" and its containers? Data directories are retained on the node for recovery.` : `${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
     setWorkingId(service._id);
     try {
       if (action === "delete") await api.del(`/services/${service._id}`);
@@ -271,9 +272,9 @@ export default function AdminServices() {
                 <td className="tnum px-5 py-3 text-xs text-muted">
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
-                <td className="px-5 py-3"><StatusBadge status={s.status} /></td>
+                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? "Deletion pending" : s.status} /></td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>Delete</button>{s.status === "error" && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?"Retry deletion":"Delete"}</button>{s.status === "error" && !s.deletionPending && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (

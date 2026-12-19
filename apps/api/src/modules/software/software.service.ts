@@ -575,7 +575,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   async changeServiceSoftware(serviceId: string, softwareId: string, versionId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) throw new BadRequestException("VPS/VDS operating systems can only be changed by an authorized administrator through the OS management workflow");
-    if (service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
+    if (service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
     if (["installing", "updating", "starting", "stopping", "restarting"].includes(service.status)) throw new BadRequestException("Wait for the current service operation to finish first");
     if (!Types.ObjectId.isValid(softwareId) || !Types.ObjectId.isValid(versionId)) throw new BadRequestException("Invalid software or version");
     const [software, version] = await Promise.all([this.catalog.findById(softwareId), this.versions.findById(versionId)]);
@@ -605,6 +605,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     let agentNode: any;
     let agentUpgrade: any;
     let serviceStateSaved = false;
+    let upgradeLocked = false;
     const operation = await this.operations.create({
       serviceId: service._id, requestedBy: new Types.ObjectId(actor.id), softwareId: software._id, versionId: version._id,
       previousSoftware: service.software ?? "", previousVersion: service.softwareVersion ?? "",
@@ -614,7 +615,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       const backup = await this.backups.create(serviceId, actor, "pre-update", "local");
       if (backup.status !== "completed") throw new BadRequestException("Pre-update backup failed; the existing service was not changed");
       operation.backupId = backup._id.toString();
-      service.status = "updating"; await service.save();
+      const stateLock = await service.$model("Service").updateOne({ _id:service._id, status:beforeStatus, deletionPending:{$ne:true} }, { $set: { status: "updating", containerAbsentVerified: false } });
+      if (!stateLock.matchedCount) throw new BadRequestException("Service was removed during backup");
+      upgradeLocked = true;
+      service.status = "updating"; service.containerAbsentVerified = false; await service.save();
       operation.status = "updating"; operation.progress = 25; await operation.save();
       agentNode = await this.nodes.get(service.nodeId.toString());
       agentUpgrade = await this.nodes.agentCall(agentNode, "/services/" + service._id.toString() + "/upgrade", {
@@ -656,7 +660,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       const rollbackNeedsAttention = (!!agentUpgrade && !rollbackSucceeded) || failureDetail.toLowerCase().includes("rollback needs administrator attention");
       service.status = rollbackNeedsAttention ? "error" : beforeStatus;
       service.activity.push({ at: new Date(), action: "software.upgrade.failed", ok: false, detail: failureDetail.slice(0, 300) });
-      await service.save();
+      if (upgradeLocked) await service.save();
       operation.status = "failed"; operation.error = failureDetail.slice(0, 500); operation.completedAt = new Date(); await operation.save();
       await this.audit.log({ actorId: actor.id, action: "software.service.upgrade_failed", targetType: "service", targetId: serviceId, detail: operation._id.toString(), sensitive: true });
       throw error instanceof BadRequestException ? error : new BadRequestException(rollbackNeedsAttention ? "Upgrade failed and rollback could not be verified. The service was marked for administrator attention." : "Software upgrade failed. The previous confirmed software/version was retained.");

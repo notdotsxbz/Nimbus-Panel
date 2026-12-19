@@ -517,6 +517,18 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   check("customer cannot inspect provider config", vmProvider.status === 403);
   const vmAdmin = await call("/virtual-machines/provider", { token: ownerToken });
   check("admin can inspect provider availability without credentials", vmAdmin.status === 200 && typeof vmAdmin.body?.configured === "boolean");
+  const vmConfigureDenied = await call("/virtual-machines/provider", { method:"POST", token:custToken, body:{} });
+  check("customer cannot configure Proxmox", vmConfigureDenied.status === 403);
+  const invalidProvider = await call("/virtual-machines/provider", { method:"POST", token:ownerToken, body:{origin:"http://localhost",node:"pve",token:"test",ca:"",templates:[]} });
+  check("unsafe Proxmox origin rejected", invalidProvider.status === 400 || invalidProvider.status === 409);
+  const templateDenied = await call("/virtual-machines/provider/templates", {token:custToken});
+  check("customer cannot discover provider templates", templateDenied.status === 403);
+  const discordDenied = await call("/integrations/discord-mfa", {method:"POST",token:custToken,body:{botToken:"test"}});
+  check("customer cannot configure Discord bot", discordDenied.status === 403);
+  const discordInvalid = await call("/integrations/discord-mfa", {method:"POST",token:ownerToken,body:{botToken:"invalid"}});
+  check("invalid Discord token rejected before external request", discordInvalid.status === 400);
+  const discordStatus = await call("/integrations/discord-mfa", {token:ownerToken});
+  check("Discord configuration status excludes bot token", discordStatus.status === 200 && typeof discordStatus.body?.connected === "boolean" && !("botToken" in discordStatus.body));
   const mfa = await call("/auth/discord-mfa", { token: ownerToken });
   check("MFA status is available to authenticated accounts", mfa.status === 200 && typeof mfa.body?.enabled === "boolean");
   const bogusMfa = await call("/auth/discord-mfa/verify", { method: "POST", body: { challengeId: "invalid", code: "00000000" } });

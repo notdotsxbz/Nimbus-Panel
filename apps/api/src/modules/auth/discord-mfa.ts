@@ -5,6 +5,7 @@ import { randomBytes, randomInt, createHmac } from "node:crypto";
 import { env } from "../../config/env";
 import { User } from "../users/user.schema";
 import { AuditService } from "../audit/audit.service";
+import { IntegrationsService } from "../integrations/integrations.service";
 type Purpose = "login" | "enable" | "disable";
 @Schema({collection:"discord_mfa_challenges"})
 export class DiscordChallenge {
@@ -24,11 +25,11 @@ DiscordChallengeSchema.index({userId:1,purpose:1},{unique:true});
 DiscordChallengeSchema.index({expiresAt:1},{expireAfterSeconds:0});
 @Injectable()
 export class DiscordMfa {
-  constructor(@InjectModel(User.name) private readonly users:Model<User>,@InjectModel(DiscordChallenge.name) private readonly challenges:Model<DiscordChallenge>,private readonly audit:AuditService){}
-  configured(){return Boolean(process.env.DISCORD_MFA_BOT_TOKEN);}
+  constructor(@InjectModel(User.name) private readonly users:Model<User>,@InjectModel(DiscordChallenge.name) private readonly challenges:Model<DiscordChallenge>,private readonly audit:AuditService,private readonly integrations:IntegrationsService){}
+  async configured(){return Boolean(await this.integrations.discordMfaToken());}
   private hash(value:string){return createHmac("sha256",env.integrationEncryptionKey).update(value).digest("hex");}
   private async account(id:string){const user=await this.users.findById(id).select("+discordMfaId +tokenVersion");if(!user||user.deletedAt||user.suspended)throw new UnauthorizedException();return user;}
-  async status(id:string){const user=await this.account(id);return {configured:this.configured(),enabled:Boolean(user.discordMfaId)};}
+  async status(id:string){const user=await this.account(id);return {configured:await this.configured(),enabled:Boolean(user.discordMfaId)};}
   async loginChallenge(id:string){const user=await this.account(id);if(!user.discordMfaId)return null;return this.issue(id,user.discordMfaId,"login",user.tokenVersion??0);}
   async setup(id:string,discordId:string,disable:boolean){
     const user=await this.account(id);
@@ -38,14 +39,15 @@ export class DiscordMfa {
     return this.issue(id,discordId,"enable",user.tokenVersion??0);
   }
   private async issue(userId:string,discordId:string,purpose:Purpose,version:number){
-    if(!this.configured())throw new ServiceUnavailableException("Discord MFA bot is unavailable; contact the administrator");
+    const botToken=await this.integrations.discordMfaToken();
+    if(!botToken)throw new ServiceUnavailableException("Discord MFA bot is unavailable; contact the administrator");
     const now=new Date(),challenge=randomBytes(32).toString("base64url"),code=String(randomInt(0,100000000)).padStart(8,"0");
     const digest=this.hash(challenge);
     try {
       await this.challenges.findOneAndUpdate({userId:new Types.ObjectId(userId),purpose,sentAt:{$lte:new Date(Date.now()-60000)}},{$set:{discordId,challenge:digest,otpHash:this.hash(challenge+":"+code),tokenVersion:version,sentAt:now,expiresAt:new Date(Date.now()+5*60000),attempts:0},$unset:{consumedAt:""}},{upsert:true,new:true});
     }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Wait one minute before requesting another code");throw error;}
     try {
-      const headers={Authorization:"Bot "+process.env.DISCORD_MFA_BOT_TOKEN,"Content-Type":"application/json"};
+      const headers={Authorization:"Bot "+botToken,"Content-Type":"application/json"};
       const dm=await fetch("https://discord.com/api/v10/users/@me/channels",{method:"POST",headers,body:JSON.stringify({recipient_id:discordId}),redirect:"error",signal:AbortSignal.timeout(8000)});
       if(!dm.ok)throw new Error("DM unavailable");
       const channel=await dm.json() as {id?:string};

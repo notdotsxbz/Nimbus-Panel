@@ -272,17 +272,28 @@ See [docs/COMMANDS.md](docs/COMMANDS.md) for the complete command reference and
 
 ### Optional provider setup
 
-- **Proxmox:** set `PROXMOX_URL`, `PROXMOX_NODE`, `PROXMOX_API_TOKEN`,
-  `PROXMOX_TEMPLATE_IDS` and, when needed, `PROXMOX_CA_PEM` in the control-plane
-  environment. Use HTTPS with a trusted certificate and a dedicated least-privilege
-  Proxmox token, not root. Keep the Proxmox host private. Open **Admin → Virtual
-  Machines** after configuration; customers use **Dashboard → Virtual Machines**.
+- **Proxmox:** as the panel owner, open **Admin → Virtual Machines → Proxmox
+  node & OS templates**. Enter the HTTPS origin (e.g. `https://pve.example.com:8006`),
+  node name, API token (`user@realm!tokenid=secret`), and the Proxmox CA certificate
+  if necessary. Nimbus verifies access and stores credentials encrypted. Create
+  QEMU OS templates on Proxmox first, refresh the discovered templates in Nimbus,
+  select approved templates, then save. Deploy an approved template or assign an
+  existing VM to a customer. Customers use **Dashboard → Virtual Machines**.
+  One node is supported; the address/node identity is fixed once configured to
+  prevent existing VM IDs being redirected to another host. Token rotation and
+  template approval remain available. Existing environment settings
+  (`PROXMOX_URL`, `PROXMOX_NODE`, `PROXMOX_API_TOKEN`, `PROXMOX_TEMPLATE_IDS`,
+  `PROXMOX_CA_PEM`) remain a fallback. Use a private trusted host and least-privilege token.
 - **noVNC:** ensure the reverse proxy forwards WebSocket upgrades for
   `/api/v1/vm-console`. Use same-origin HTTPS; validate the actual Proxmox console
   ticket flow before making it available to customers.
-- **Discord MFA:** configure `DISCORD_MFA_BOT_TOKEN` using your own bot capable
-  of delivering DMs. Users enroll from account settings. Establish an administrator
-  recovery process before production use; DM-based MFA is not phishing-resistant.
+- **Discord MFA:** open **Admin → Settings → Discord two-factor authentication**
+  as the owner. Enter the Discord bot token and validate/save; only non-secret bot
+  status is returned. Use the same bot identity for subsequent token rotation.
+  The existing `DISCORD_MFA_BOT_TOKEN` environment variable remains a fallback.
+  Users enroll from account settings. Verify the bot can deliver DMs before
+  enrollment. Establish an administrator recovery process before production use;
+  DM-based MFA is not phishing-resistant.
 - **External integrations:** open **Admin → API Keys** after completing account
   setup. Select the minimum necessary scope, copy the secret once and keep it
   private. The header is `x-nimbus-api-key`; revoke unused credentials.
@@ -338,3 +349,21 @@ This project is licensed under the Apache License, Version 2.0. You may obtain a
 copy of the License at: [https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
 The complete license text is in the [LICENSE](LICENSE) file at the repository root.
+
+
+
+### Service deletion and capacity reconciliation
+
+Update the control plane **and every compute node agent** to the same release
+(using the existing node upgrade procedure). Delete from **Admin → Services**;
+the agent removes only matching service/rollback containers and verifies
+absence, preserving service data directories. If the node is unreachable the
+record remains pending deletion; retry after reconnecting. Owner-attested orphan
+recovery is available for offline/retired or missing nodes after verifying
+container absence independently. Allocations are released only after verified
+deletion or explicit owner recovery.
+
+Failed installs reserve capacity until the updated agent confirms no service
+container exists. On insufficient capacity, the API checks a bounded batch of
+older failed records; retries also verify absence and recheck RAM/disk limits.
+The data directory remains on disk, so monitor host filesystem usage separately.

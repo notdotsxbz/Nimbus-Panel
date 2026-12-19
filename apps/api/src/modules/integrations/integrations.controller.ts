@@ -7,6 +7,15 @@ import { IntegrationsService } from "./integrations.service";
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}
 
+  @Get("discord-mfa")
+  discordStatus() { return this.integrations.discordMfaStatus(); }
+
+  @Post("discord-mfa")
+  @Roles("owner")
+  connectDiscord(@Body() dto: { botToken: string }, @CurrentUser() user: AuthUser) {
+    return this.integrations.connectDiscordMfa(dto.botToken, user.id);
+  }
+
   @Get("firebase")
   status() {
     return this.integrations.firebaseStatus();
