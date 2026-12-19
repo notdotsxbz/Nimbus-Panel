@@ -25,7 +25,7 @@ export class VirtualizationService {
     const rows = await this.vms.find(isStaffRole(actor.role) ? {} : { ownerId: new Types.ObjectId(actor.id) }).limit(200).lean();
     return rows.map(vm => ({ _id: vm._id, name: vm.name, vmid: vm.vmid, state: vm.state, node: vm.node, ...(isStaffRole(actor.role) ? { ownerId: vm.ownerId, retainedVms: vm.retainedVms } : {}) }));
   }
-  async inspect(id: string, actor: AuthUser) {
+  async inspect(id: string, actor: AuthUser): Promise<{ _id: Types.ObjectId; name: string; vmid: number; state: string; pending: boolean; status: VMStatus | null; hardware: { cores: number; sockets: number; memory?: number; bios?: string; machine?: string } | null }> {
     const vm = await this.owned(id, actor);
     if (vm.task) {
       const task = await this.pve.taskStatus(vm.taskNode!, vm.task);
