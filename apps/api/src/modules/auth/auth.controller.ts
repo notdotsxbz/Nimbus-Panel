@@ -8,6 +8,7 @@ import {
   Res,
   UnauthorizedException,
 } from "@nestjs/common";
+import { DiscordMfa } from "./discord-mfa";
 import { JwtService } from "@nestjs/jwt";
 import { Throttle } from "@nestjs/throttler";
 import type { Response } from "express";
@@ -26,6 +27,7 @@ export class AuthController {
     private readonly jwt: JwtService,
     private readonly integrations: IntegrationsService,
     private readonly audit: AuditService,
+    private readonly discord: DiscordMfa,
   ) {}
 
   @Public()
@@ -34,6 +36,7 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 3 } })
   async bootstrapOwner(@Body() body: { email: string; password: string }) {
     const owner = await this.users.verifyBootstrapOwner(body.email, body.password);
+    if ((await this.discord.status(owner._id.toString())).enabled) throw new UnauthorizedException("Discord MFA is enabled; use the normal login flow");
     const firebaseUser = await this.integrations.createFirebaseAuthUser(owner.email, body.password);
     await this.users.linkFirebaseUid(owner, firebaseUser.uid);
     return { ok: true };
@@ -63,6 +66,8 @@ export class AuthController {
       throw new UnauthorizedException("Invalid credentials");
     }
 
+    const challenge = await this.discord.loginChallenge(user._id.toString());
+    if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({
       actorId: user._id.toString(),
@@ -87,6 +92,8 @@ export class AuthController {
     if (!user || user.suspended || user.deletedAt) {
       throw new UnauthorizedException("Invalid credentials");
     }
+    const challenge = await this.discord.loginChallenge(user._id.toString());
+    if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
     this.setCookie(res, token);
@@ -114,6 +121,7 @@ export class AuthController {
       if (existingEmail) throw new UnauthorizedException("An account with this email already exists. Sign in instead.");
       user = await this.users.createFirebaseUser(decoded.uid, decoded.email, decoded.name, body.username);
     } else if (body.username && user.username !== body.username.trim().toLowerCase()) {
+      if ((await this.discord.status(user._id.toString())).enabled) throw new UnauthorizedException("Sign in with your second factor before changing your username");
       // A Firebase account may already exist when a username collision is
       // corrected in the registration wizard. Re-verify through Firebase and
       // allow that same account to choose its final unique Nimbus username.
@@ -121,6 +129,8 @@ export class AuthController {
       if (!user) throw new UnauthorizedException("Could not update this account's username");
     }
     if (user.role !== "customer" || user.deletedAt || user.suspended) throw new UnauthorizedException("This account cannot self-register");
+    const challenge = await this.discord.loginChallenge(user._id.toString());
+    if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({ actorId: user._id.toString(), action: "auth.register", sensitive: true });
     const token = await this.signSession(user);
@@ -153,10 +163,44 @@ export class AuthController {
       await user.save();
     }
     if (user.suspended) throw new UnauthorizedException("Account suspended");
+    const challenge = await this.discord.loginChallenge(user._id.toString());
+    if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
+  }
+
+  @Get("discord-mfa")
+  status(@CurrentUser() user:AuthUser){return this.discord.status(user.id);}
+
+  private requireFresh(user:AuthUser){
+    if(!user.sessionIssuedAt||Date.now()/1000-user.sessionIssuedAt>600||user.mustChangePassword)throw new UnauthorizedException("Sign in again before changing your second factor.");
+  }
+  @Post("discord-mfa/setup")
+  @Throttle({default:{ttl:60000,limit:3}})
+  setup(@CurrentUser() user:AuthUser,@Body() body:{discordId?:string;disable?:boolean}){
+    this.requireFresh(user);
+    return this.discord.setup(user.id,body.discordId??"",body.disable===true);
+  }
+  @Post("discord-mfa/confirm")
+  @Throttle({default:{ttl:60000,limit:10}})
+  async confirmMfa(@CurrentUser() user:AuthUser,@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
+    this.requireFresh(user);
+    await this.discord.verify(body.challengeId,body.code,"setup",user.id);
+    res.clearCookie(JWT_COOKIE,this.cookieOptions());
+    return {ok:true};
+  }
+  @Public()
+  @Post("discord-mfa/verify")
+  @HttpCode(200)
+  @Throttle({default:{ttl:60000,limit:10}})
+  async verifyMfa(@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
+    const user=await this.discord.verify(body.challengeId,body.code,"login");
+    await this.users.recordLogin(user._id.toString(),true);
+    const token=await this.signSession(user);
+    this.setCookie(res,token);
+    return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
   }
 
   @Post("logout")
@@ -181,7 +225,7 @@ export class AuthController {
       role: user.role,
       mustChangePassword: user.mustChangePassword ?? false,
       tokenVersion: user.tokenVersion ?? 0,
-    });
+    }, { expiresIn: "7d" });
   }
 
   private routeForRole(role: string): string {
