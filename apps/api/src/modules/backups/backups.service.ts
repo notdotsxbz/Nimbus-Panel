@@ -38,7 +38,7 @@ export class BackupsService {
   }
 
   async create(serviceId: string, user: { id: string; role: string }, trigger: string, destination = "local") {
-    if (!["local", "gdrive"].includes(destination)) throw new BadRequestException("Unsupported backup destination");
+    if (destination !== "local" && destination !== "gdrive") throw new BadRequestException("Unsupported backup destination");
     const service = await this.services.get(serviceId, user as never);
     const node = await this.nodes.get(service.nodeId.toString());
     const backup = await this.backups.create({
@@ -88,10 +88,10 @@ export class BackupsService {
         serviceIds.some((id) => !Types.ObjectId.isValid(id))) {
       throw new BadRequestException("Select between 1 and 25 distinct valid service IDs");
     }
-    if (!["local", "gdrive"].includes(destination)) throw new BadRequestException("Unsupported backup destination");
+    if (destination !== "local" && destination !== "gdrive") throw new BadRequestException("Unsupported backup destination");
     // Validate the entire selection before performing any backup operation.
     await Promise.all(serviceIds.map((id) => this.services.get(id, user as never)));
-    const results = [];
+    const results: BackupDocument[] = [];
     for (const serviceId of serviceIds) {
       results.push(await this.create(serviceId, user, "manual", destination));
     }
