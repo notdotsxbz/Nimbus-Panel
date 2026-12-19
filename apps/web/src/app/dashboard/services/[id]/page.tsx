@@ -25,12 +25,20 @@ interface ServiceDetail {
   containerId?: string;
 }
 
+interface Telemetry {
+  metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
+  allocations: { host: string; port: number; protocol: string; published: boolean }[];
+}
+
+const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
+
 const TABS = ["Overview", "Console", "Files", "Minecraft", "Properties", "Software", "Backups", "Network", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ServicePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
   const [service, setService] = useState<ServiceDetail | null>(null);
   const [tab, setTab] = useState<Tab>("Overview");
   const [confirm, setConfirm] = useState<"reinstall" | null>(null);
@@ -53,8 +61,34 @@ export default function ServicePage() {
   }, [params.id, router, show]);
 
   useEffect(() => {
-    if (currentUser()) void load();
+    if (!currentUser()) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      if (!document.hidden) await load();
+      if (!cancelled) timer = setTimeout(refresh, 7000);
+    };
+    void refresh();
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [load]);
+
+  useEffect(() => {
+    setTelemetry(null);
+    if (tab !== "Overview" && tab !== "Network") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      if (!document.hidden) {
+        try {
+          const data = await api.get<Telemetry>(`/services/${params.id}/telemetry`);
+          if (!cancelled) setTelemetry(data);
+        } catch { if (!cancelled) setTelemetry(null); }
+      }
+      if (!cancelled) timer = setTimeout(refresh, 10000);
+    };
+    void refresh();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [params.id, tab]);
 
   const power = async (action: "start" | "stop" | "restart" | "reinstall") => {
     setBusy(true);
@@ -73,7 +107,10 @@ export default function ServicePage() {
     return <GlassCard className="p-10 text-center text-sm text-muted">Loading…</GlassCard>;
   }
 
-  const nodeIp = typeof service.nodeId === "object" ? service.nodeId?.ip : undefined;
+  const metrics = telemetry?.metrics;
+  const connections = telemetry?.allocations ?? [];
+  const connection = connections.find(a => a.published);
+  const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
 
   return (
     <div className="space-y-6">
@@ -98,7 +135,7 @@ export default function ServicePage() {
 
       {/* Tabs */}
       <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
-        {TABS.filter((t) => t !== "Properties" || service.type === "minecraft").map((t) => (
+        {TABS.filter((t) => !["Properties", "Minecraft"].includes(t) || service.type === "minecraft").map((t) => (
           <button
             key={t}
             role="tab"
@@ -118,17 +155,20 @@ export default function ServicePage() {
           <GlassCard className="p-6">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Connection details</h2>
             <div className="space-y-2">
-              {service.subdomain ? <CopyField label="Domain" value={service.subdomain} /> : null}
-              <CopyField label="IP" value={nodeIp} />
+              {connection ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>}
+              {connection && service.type === "minecraft" ? <p className="text-xs text-muted">Use this address in Minecraft Multiplayer.</p> : null}
               <CopyField label="Software" value={service.software} />
             </div>
           </GlassCard>
           <GlassCard className="p-6">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Resources</h2>
             <dl className="tnum space-y-2 text-sm">
-              <div className="flex justify-between"><dt className="text-muted">CPU limit</dt><dd>{service.cpuPercent}%</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">RAM</dt><dd>{service.ramMb} MB</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">Disk</dt><dd>{service.diskGb} GB</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">CPU usage / limit</dt><dd>{metrics?.cpu ?? "Unavailable"} / {service.cpuPercent}%</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Memory usage / limit</dt><dd>{metrics?.memory ?? `Unavailable / ${service.ramMb} MB`}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Data size / plan</dt><dd>{diskUsage} / {service.diskGb} GB</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Network RX / TX</dt><dd>{metrics?.network ?? "Unavailable"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Disk read / write</dt><dd>{metrics?.blockIO ?? "Unavailable"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Container state</dt><dd>{metrics?.running === undefined ? "Unavailable" : metrics.running ? "Running" : "Stopped"}</dd></div>
               {service.expiresAt ? (
                 <div className="flex justify-between"><dt className="text-muted">Expires</dt><dd>{new Date(service.expiresAt).toLocaleDateString()}</dd></div>
               ) : null}
@@ -277,9 +317,10 @@ export default function ServicePage() {
       )}
 
       {tab === "Network" && (
-        <GlassCard className="p-6 text-sm text-muted">
-          Allocations assigned to this service (IP, port, protocol) appear here. Ports are
-          allocated by your administrator from the node pool (default 4001–4050).
+        <GlassCard className="space-y-3 p-6">
+          <h2 className="font-semibold">Network allocations</h2>
+          {connections.map((allocation, i) => <div className="space-y-1" key={`${allocation.host}-${allocation.port}-${i}`}><CopyField label={`${allocation.protocol.toUpperCase()} address`} value={address(allocation.host, allocation.port)} /><p className="text-xs text-muted">{allocation.published ? "Container port mapping confirmed; DNS and firewall must be configured." : "Port mapping not verified."}</p></div>)}
+          {!connections.length && <p className="text-sm text-muted">No assigned allocations. Contact your administrator.</p>}
         </GlassCard>
       )}
 
