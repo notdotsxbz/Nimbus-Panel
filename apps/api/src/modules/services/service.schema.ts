@@ -14,6 +14,8 @@ export class Service {
   @Prop({ type: Types.ObjectId, ref: "User", required: true, index: true }) ownerId!: Types.ObjectId;
   @Prop({ type: Types.ObjectId, ref: "Node", required: true, index: true }) nodeId!: Types.ObjectId;
   @Prop() containerId?: string;
+  @Prop({ default: false }) containerAbsentVerified?: boolean;
+  @Prop({ default: false }) deletionPending?: boolean;
   @Prop({ required: true }) cpuPercent!: number;
   @Prop({ required: true }) ramMb!: number;
   @Prop({ required: true }) diskGb!: number;

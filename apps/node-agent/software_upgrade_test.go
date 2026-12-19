@@ -299,3 +299,29 @@ func TestCollectHeartbeatReportsArchitecture(t *testing.T) {
 		t.Fatal("expected detected CPU architecture in heartbeat")
 	}
 }
+
+
+func TestMatchingServiceContainers(t *testing.T) {
+	id := "6b0c49ae24be410ea0b0cca2"
+	output := "nimbus-"+id+"\nnimbus-prev-"+id+"-123\nnimbus-"+id+"suffix\nnimbus-prev-"+id+"-unrelated\nother"
+	names := matchingServiceContainers(id, output)
+	if len(names) != 2 || names[0] != "nimbus-"+id || names[1] != "nimbus-prev-"+id+"-123" {
+		t.Fatalf("unexpected deletion targets: %v", names)
+	}
+}
+
+func TestDeleteAbsentServiceDoesNotCreateDataDirectory(t *testing.T) {
+	installFakeDocker(t)
+	dir := t.TempDir()
+	server := NewAgentServer(&Config{DataDir: dir, AgentToken: "test-token", NodeID: "node-test"})
+	id := "6b0c49ae24be410ea0b0cca2"
+	req := httptest.NewRequest(http.MethodPost, "/services/"+id+"/delete", nil)
+	rec := httptest.NewRecorder()
+	server.handleService(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "deleted") {
+		t.Fatalf("expected verified idempotent deletion: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir,"services",id)); !os.IsNotExist(err) {
+		t.Fatalf("deletion must not create a service directory: %v", err)
+	}
+}

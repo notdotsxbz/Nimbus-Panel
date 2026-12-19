@@ -12,7 +12,13 @@ type Config = { name?: string; template?: number; cores?: number; sockets?: numb
 @Injectable()
 export class VirtualizationService {
   constructor(@InjectModel(VirtualMachine.name) private readonly vms: Model<VirtualMachine>, private readonly pve: ProxmoxClient, private readonly users: UsersService, private readonly audit: AuditService) {}
-  status() { return { configured: this.pve.configured(), templates: this.pve.allowedTemplates() }; }
+  status() { return this.pve.status(); }
+  templates() { return this.pve.templates(); }
+  async configure(body: Parameters<ProxmoxClient["configure"]>[0], actor: AuthUser) {
+    const result = await this.pve.configure(body, actor.id, Boolean(await this.vms.exists({})));
+    await this.audit.log({actorId:actor.id,action:"vm.provider.configure",sensitive:true});
+    return result;
+  }
   async owned(id: string, actor: AuthUser) {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException("VM not found");
     const vm = await this.vms.findById(id);

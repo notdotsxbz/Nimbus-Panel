@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { BadRequestException, Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { env } from "../../config/env";
@@ -31,6 +31,64 @@ export class IntegrationsService implements OnModuleInit {
     const decipher = createDecipheriv("aes-256-gcm", this.key(), Buffer.from(iv, "hex"));
     decipher.setAuthTag(Buffer.from(tag, "hex"));
     return Buffer.concat([decipher.update(Buffer.from(data, "hex")), decipher.final()]).toString("utf8");
+  }
+
+  // Backend-only credential storage. Never expose decrypted values in controllers.
+  async readProxmoxSettings() {
+    const row = await this.settings.findOne({ key: "proxmox-provider" }).lean();
+    return row ? JSON.parse(this.decrypt(row.encryptedValue)) as { origin: string; node: string; token: string; ca: string; templates: number[] } : null;
+  }
+
+  async saveProxmoxSettings(value: { origin: string; node: string; token: string; ca: string; templates: number[] }, actorId: string) {
+    const previous = await this.settings.findOne({ key: "proxmox-provider" }).lean();
+    if (previous) {
+      const old = JSON.parse(this.decrypt(previous.encryptedValue));
+      if (old.origin !== value.origin || old.node !== value.node) throw new ConflictException("Provider identity is fixed; migrate existing VM assignments before changing nodes");
+    }
+    try {
+      const result = await this.settings.updateOne(
+        { key: "proxmox-provider", ...(previous ? { encryptedValue: previous.encryptedValue } : { encryptedValue: { $exists: false } }) },
+        { $set: { encryptedValue: this.encrypt(JSON.stringify(value)), connectedAt: new Date(), updatedBy: actorId } },
+        { upsert: !previous }
+      );
+      if (!result.modifiedCount && !result.upsertedCount) throw new ConflictException("Provider settings changed; reload and retry");
+    } catch (e) { if ((e as {code?:number}).code === 11000) throw new ConflictException("Provider settings changed; reload and retry"); throw e; }
+  }
+
+  async discordMfaToken() {
+    const row = await this.settings.findOne({ key: "discord-mfa-bot" }).lean();
+    return row ? this.decrypt(row.encryptedValue) : process.env.DISCORD_MFA_BOT_TOKEN;
+  }
+
+  async discordMfaStatus() {
+    const row = await this.settings.findOne({ key: "discord-mfa-bot" }).select("projectId connectedAt").lean();
+    return { connected: Boolean(row || process.env.DISCORD_MFA_BOT_TOKEN), botId: row?.projectId ?? null, connectedAt: row?.connectedAt ?? null };
+  }
+
+  private async discordBotId(token: string) {
+    try {
+      const response = await fetch("https://discord.com/api/v10/users/@me", { headers: { Authorization: "Bot " + token }, redirect: "error", signal: AbortSignal.timeout(8000) });
+      const bot = response.ok ? await response.json() as { id?: string; bot?: boolean } : null;
+      if (bot?.bot !== true || !bot.id || !/^[0-9]{17,20}$/.test(bot.id)) throw new Error();
+      return bot.id;
+    } catch { throw new BadRequestException("Discord bot token could not be verified"); }
+  }
+
+  async connectDiscordMfa(token: string, actorId: string) {
+    if (typeof token !== "string" || !/^[A-Za-z0-9_.-]{20,256}$/.test(token)) throw new BadRequestException("Enter a valid Discord bot token");
+    const botId = await this.discordBotId(token);
+    const previous = await this.settings.findOne({ key: "discord-mfa-bot" }).lean();
+    const currentId = previous?.projectId ?? (process.env.DISCORD_MFA_BOT_TOKEN ? await this.discordBotId(process.env.DISCORD_MFA_BOT_TOKEN) : null);
+    if (currentId && currentId !== botId) throw new ConflictException("Use the existing bot identity to avoid locking enrolled users out");
+    try {
+      const result = await this.settings.updateOne(
+        { key: "discord-mfa-bot", ...(previous ? { encryptedValue: previous.encryptedValue } : { encryptedValue: { $exists: false } }) },
+        { $set: { encryptedValue: this.encrypt(token), projectId: botId, connectedAt: new Date(), updatedBy: actorId } },
+        { upsert: !previous }
+      );
+      if (!result.modifiedCount && !result.upsertedCount) throw new ConflictException("Bot settings changed; reload and retry");
+    } catch (e) { if ((e as {code?:number}).code === 11000) throw new ConflictException("Bot settings changed; reload and retry"); throw e; }
+    return this.discordMfaStatus();
   }
 
   async onModuleInit(): Promise<void> {

@@ -6,6 +6,8 @@ export class VirtualizationController {
   constructor(private readonly vm: VirtualizationService) {}
   @Get() list(@CurrentUser() actor: AuthUser) { return this.vm.list(actor); }
   @Get("provider") @Roles("owner","admin") provider() { return this.vm.status(); }
+  @Post("provider") @Roles("owner") configure(@Body() body: Parameters<VirtualizationService["configure"]>[0], @CurrentUser() actor: AuthUser) { return this.vm.configure(body,actor); }
+  @Get("provider/templates") @Roles("owner","admin") templates() { return this.vm.templates(); }
   @Post("attach") @Roles("owner","admin") attach(@Body() dto: Parameters<VirtualizationService["attach"]>[0], @CurrentUser() actor: AuthUser) { return this.vm.attach(dto,actor); }
   @Post("clone") @Roles("owner","admin") clone(@Body() dto: Parameters<VirtualizationService["clone"]>[0], @CurrentUser() actor: AuthUser) { return this.vm.clone(dto,actor); }
   @Get(":id") detail(@Param("id") id: string, @CurrentUser() actor: AuthUser) { return this.vm.inspect(id,actor); }

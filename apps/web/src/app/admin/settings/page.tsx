@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, useToast } from "@/components/glass";
 
 type FirebaseStatus = { connected: boolean; projectId: string | null; webConfigured?: boolean; connectedAt: string | null };
@@ -10,6 +10,9 @@ type ConnectionStatus = { connected: boolean; zoneId?: string | null; connectedA
 
 export default function AdminSettings() {
   const router = useRouter();
+  const [discordOwner,setDiscordOwner] = useState(false);
+  const [discord,setDiscord] = useState<{connected:boolean;botId?:string|null}>({connected:false});
+  const [discordToken,setDiscordToken] = useState("");
   const [firebase, setFirebase] = useState<FirebaseStatus>({ connected: false, projectId: null, webConfigured: false, connectedAt: null });
   const [cloudflare, setCloudflare] = useState<ConnectionStatus>({ connected: false, connectedAt: null });
   const [drive, setDrive] = useState<ConnectionStatus>({ connected: false, connectedAt: null });
@@ -33,10 +36,12 @@ export default function AdminSettings() {
       api.get<ConnectionStatus>("/integrations/cloudflare"),
       api.get<ConnectionStatus>("/integrations/google-drive"),
       api.get<{ backgroundImageData?: string }>("/appearance/settings"),
+      api.get<{connected:boolean;botId?:string|null}>("/integrations/discord-mfa"),
     ]);
     if (results[0].status === "fulfilled") setFirebase(results[0].value);
     if (results[1].status === "fulfilled") setCloudflare(results[1].value);
     if (results[2].status === "fulfilled") setDrive(results[2].value);
+    if (results[4].status === "fulfilled") setDiscord(results[4].value);
     if (results[3].status === "fulfilled") {
       const background = results[3].value.backgroundImageData ?? "";
       if (/^https:\/\//i.test(background)) {
@@ -49,7 +54,7 @@ export default function AdminSettings() {
     }
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -123,6 +128,14 @@ export default function AdminSettings() {
         <p className="mt-1 text-sm text-muted">Connect the services used by your Nimbus installation.</p>
       </header>
       <div className="grid gap-4 md:grid-cols-2">
+        <GlassCard className="p-6">
+          <h2 className="font-semibold">Discord two-factor authentication</h2>
+          <p className="mt-2 text-sm text-muted">{discord.connected ? "Bot configured" : "Setup required"}{discord.botId ? " · Bot ID: "+discord.botId : ""}. Use a bot that can send enrolled users direct messages. Only the owner can save its token.</p>
+          {discordOwner && <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{setDiscord(await api.post<{connected:boolean;botId?:string|null}>("/integrations/discord-mfa",{botToken:discordToken.trim()}));setDiscordToken("");show("Discord bot verified and saved","ok");}catch(error){show(error instanceof Error?error.message:"Discord setup failed","err");}finally{setBusy(false);}}}>
+            <label className="label">Bot token<input className="input w-full" type="password" autoComplete="new-password" required value={discordToken} onChange={e=>setDiscordToken(e.target.value)}/></label>
+            <button className="btn-primary" disabled={busy||!discordToken.trim()}>Validate &amp; save bot</button>
+          </form>}
+        </GlassCard>
         <GlassCard className="p-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-semibold">Firebase Authentication</h2>
