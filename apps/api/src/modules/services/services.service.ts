@@ -122,8 +122,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException("Node is offline or in maintenance mode");
     }
     const [ram, disk] = await Promise.all([this.allocatedRam(dto.nodeId), this.allocatedDisk(dto.nodeId)]);
-    if (ram + dto.ramMb > node.ramTotalMb) throw new BadRequestException("Insufficient RAM capacity on node");
-    if (disk + dto.diskGb > node.diskTotalGb) throw new BadRequestException("Insufficient disk capacity on node");
+    if (ram + dto.ramMb > node.ramTotalMb) throw new BadRequestException(`Insufficient RAM capacity on node: ${ram} MiB reserved + ${dto.ramMb} MiB requested exceeds ${node.ramTotalMb} MiB total. Failed installs without containers do not reserve capacity.`);
+    if (disk + dto.diskGb > node.diskTotalGb) throw new BadRequestException(`Insufficient disk capacity on node: ${disk} GiB reserved + ${dto.diskGb} GiB requested exceeds ${node.diskTotalGb} GiB total.`);
 
     const service = await this.services.create({
       ...dto,
@@ -408,7 +408,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private allocatedRam(nodeId: string) {
     return this.services
       .aggregate<{ total: number }>([
-        { $match: { nodeId: new Types.ObjectId(nodeId) } },
+        { $match: { nodeId: new Types.ObjectId(nodeId), $nor: [{ status: "error", containerId: null }] } },
         { $group: { _id: null, total: { $sum: "$ramMb" } } },
       ])
       .then((r) => (r[0]?.total ?? 0));
@@ -417,7 +417,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private allocatedDisk(nodeId: string) {
     return this.services
       .aggregate<{ total: number }>([
-        { $match: { nodeId: new Types.ObjectId(nodeId) } },
+        { $match: { nodeId: new Types.ObjectId(nodeId), $nor: [{ status: "error", containerId: null }] } },
         { $group: { _id: null, total: { $sum: "$diskGb" } } },
       ])
       .then((r) => (r[0]?.total ?? 0));
