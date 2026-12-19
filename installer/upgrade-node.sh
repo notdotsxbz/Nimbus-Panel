@@ -9,7 +9,7 @@ command -v git >/dev/null || { echo "Git is required"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git clone --depth 1 --branch main https://github.com/notdotsxbz/Nimbus-Panel.git "$work/repo"
-(cd "$work/repo/apps/node-agent" && go build -o "$work/nimbus-agent" .)
+(cd "$work/repo/apps/node-agent" && go test ./... && go build -o "$work/nimbus-agent" .)
 test -x /usr/local/bin/nimbus-agent
 backup="/usr/local/bin/nimbus-agent.backup.$(date +%Y%m%d%H%M%S)"
 cp -a /usr/local/bin/nimbus-agent "$backup"
