@@ -36,18 +36,20 @@ class ExternalKeys {
   constructor(@InjectModel(ExternalKey.name) private readonly keys: Model<ExternalKey>, private readonly users: UsersService, private readonly audit: AuditService) {}
   async create(body: { name: string; scopes: Scope[]; days: number }, actor: AuthUser) {
     if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 80 || !Array.isArray(body.scopes) || !body.scopes.length || body.scopes.some(s => !SCOPES.includes(s)) || !Number.isInteger(body.days) || body.days < 1 || body.days > 365) throw new BadRequestException("Choose a name, valid scopes and expiry (1–365 days)");
+    const owner = await this.users.findById(actor.id);
+    if (!owner || owner.suspended || owner.deletedAt || owner.mustChangePassword || !["owner","admin"].includes(owner.role)) throw new ForbiddenException("Complete account setup before creating API keys");
     const version = await this.users.getTokenVersion(actor.id);
     if (version < 0) throw new UnauthorizedException();
     const secret = "nmb_" + randomBytes(32).toString("base64url");
     const key = await this.keys.create({ name: body.name.trim(), ownerId: new Types.ObjectId(actor.id), tokenVersion: version, digest: hash(secret), prefix: secret.slice(0,12), scopes: [...new Set(body.scopes)], expiresAt: new Date(Date.now()+body.days*86400000) });
     await this.audit.log({ actorId: actor.id, action: "external-api.key.create", targetId: key._id.toString(), sensitive: true });
-    return { id: key._id, secret, expiresAt: key.expiresAt };
+    return { id: key._id.toString(), secret, expiresAt: key.expiresAt };
   }
   list(actor: AuthUser) { return this.keys.find({ ownerId: actor.id }).select("name prefix scopes expiresAt revokedAt lastUsedAt createdAt").sort({createdAt:-1}).limit(100); }
   async revoke(id: string, actor: AuthUser) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid key ID");
-    const key = await this.keys.findOneAndUpdate({ _id: id, ownerId: actor.id }, { $set: { revokedAt: new Date() } });
-    if (!key) throw new ForbiddenException();
+    const result = await this.keys.updateOne({ _id: new Types.ObjectId(id), ownerId: new Types.ObjectId(actor.id) }, { $set: { revokedAt: new Date() } });
+    if (!result.matchedCount) throw new ForbiddenException();
     await this.audit.log({ actorId: actor.id, action: "external-api.key.revoke", targetId: id, sensitive: true });
     return { ok: true };
   }
