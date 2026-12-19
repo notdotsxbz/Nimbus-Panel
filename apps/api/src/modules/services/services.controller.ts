@@ -22,6 +22,11 @@ export class ServicesController {
     return this.services.get(id, user);
   }
 
+  @Get(":id/telemetry")
+  telemetry(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.services.telemetry(id, user);
+  }
+
   @Post()
   @Roles("owner", "admin")
   create(@Body() dto: Parameters<ServicesService["create"]>[0], @CurrentUser() actor: AuthUser) {
