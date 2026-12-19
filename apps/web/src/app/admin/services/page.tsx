@@ -330,6 +330,7 @@ export default function AdminServices() {
               ))}
             </select>
           </div>
+          {serviceType === "minecraft" && <p className="col-span-2 text-xs text-muted">Java Minecraft automatically leases an available TCP port from the selected node. Create allocations (with optional DNS aliases) under Admin → Allocations before installing. Without a free port the server remains private.</p>}
           <div>
             <label className="label" htmlFor="s-ram">RAM (MB)</label>
             <input id="s-ram" name="ramMb" type="number" min={256} defaultValue={2048} required className="input" />
