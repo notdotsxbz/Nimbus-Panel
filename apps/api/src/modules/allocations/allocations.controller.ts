@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { AllocationsService } from "./allocations.service";
 
@@ -15,19 +15,25 @@ export class AllocationsController {
   @Post("auto")
   @Roles("owner", "admin")
   auto(
-    @Body() dto: { nodeId: string; ip: string; protocol: "tcp" | "udp" },
+    @Body() dto: { nodeId: string; ip: string; protocol: "tcp" | "udp"; hostname?: string },
     @CurrentUser() actor: AuthUser,
   ) {
-    return this.allocations.autoAllocate(dto.nodeId, dto.ip, dto.protocol, actor.id);
+    return this.allocations.autoAllocate(dto.nodeId, dto.ip, dto.protocol, actor.id, dto.hostname);
   }
 
   @Post()
   @Roles("owner", "admin")
   allocate(
-    @Body() dto: { nodeId: string; ip: string; port: number; protocol: "tcp" | "udp" },
+    @Body() dto: { nodeId: string; ip: string; port: number; protocol: "tcp" | "udp"; hostname?: string },
     @CurrentUser() actor: AuthUser,
   ) {
-    return this.allocations.allocate(dto.nodeId, dto.ip, dto.port, dto.protocol, actor.id);
+    return this.allocations.allocate(dto.nodeId, dto.ip, dto.port, dto.protocol, actor.id, dto.hostname);
+  }
+
+  @Patch(":id/hostname")
+  @Roles("owner", "admin")
+  setHostname(@Param("id") id: string, @Body() dto: { hostname: string }, @CurrentUser() actor: AuthUser) {
+    return this.allocations.setHostname(id, dto.hostname, actor.id);
   }
 
   @Delete(":id")
