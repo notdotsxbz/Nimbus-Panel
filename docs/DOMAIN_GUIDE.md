@@ -47,3 +47,29 @@ and a global API key must never be used.
 HTTPS certificates secure websites and HTTP APIs — they do **not** encrypt raw
 TCP/UDP game traffic (Minecraft, most bots). For Minecraft, SRV routing plus the
 server's own protocol is the correct path.
+
+
+## Java Minecraft allocation aliases
+
+1. Create a DNS-only A (IPv4) or AAAA (IPv6) record for a hostname such as
+   `play.example.com`, pointing to the compute node's public address. Do not
+   use an ordinary HTTP CDN proxy for native Minecraft traffic.
+2. In Admin → Allocations, select the node, enter the public address and a free
+   TCP port, and enter the hostname in **Public domain**. The IP is kept for
+   administration; the customer receives the hostname and port. Use **Domain**
+   to change or remove an alias on an existing allocation without restarting.
+3. Update the compute agent before installing. New supported Java Minecraft
+   installations automatically claim an unused TCP allocation on the selected
+   node, publish that host port to container TCP 25565, and retain the lease on
+   failure so it can be retried. Normal software upgrades retain port bindings.
+4. Allow the assigned TCP port in the node firewall and cloud security group.
+   The customer can copy `play.example.com:4001` from Overview / Network.
+   Optional: configure the Java Minecraft SRV record manually to enable
+   connecting without typing the port.
+
+DNS creation and propagation are not performed by this allocation alias field.
+The DNS name does not hide the public IP from DNS queries and is not a proxy.
+Existing running containers are not recreated automatically; old unbound
+services need a separately planned migration. A service with no free pool port
+is installed without a published port. Do not expose database or control-plane
+ports to the public Internet.
