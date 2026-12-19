@@ -8,6 +8,7 @@ export interface AuthUser {
   username: string;
   role: Role;
   mustChangePassword?: boolean;
+  sessionIssuedAt?: number;
 }
 
 export const ROLES_KEY = "nimbus:roles";
