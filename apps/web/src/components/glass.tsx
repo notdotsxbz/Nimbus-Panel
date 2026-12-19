@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ServiceStatus } from "@nimbus/shared";
 
 export function GlassCard({
@@ -149,10 +149,13 @@ export function Toast({ message, tone = "info" }: { message: string; tone?: "inf
 
 export function useToast() {
   const [toast, setToast] = useState<{ message: string; tone: "info" | "ok" | "err" } | null>(null);
-  const show = (message: string, tone: "info" | "ok" | "err" = "info") => {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const show = useCallback((message: string, tone: "info" | "ok" | "err" = "info") => {
+    if (timer.current) clearTimeout(timer.current);
     setToast({ message, tone });
-    setTimeout(() => setToast(null), 3200);
-  };
+    timer.current = setTimeout(() => setToast(null), 3200);
+  }, []);
   const node = toast ? <Toast message={toast.message} tone={toast.tone} /> : null;
   return { show, node };
 }
