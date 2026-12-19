@@ -21,6 +21,7 @@ const SECTIONS: NavSection[] = [
   {
     title: "Infrastructure",
     items: [
+      { href: "/admin/virtual-machines", label: "Virtual Machines", icon: "▤" },
       { href: "/admin/nodes", label: "Nodes", icon: "▤" },
       { href: "/admin/network", label: "Allocations", icon: "⇄" },
     ],
@@ -41,6 +42,7 @@ const SECTIONS: NavSection[] = [
     title: "Platform",
     items: [
       { href: "/admin/appearance", label: "Appearance", icon: "◑" },
+      { href: "/admin/api-keys", label: "API Keys", icon: "◇" },
       { href: "/admin/settings", label: "Settings", icon: "⚙" },
     ],
   },

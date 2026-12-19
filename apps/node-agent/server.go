@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"strconv"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -140,6 +142,8 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serviceID, op := parts[1], parts[2]
+	if op == "capabilities" && r.Method == http.MethodGet { writeJSON(w, map[string]bool{"minecraftPortPublishing": true}); return }
+	if op == "metrics" && r.Method == http.MethodGet { s.serviceMetrics(w, r, serviceID); return }
 	dir, err := s.servicePath(serviceID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -150,6 +154,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		DockerImage    string   `json:"dockerImage"`
 		CPUPercent     int      `json:"cpuPercent"`
 		RAMMb          int      `json:"ramMb"`
+		HostPort       int      `json:"hostPort"`
 		DiskGb         int      `json:"diskGb"`
 		StartupCommand []string `json:"startupCommand"`
 		Env            map[string]string `json:"env"`
@@ -159,7 +164,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	type inspectResult struct { ID string `json:"Id"`; Config struct { Image string `json:"Image"`; Env []string `json:"Env"` } `json:"Config"`; State struct { Running bool `json:"Running"`; Health *struct { Status string `json:"Status"` } `json:"Health"` } `json:"State"` }
+	type inspectResult struct { ID string `json:"Id"`; HostConfig struct { PortBindings map[string][]struct { HostIP string `json:"HostIp"`; HostPort string `json:"HostPort"` } `json:"PortBindings"` } `json:"HostConfig"`; Config struct { Image string `json:"Image"`; Env []string `json:"Env"` } `json:"Config"`; State struct { Running bool `json:"Running"`; Health *struct { Status string `json:"Status"` } `json:"Health"` } `json:"State"` }
 
 	switch op {
 	case "install":
@@ -170,6 +175,10 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			"--security-opt", "no-new-privileges",
 			"-v", dir + ":/data",
 			"-w", "/data"}
+		if req.HostPort != 0 {
+			if req.HostPort < 1024 || req.HostPort > 65535 { http.Error(w, "invalid host port", http.StatusBadRequest); return }
+			args = append(args, "-p", fmt.Sprintf("%d:25565/tcp", req.HostPort))
+		}
 		for k, v := range req.Env {
 			args = append(args, "-e", k+"="+v)
 		}
@@ -243,9 +252,14 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "container restart policy could not be configured", http.StatusBadGateway)
 		return
 	}
+	if req.HostPort != 0 {
+		verified := false
+		for _, binding := range inspected[0].HostConfig.PortBindings["25565/tcp"] { if binding.HostPort == strconv.Itoa(req.HostPort) { verified = true } }
+		if !verified { s.captureInstallDiagnostics(serviceID, "nimbus-"+serviceID); _, _ = docker("rm", "-f", "nimbus-"+serviceID); http.Error(w, "container port mapping not verified", http.StatusBadGateway); return }
+	}
 	healthStatus := "not-configured"
 	if inspected[0].State.Health != nil { healthStatus = inspected[0].State.Health.Status }
-	writeJSON(w, map[string]any{"status": "online", "containerId": strings.TrimSpace(containerID), "installedImage": inspected[0].Config.Image, "running": inspected[0].State.Running, "healthStatus": healthStatus, "environmentVerified": environmentVerified, "versionVerified": versionVerified})
+	writeJSON(w, map[string]any{"status": "online", "containerId": strings.TrimSpace(containerID), "installedImage": inspected[0].Config.Image, "running": inspected[0].State.Running, "healthStatus": healthStatus, "publishedPort": req.HostPort, "environmentVerified": environmentVerified, "versionVerified": versionVerified})
 	case "start":
 		_, err := docker("start", "nimbus-"+serviceID)
 		reply(w, err, map[string]string{"status": "online"})
@@ -309,6 +323,16 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		args := []string{"run", "-d", "--name", oldName, "--memory", fmt.Sprintf("%dm", req.RAMMb), "--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0), "--restart", "unless-stopped", "--security-opt", "no-new-privileges", "-v", dir + ":/data", "-w", "/data"}
+		// Preserve published ports across replacement; never publish new ports implicitly.
+		for target, bindings := range existing[0].HostConfig.PortBindings {
+			for _, binding := range bindings {
+				address := binding.HostIP
+				if strings.Contains(address, ":") { address = "[" + address + "]" }
+				mapping := binding.HostPort + ":" + target
+				if address != "" { mapping = address + ":" + mapping }
+				args = append(args, "-p", mapping)
+			}
+		}
 		for k, v := range environment { args = append(args, "-e", k+"="+v) }
 		args = append(args, req.DockerImage)
 		args = append(args, req.StartupCommand...)
@@ -472,6 +496,35 @@ func (s *AgentServer) handleBackup(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unknown operation", http.StatusNotFound)
 	}
+}
+
+// Read only narrowly-scoped container metrics, with per-command deadlines.
+func (s *AgentServer) serviceMetrics(w http.ResponseWriter, r *http.Request, id string) {
+	if !regexp.MustCompile(`^[a-fA-F0-9]{24}$`).MatchString(id) { http.Error(w, "invalid service id", http.StatusBadRequest); return }
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	name := "nimbus-" + id
+	raw, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{json .State.Running}} {{json .HostConfig.PortBindings}}", name).Output()
+	if err != nil { http.Error(w, "container unavailable", http.StatusNotFound); return }
+	state, bindings, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	if !ok { http.Error(w, "invalid container state", http.StatusBadGateway); return }
+	var ports map[string][]struct { HostPort string `json:"HostPort"` }
+	if json.Unmarshal([]byte(bindings), &ports) != nil { http.Error(w, "invalid port bindings", http.StatusBadGateway); return }
+	published := []int{}
+	for _, binding := range ports["25565/tcp"] { if value, err := strconv.Atoi(binding.HostPort); err == nil { published = append(published, value) } }
+	result := map[string]any{"running": state == "true", "ports": published}
+	if state == "true" {
+		stats, err := exec.CommandContext(ctx, "docker", "stats", "--no-stream", "--format", "{{json .}}", name).Output()
+		var row struct { CPU string `json:"CPUPerc"`; Memory string `json:"MemUsage"`; Network string `json:"NetIO"`; BlockIO string `json:"BlockIO"` }
+		if err == nil && json.Unmarshal(stats, &row) == nil { result["cpu"] = row.CPU; result["memory"] = row.Memory; result["network"] = row.Network; result["blockIO"] = row.BlockIO }
+	}
+	// GNU du does not follow symlinks by default; data size excludes the container image.
+	dir := filepath.Join(s.cfg.DataDir, "services", id)
+	if disk, err := exec.CommandContext(ctx, "du", "-sb", "--", dir).Output(); err == nil {
+		fields := strings.Fields(string(disk))
+		if len(fields) > 0 { if size, err := strconv.ParseInt(fields[0], 10, 64); err == nil { result["diskBytes"] = size } }
+	}
+	writeJSON(w, result)
 }
 
 // docker executes ONLY whitelisted docker subcommands — never arbitrary shell.

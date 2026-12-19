@@ -8,6 +8,8 @@ const SECTIONS: NavSection[] = [
     title: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: "◈" },
+      { href: "/dashboard/virtual-machines", label: "Virtual Machines", icon: "▤" },
+      { href: "/dashboard/metrics", label: "Resource History", icon: "≋" },
       { href: "/dashboard/services", label: "My Services", icon: "▣" },
     ],
   },

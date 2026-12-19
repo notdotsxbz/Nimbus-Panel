@@ -69,7 +69,7 @@ export class UsersService implements OnModuleInit {
   /** Current tokenVersion for session-revocation checks (banned/bumped users). */
   async getTokenVersion(userId: string): Promise<number> {
     const user = await this.users.findById(userId).select("+tokenVersion deletedAt suspended");
-    if (!user || user.deletedAt) return -1; // deleted accounts fail all sessions
+    if (!user || user.deletedAt || user.suspended) return -1; // deleted accounts fail all sessions
     return user.tokenVersion ?? 0;
   }
 

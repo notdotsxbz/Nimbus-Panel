@@ -18,5 +18,10 @@
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspace @nimbus/shared && npm run typecheck --workspaces --if-present"
+  },
+  "overrides": {
+    "@nestjs/cli": {
+      "minimatch": "11.0.19"
+    }
   }
 }

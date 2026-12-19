@@ -7,6 +7,7 @@ import { GlassCard, Toast, useToast } from "@/components/glass";
 interface AllocationRow {
   _id: string;
   ip: string;
+  hostname?: string;
   port: number;
   protocol: string;
   nodeId: { name?: string } | string;
@@ -16,6 +17,8 @@ interface AllocationRow {
 
 export default function AdminNetwork() {
   const [rows, setRows] = useState<AllocationRow[]>([]);
+  const [nodes, setNodes] = useState<{ _id: string; name: string; ip: string }[]>([]);
+  const [ip, setIp] = useState("");
   const { show, node } = useToast();
 
   const load = async () => {
@@ -29,6 +32,7 @@ export default function AdminNetwork() {
 
   useEffect(() => {
     void load();
+    void api.get<{ _id: string; name: string; ip: string }[]>("/nodes").then(setNodes).catch(() => show("Could not load nodes", "err"));
   }, []);
 
   const allocate = async (e: FormEvent<HTMLFormElement>) => {
@@ -38,6 +42,7 @@ export default function AdminNetwork() {
       await api.post("/allocations", {
         nodeId: f.get("nodeId"),
         ip: f.get("ip"),
+        hostname: f.get("hostname"),
         port: Number(f.get("port")),
         protocol: f.get("protocol"),
       });
@@ -62,19 +67,19 @@ export default function AdminNetwork() {
       <header>
         <h1 className="text-2xl font-semibold">Allocations</h1>
         <p className="mt-1 text-sm text-muted">
-          IP and port allocation (default range 4001–4050). Uniqueness is enforced per node, IP, port and protocol.
+          Create a port and optionally give it a public DNS hostname. The hostname is shown to customers instead of the raw IP.
         </p>
       </header>
 
       <GlassCard className="p-5">
         <form onSubmit={allocate} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="col-span-2 sm:col-span-1">
-            <label className="label" htmlFor="a-node">Node ID</label>
-            <input id="a-node" name="nodeId" required className="input" placeholder="Mongo ObjectId" />
+            <label className="label" htmlFor="a-node">Node</label>
+            <select id="a-node" name="nodeId" required className="input" onChange={e => setIp(nodes.find(n => n._id === e.target.value)?.ip ?? "")}><option value="">Select node</option>{nodes.map(n => <option key={n._id} value={n._id}>{n.name}</option>)}</select>
           </div>
           <div>
             <label className="label" htmlFor="a-ip">IP</label>
-            <input id="a-ip" name="ip" required className="input" placeholder="103.45.67.89" />
+            <input id="a-ip" name="ip" required className="input" placeholder="103.45.67.89" value={ip} onChange={e => setIp(e.target.value)} />
           </div>
           <div>
             <label className="label" htmlFor="a-port">Port</label>
@@ -87,6 +92,7 @@ export default function AdminNetwork() {
               <option value="udp">UDP</option>
             </select>
           </div>
+          <div className="col-span-2"><label className="label" htmlFor="a-hostname">Public domain (optional)</label><input id="a-hostname" name="hostname" className="input" placeholder="play.example.com" /><p className="mt-1 text-xs text-muted">Create a DNS-only A/AAAA record pointing to the public IP above.</p></div>
           <div className="flex items-end">
             <button className="btn-primary w-full">Allocate</button>
           </div>
@@ -107,11 +113,12 @@ export default function AdminNetwork() {
           <tbody>
             {rows.map((r) => (
               <tr key={r._id} className="border-b border-white/5 last:border-0">
-                <td className="tnum px-5 py-3 font-mono">{r.ip}:{r.port}</td>
+                <td className="tnum px-5 py-3 font-mono">{r.hostname ?? r.ip}:{r.port}{r.hostname && <div className="text-xs text-muted">{r.ip}</div>}</td>
                 <td className="px-5 py-3 text-muted">{typeof r.nodeId === "object" ? r.nodeId?.name : "—"}</td>
                 <td className="px-5 py-3 uppercase text-xs">{r.protocol}</td>
                 <td className="px-5 py-3 text-xs text-muted">{r.serviceId ? "in use" : "free"}</td>
                 <td className="px-5 py-3 text-right">
+                  <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => { const hostname = window.prompt("Public DNS hostname (empty removes alias)", r.hostname ?? ""); if (hostname !== null) void api.patch(`/allocations/${r._id}/hostname`, { hostname }).then(() => load()).catch(e => show(e.message, "err")); }}>Domain</button>
                   {!r.serviceId ? (
                     <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void release(r._id)}>Release</button>
                   ) : null}

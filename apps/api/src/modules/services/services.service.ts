@@ -3,7 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
 import { Model, Types } from "mongoose";
-import type { PowerAction, ServiceStatus } from "@nimbus/shared";
+import type { PowerAction, ServiceStatus, ServiceType } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
@@ -11,6 +11,12 @@ import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
 import { User, UserDocument } from "../users/user.schema";
+
+const SERVICE_TYPES = ["minecraft", "discord", "website", "backend", "nodejs", "python", "vps", "vds", "mongodb", "database", "docker", "custom", "lavalink"] as const satisfies readonly ServiceType[];
+
+function isServiceType(value: unknown): value is ServiceType {
+  return SERVICE_TYPES.some(type => type === value);
+}
 
 export interface CreateServiceDto {
   name: string;
@@ -105,6 +111,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (dto.ramMb <= 0 || dto.diskGb <= 0) throw new BadRequestException("Invalid resource limits");
     if (dto.expiresAt !== undefined && (!Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())) throw new BadRequestException("Expiry must be a future date");
     if (["vps", "vds"].includes(String(dto.type ?? "").toLowerCase())) throw new BadRequestException("VPS/VDS provisioning is unavailable until a KVM/libvirt provider and virtualization Node Agent are installed and verified. This endpoint provisions Docker workloads only.");
+    if (!isServiceType(dto.type)) throw new BadRequestException("Unsupported service type");
     const customer = await this.users.findById(dto.ownerId);
     if (!customer || customer.role !== "customer" || customer.suspended || customer.deletedAt) throw new BadRequestException("Choose an active customer account");
     const node = await this.nodes.get(dto.nodeId);
@@ -120,6 +127,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
     const service = await this.services.create({
       ...dto,
+      type: dto.type,
+      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+      envVars: new Map(Object.entries(dto.envVars ?? {})),
       ownerId: new Types.ObjectId(dto.ownerId),
       nodeId: new Types.ObjectId(dto.nodeId),
       startupCommand: dto.startupCommand ?? [],
@@ -137,10 +147,47 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return service;
   }
 
+  /** Atomically lease a free Java TCP allocation. Keep the lease on failure for safe retries. */
+  private async minecraftAllocation(service: ServiceDocument): Promise<number | undefined> {
+    if (service.type !== "minecraft" || !isMinecraftImage(service.dockerImage)) return undefined;
+    const pool = this.services.db.collection("allocations");
+    const assigned = await pool.findOne({ serviceId: service._id, nodeId: service.nodeId, protocol: "tcp" });
+    if (assigned) return Number(assigned.port);
+    const candidates = await pool.find({ nodeId: service.nodeId, protocol: "tcp", serviceId: null, reserved: { $ne: true }, port: { $gte: 1024, $lte: 65535 } }).sort({ port: 1 }).limit(200).toArray();
+    for (const candidate of candidates) {
+      const result = await pool.updateOne({ _id: candidate._id, serviceId: null, reserved: { $ne: true } }, { $set: { serviceId: service._id } });
+      if (result.modifiedCount === 1) return Number(candidate.port);
+    }
+    return undefined;
+  }
+
+  /** The customer sees only their assigned endpoints and actual agent telemetry. */
+  async telemetry(id: string, user: AuthUser) {
+    const service = await this.get(id, user);
+    const allocations = await this.services.db.collection("allocations").find({ serviceId: service._id, nodeId: service.nodeId }).toArray();
+    let metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
+    if (service.containerId) {
+      try {
+        const node = await this.nodes.get(service.nodeId.toString());
+        metrics = await this.nodes.agentCall(node, `/services/${service._id}/metrics`, undefined, "GET", 12_000);
+      } catch { /* Old or offline agent: never invent utilization data. */ }
+    }
+    return {
+      metrics,
+      allocations: allocations.map(a => ({ host: a.hostname || a.ip, port: a.port, protocol: a.protocol, published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port) })),
+    };
+  }
+
   private async installExisting(service: ServiceDocument, node: Awaited<ReturnType<NodesService["get"]>>, versionProbe: string, expectedVersion: string) {
     const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
     // Fire install to the node agent; agent confirms with real container state.
     try {
+      const hostPort = await this.minecraftAllocation(service);
+      if (hostPort !== undefined) {
+        const capabilities = await this.nodes.agentCall(node, `/services/${service._id}/capabilities`, undefined, "GET").catch(() => null);
+        if (capabilities?.minecraftPortPublishing !== true) throw new BadRequestException("Update the compute node agent before installing a server with an allocation");
+        environment.SERVER_PORT = "25565";
+      }
       const installed = await this.nodes.agentCall(node, `/services/${service._id!.toString()}/install`, {
         dockerImage: service.dockerImage,
         cpuPercent: service.cpuPercent,
@@ -150,8 +197,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         env: environment,
         versionProbe: versionProbe ?? "",
         expectedVersion: expectedVersion ?? "",
-      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
-      if (installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
+        hostPort,
+      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean; publishedPort?: number };
+      if ((hostPort !== undefined && installed.publishedPort !== hostPort) || installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
       service.containerId = installed.containerId;

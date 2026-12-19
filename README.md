@@ -173,6 +173,52 @@ MongoDB database and `.env` before updating code):
 curl -fsSL https://raw.githubusercontent.com/notdotsxbz/Nimbus-Panel/main/installer/upgrade.sh | sudo bash
 ```
 
+> **Important:** The automated upgrade script resets the checkout to `origin/main`
+> and can discard local tracked-file changes. If you have modified the source, use
+> the manual fast-forward procedure below instead. A control-plane backup does not
+> include customer service volumes or Proxmox guest disks; back those up separately.
+
+#### Manual update (existing VPS, preserve local source changes)
+
+Only update from a reviewed, merged release on `main`. Test new provider integrations
+on a staging VPS before enabling them in production. Connect to the control-plane VPS:
+
+```bash
+cd /opt/nimbus
+sudo -u nimbus git status --short
+sudo -u nimbus git branch --show-current
+```
+
+Continue only if the working tree is clean and the current branch is `main`.
+If either check is not satisfied, stop and resolve the local changes first; do not
+use a hard reset.
+
+```bash
+sudo bash /opt/nimbus/installer/backup.sh && \
+cd /opt/nimbus && \
+sudo -u nimbus git fetch origin --prune && \
+sudo -u nimbus git merge --ff-only origin/main && \
+sudo -u nimbus npm ci && \
+sudo -u nimbus npm run build
+```
+
+When the build succeeds, restart and verify the existing services:
+
+```bash
+sudo systemctl restart nimbus-api nimbus-web
+sleep 5
+sudo systemctl is-active nimbus-api nimbus-web
+git log -1 --oneline
+sudo journalctl -u nimbus-api -n 30 --no-pager
+sudo journalctl -u nimbus-web -n 30 --no-pager
+```
+
+Keep the existing `.env`, database and service data. A build or migration failure
+must be diagnosed before restarting production services. If your installation uses
+a custom build-time API origin, preserve that configuration when building the web app.
+Update compute agents separately using the supported enrollment/update procedure
+before provisioning workloads requiring new agent features.
+
 **Run a diagnostic report:**
 
 ```bash
@@ -211,6 +257,52 @@ See [docs/COMMANDS.md](docs/COMMANDS.md) for the complete command reference and
 | **Admin panel** | Users, roles, ban/delete, nodes (safe + owner force delete), services, allocations, domains, appearance studio, notifications, audit trail |
 | **Security** | Login rate limiting, hashed passwords, session revocation on role change/ban, MongoDB user isolation, audit logs |
 
+## Virtualization, monitoring and integration features
+
+| Feature | Available functionality |
+| --- | --- |
+| Proxmox KVM VPS/VDS | Assign existing QEMU virtual machines or provision full clones of approved OS templates on one configured Proxmox node. |
+| Graphical console | Browser-based noVNC console with short-lived, one-use connection tickets and server-side Proxmox authorization. |
+| VM hardware and power | Start, gracefully shut down or reboot a VM; edit CPU cores and RAM while a VM is stopped. |
+| OS replacement | Clone a fresh approved template to a new VM ID; preserve the old VM and its disk rather than wiping it. |
+| Resource monitoring | Live status and resource usage, historical container samples (up to 30 days) and native Proxmox VM RRD graphs. No retroactive container metrics. |
+| Domain allocations | Display a configured public hostname and port to users; supported new Java Minecraft installations lease available TCP allocations automatically. DNS records must be configured separately. |
+| Discord 2FA | Optional DM-based one-time verification codes following primary authentication. |
+| Scoped API keys | Expiring, revocable credentials with explicit read/power scopes for external integrations. Keys cannot authenticate general panel routes. |
+
+### Optional provider setup
+
+- **Proxmox:** set `PROXMOX_URL`, `PROXMOX_NODE`, `PROXMOX_API_TOKEN`,
+  `PROXMOX_TEMPLATE_IDS` and, when needed, `PROXMOX_CA_PEM` in the control-plane
+  environment. Use HTTPS with a trusted certificate and a dedicated least-privilege
+  Proxmox token, not root. Keep the Proxmox host private. Open **Admin → Virtual
+  Machines** after configuration; customers use **Dashboard → Virtual Machines**.
+- **noVNC:** ensure the reverse proxy forwards WebSocket upgrades for
+  `/api/v1/vm-console`. Use same-origin HTTPS; validate the actual Proxmox console
+  ticket flow before making it available to customers.
+- **Discord MFA:** configure `DISCORD_MFA_BOT_TOKEN` using your own bot capable
+  of delivering DMs. Users enroll from account settings. Establish an administrator
+  recovery process before production use; DM-based MFA is not phishing-resistant.
+- **External integrations:** open **Admin → API Keys** after completing account
+  setup. Select the minimum necessary scope, copy the secret once and keep it
+  private. The header is `x-nimbus-api-key`; revoke unused credentials.
+  Current scopes are `services:read`, `services:power` and
+  `virtual-machines:read`.
+
+No provider credentials are required for ordinary Docker hosting. Do not commit
+tokens, private keys or `.env` files to Git.
+
+**Deployment limitations:** Automated builds and integration checks do not verify
+a live Proxmox host or Discord bot. Validate provider credentials, ownership
+isolation, console connections, template/network configuration and recovery on a
+staging environment first. Multi-node VM management, LXC, cloning existing customer
+VMs, full disk/network/firmware editing and payment/provisioning automation are
+not included in this implementation.
+
+Read the [Virtualization and Security Guide](docs/VIRTUALIZATION_AND_SECURITY.md)
+for configuration, permissions, endpoints and limitations, and the
+[Domain Guide](docs/DOMAIN_GUIDE.md) for Minecraft DNS/port setup.
+
 ## 🧑‍💻 For developers
 
 ```bash
@@ -233,7 +325,7 @@ Tests: `bash installer/tests/syntax-check.sh` (and the other suites in
 [Node Guide](docs/NODE_GUIDE.md) · [Domains](docs/DOMAIN_GUIDE.md) ·
 [Minecraft](docs/MINECRAFT_GUIDE.md) · [Backups](docs/BACKUP_GUIDE.md) ·
 [Mobile/PWA](docs/MOBILE_GUIDE.md) · [API](docs/API_GUIDE.md) ·
-[Security](docs/SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+[Security](docs/SECURITY.md) · [Virtualization and Security](docs/VIRTUALIZATION_AND_SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## License
 

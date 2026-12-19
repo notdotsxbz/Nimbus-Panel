@@ -8,7 +8,7 @@ import { GlassCard, Stat, StatusBadge } from "@/components/glass";
 interface DashboardData {
   users: number;
   services: { total: number; active: number; expired: number; suspended: number };
-  nodes: { online: number; offline: number; ramTotalMb: number; ramAllocatedMb: number };
+  nodes: { online: number; offline: number; ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number };
 }
 
 export default function AdminDashboard() {
@@ -24,9 +24,10 @@ export default function AdminDashboard() {
       if (running || !alive) return;
       running = true;
       try {
-        const [services, nodesRaw] = await Promise.all([
+        const [services, nodesRaw, capacity] = await Promise.all([
           api.get<DashboardData["services"]>("/services/stats"),
           api.get<{ items?: { online: boolean; ramTotalMb: number }[] } | { online: boolean; ramTotalMb: number }[]>("/nodes"),
+          api.get<{ ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number }[]>("/nodes/capacity"),
         ]);
         const usersRes = await api.get<{ total: number }>("/users");
         // /nodes returns a plain array; tolerate both shapes defensively
@@ -41,7 +42,9 @@ export default function AdminDashboard() {
             online,
             offline: nodeList.length - online,
             ramTotalMb: nodeList.reduce((s, n) => s + (n.ramTotalMb ?? 0), 0),
-            ramAllocatedMb: 0,
+            ramAllocatedMb: capacity.reduce((sum, n) => sum + n.ramAllocatedMb, 0),
+            diskTotalGb: capacity.reduce((sum, n) => sum + n.diskTotalGb, 0),
+            diskAllocatedGb: capacity.reduce((sum, n) => sum + n.diskAllocatedGb, 0),
           },
         });
       } catch (err) {
@@ -83,6 +86,8 @@ export default function AdminDashboard() {
           value={data ? `${(data.nodes.ramTotalMb / 1024).toFixed(1)} GB` : "—"}
           hint="Across all nodes"
         />
+        <Stat label="Healthy node RAM assigned" value={data ? `${(data.nodes.ramAllocatedMb / 1024).toFixed(1)} GB` : "—"} />
+        <Stat label="Healthy node disk assigned" value={data ? `${data.nodes.diskAllocatedGb} / ${data.nodes.diskTotalGb} GB` : "—"} />
       </div>
 
       <GlassCard className="p-6">

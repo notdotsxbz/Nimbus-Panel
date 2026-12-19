@@ -30,12 +30,13 @@ const LOGIN_RETRY_MAX = 6;
 const LOGIN_RETRY_DELAY_MS = 15_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function call(path, { method = "GET", token, body } = {}) {
+async function call(path, { method = "GET", token, body, apiKey } = {}) {
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
       "content-type": "application/json",
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(apiKey ? { "x-nimbus-api-key": apiKey } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -506,6 +507,54 @@ async function call(path, { method = "GET", token, body } = {}) {
   check("owner can remove verified orphan without claiming remote cleanup", removedOrphan.status === 201 && removedOrphan.body?.remoteCleanupVerified === false);
   const removedCheck = await call("/services/" + svc.body?._id, { token: ownerToken });
   check("orphan record no longer exists", removedCheck.status === 404);
+
+  // Optional providers remain disabled safely; exercise permission boundaries without live credentials.
+  const vmAnon = await call("/virtual-machines");
+  check("VMs require authentication", vmAnon.status === 401);
+  const vmList = await call("/virtual-machines", { token: custToken });
+  check("customer can list assigned VMs", vmList.status === 200 && Array.isArray(vmList.body));
+  const vmProvider = await call("/virtual-machines/provider", { token: custToken });
+  check("customer cannot inspect provider config", vmProvider.status === 403);
+  const vmAdmin = await call("/virtual-machines/provider", { token: ownerToken });
+  check("admin can inspect provider availability without credentials", vmAdmin.status === 200 && typeof vmAdmin.body?.configured === "boolean");
+  const mfa = await call("/auth/discord-mfa", { token: ownerToken });
+  check("MFA status is available to authenticated accounts", mfa.status === 200 && typeof mfa.body?.enabled === "boolean");
+  const bogusMfa = await call("/auth/discord-mfa/verify", { method: "POST", body: { challengeId: "invalid", code: "00000000" } });
+  check("invalid MFA challenge cannot create a session", bogusMfa.status === 401 && !bogusMfa.body?.token);
+  const noApiKey = await call("/external/services");
+  check("external service list requires API key", noApiKey.status === 401);
+  const customerKey = await call("/api-keys", { token: custToken });
+  check("customer cannot manage admin API keys", customerKey.status === 403);
+  // The seeded owner still has mustChangePassword=true. External credentials must
+  // not be issued until account setup is complete; use a separate initialized admin.
+  const keyBody = { name: "Smoke read only", scopes: ["virtual-machines:read"], days: 1 };
+  const bootstrapKey = await call("/api-keys", { method: "POST", token: ownerToken, body: keyBody });
+  check("bootstrap owner cannot issue external credentials before account setup", bootstrapKey.status === 403, "status=" + bootstrapKey.status);
+  const keyAdminName = "keyadmin" + suffix;
+  const keyAdmin = await call("/users", { method: "POST", token: ownerToken, body: { email: keyAdminName + "@example.com", username: keyAdminName, password: "smoke-key-admin-123", role: "admin" } });
+  check("initialized API key admin created", keyAdmin.status === 201 && keyAdmin.body?.mustChangePassword === false, "status=" + keyAdmin.status);
+  const keyLogin = await call("/auth/test-login", { method: "POST", body: { identifier: keyAdminName, password: "smoke-key-admin-123" } });
+  check("initialized admin authenticated", keyLogin.status === 200 && !!keyLogin.body?.token, "status=" + keyLogin.status);
+  const keyToken = keyLogin.body?.token;
+  const scoped = await call("/api-keys", { method: "POST", token: keyToken, body: keyBody });
+  check("admin creates expiring scoped API key", scoped.status === 201 && !!scoped.body?.secret && typeof scoped.body?.id === "string", "status=" + scoped.status);
+  if (scoped.body?.secret && scoped.body?.id) {
+    const secret = scoped.body.secret;
+    const scopedRead = await call("/external/virtual-machines", { apiKey: secret });
+    check("API key permits granted read scope", scopedRead.status === 200 && Array.isArray(scopedRead.body), "status=" + scopedRead.status);
+    const scopedDenied = await call("/external/services", { apiKey: secret });
+    check("API key cannot exceed scope", scopedDenied.status === 403);
+    const normalDenied = await call("/auth/me", { apiKey: secret });
+    check("API key cannot authenticate normal panel routes", normalDenied.status === 401);
+    const keys = await call("/api-keys", { token: keyToken });
+    check("API key list does not disclose secret or digest", keys.status === 200 && Array.isArray(keys.body) && !JSON.stringify(keys.body).includes(secret) && keys.body.every(key => !key.digest) && keys.body.some(key => key._id === scoped.body.id), "status=" + keys.status);
+    const crossRevoke = await call("/api-keys/" + scoped.body.id, { method: "DELETE", token: ownerToken });
+    check("another operator cannot revoke a key they do not own", crossRevoke.status === 403, "status=" + crossRevoke.status);
+    const revoked = await call("/api-keys/" + scoped.body.id, { method: "DELETE", token: keyToken });
+    check("admin revokes own external key", revoked.status === 200 && revoked.body?.ok === true, "status=" + revoked.status);
+    const revokedDenied = await call("/external/virtual-machines", { apiKey: secret });
+    check("revoked API key is denied", revokedDenied.status === 401);
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
