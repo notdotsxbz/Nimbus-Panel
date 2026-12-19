@@ -6,6 +6,7 @@ import type { Protocol } from "@nimbus/shared";
 export class Allocation {
   @Prop({ type: Types.ObjectId, ref: "Node", required: true, index: true }) nodeId!: Types.ObjectId;
   @Prop({ required: true }) ip!: string;
+  @Prop() hostname?: string; // Public DNS alias, never a Docker bind address
   @Prop({ required: true, min: 1, max: 65535 }) port!: number;
   @Prop({ required: true, enum: ["tcp", "udp"] }) protocol!: Protocol;
   @Prop({ type: Types.ObjectId, ref: "Service" }) serviceId?: Types.ObjectId;
