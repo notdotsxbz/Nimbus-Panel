@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
+import { DiscordMfaSettings } from "@/components/discord-mfa-settings";
 import { syncAppearance } from "@/lib/theme";
 import { ANIMATION_PRESETS } from "@nimbus/shared";
 
@@ -125,6 +126,7 @@ export default function AccountSettings() {
         </p>
       </header>
 
+      <DiscordMfaSettings />
       <GlassCard className="p-6">
         <h2 className="mb-4 font-semibold">Change password</h2>
         <form onSubmit={changePassword} className="space-y-4">
