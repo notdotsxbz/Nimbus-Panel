@@ -21,6 +21,10 @@ import { ConsoleFilesModule } from "./modules/console-files/console-files.module
 import { IntegrationsModule } from "./modules/integrations/integrations.module";
 import { SoftwareModule } from "./modules/software/software.module";
 
+import { VirtualizationModule } from "./modules/virtualization/virtualization.module";
+import { ExternalApiModule } from "./modules/external-api/external-api.module";
+import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.module";
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -46,6 +50,9 @@ import { SoftwareModule } from "./modules/software/software.module";
     NotificationsModule,
     IntegrationsModule,
     SoftwareModule,
+    VirtualizationModule,
+    ExternalApiModule,
+    MetricsHistoryModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
