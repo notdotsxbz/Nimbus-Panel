@@ -137,10 +137,47 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return service;
   }
 
+  /** Atomically lease a free Java TCP allocation. Keep the lease on failure for safe retries. */
+  private async minecraftAllocation(service: ServiceDocument): Promise<number | undefined> {
+    if (service.type !== "minecraft" || !isMinecraftImage(service.dockerImage)) return undefined;
+    const pool = this.services.db.collection("allocations");
+    const assigned = await pool.findOne({ serviceId: service._id, nodeId: service.nodeId, protocol: "tcp" });
+    if (assigned) return Number(assigned.port);
+    const candidates = await pool.find({ nodeId: service.nodeId, protocol: "tcp", serviceId: null, reserved: { $ne: true }, port: { $gte: 1024, $lte: 65535 } }).sort({ port: 1 }).limit(200).toArray();
+    for (const candidate of candidates) {
+      const result = await pool.updateOne({ _id: candidate._id, serviceId: null, reserved: { $ne: true } }, { $set: { serviceId: service._id } });
+      if (result.modifiedCount === 1) return Number(candidate.port);
+    }
+    return undefined;
+  }
+
+  /** The customer sees only their assigned endpoints and actual agent telemetry. */
+  async telemetry(id: string, user: AuthUser) {
+    const service = await this.get(id, user);
+    const allocations = await this.services.db.collection("allocations").find({ serviceId: service._id, nodeId: service.nodeId }).toArray();
+    let metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
+    if (service.containerId) {
+      try {
+        const node = await this.nodes.get(service.nodeId.toString());
+        metrics = await this.nodes.agentCall(node, `/services/${service._id}/metrics`, undefined, "GET", 12_000);
+      } catch { /* Old or offline agent: never invent utilization data. */ }
+    }
+    return {
+      metrics,
+      allocations: allocations.map(a => ({ host: a.hostname || a.ip, port: a.port, protocol: a.protocol, published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port) })),
+    };
+  }
+
   private async installExisting(service: ServiceDocument, node: Awaited<ReturnType<NodesService["get"]>>, versionProbe: string, expectedVersion: string) {
     const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
     // Fire install to the node agent; agent confirms with real container state.
     try {
+      const hostPort = await this.minecraftAllocation(service);
+      if (hostPort !== undefined) {
+        const capabilities = await this.nodes.agentCall(node, `/services/${service._id}/capabilities`, undefined, "GET").catch(() => null);
+        if (capabilities?.minecraftPortPublishing !== true) throw new BadRequestException("Update the compute node agent before installing a server with an allocation");
+        environment.SERVER_PORT = "25565";
+      }
       const installed = await this.nodes.agentCall(node, `/services/${service._id!.toString()}/install`, {
         dockerImage: service.dockerImage,
         cpuPercent: service.cpuPercent,
@@ -150,8 +187,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         env: environment,
         versionProbe: versionProbe ?? "",
         expectedVersion: expectedVersion ?? "",
-      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean };
-      if (installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
+        hostPort,
+      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean; publishedPort?: number };
+      if ((hostPort !== undefined && installed.publishedPort !== hostPort) || installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
       service.containerId = installed.containerId;
