@@ -57,7 +57,7 @@ export class DiscordMfa {
   }
   async verify(challenge:string,code:string,purpose:Purpose|"setup",actorId?:string){
     if(typeof challenge!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(challenge)||typeof code!=="string"||!/^[0-9]{8}$/.test(code))throw new UnauthorizedException("Invalid verification code");
-    const digest=this.hash(challenge),filter={challenge:digest,purpose:purpose==="setup"?{$in:["enable","disable"]}:purpose,expiresAt:{$gt:new Date()},attempts:{$lt:5},consumedAt:null,...(actorId?{userId:new Types.ObjectId(actorId)}:{})};
+    const digest=this.hash(challenge),filter={challenge:digest,purpose:{$in:purpose==="setup"?(["enable","disable"] as Purpose[]):[purpose]},expiresAt:{$gt:new Date()},attempts:{$lt:5},consumedAt:null,...(actorId?{userId:new Types.ObjectId(actorId)}:{})};
     const attempt=await this.challenges.findOneAndUpdate(filter,{$inc:{attempts:1}},{new:true});
     if(!attempt)throw new UnauthorizedException("Code expired or too many attempts");
     // Consume once with an atomic equality check, even on concurrent submissions.
