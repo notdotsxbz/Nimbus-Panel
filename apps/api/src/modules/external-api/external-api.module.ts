@@ -45,7 +45,15 @@ class ExternalKeys {
     await this.audit.log({ actorId: actor.id, action: "external-api.key.create", targetId: key._id.toString(), sensitive: true });
     return { id: key._id.toString(), secret, expiresAt: key.expiresAt };
   }
-  list(actor: AuthUser) { return this.keys.find({ ownerId: actor.id }).select("name prefix scopes expiresAt revokedAt lastUsedAt createdAt").sort({createdAt:-1}).limit(100); }
+  async list(actor: AuthUser) {
+    const rows = await this.keys.find({ ownerId: new Types.ObjectId(actor.id) })
+      .select("_id name prefix scopes expiresAt revokedAt lastUsedAt")
+      .sort({createdAt:-1}).limit(100).lean();
+    return rows.map(key => ({
+      _id: key._id.toString(), name: key.name, prefix: key.prefix, scopes: key.scopes,
+      expiresAt: key.expiresAt, revokedAt: key.revokedAt, lastUsedAt: key.lastUsedAt,
+    }));
+  }
   async revoke(id: string, actor: AuthUser) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid key ID");
     const result = await this.keys.updateOne({ _id: new Types.ObjectId(id), ownerId: new Types.ObjectId(actor.id) }, { $set: { revokedAt: new Date() } });
