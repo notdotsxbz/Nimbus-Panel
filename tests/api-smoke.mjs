@@ -304,6 +304,17 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   const upd = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { location: "test-updated", ramTotalMb: 8192 } });
   check("node edit (metadata/capacity)", upd.status === 200 && upd.body?.ramTotalMb === 8192);
 
+  const privateRoute = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { agentPrivateIp: "10.99.0.5" } });
+  check("private agent address preserves public allocation IP", privateRoute.status === 200 && privateRoute.body?.ip === "192.0.2.200" && privateRoute.body?.agentUrl === "https://10.99.0.5:7443");
+  const privateMetadata = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { ip: "192.0.2.200", location: "private-route-test" } });
+  check("editing public IP keeps private agent route", privateMetadata.status === 200 && privateMetadata.body?.agentUrl === "https://10.99.0.5:7443");
+  const invalidRoute = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { agentPrivateIp: "169.254.169.254" } });
+  check("link-local metadata address rejected as private agent route", invalidRoute.status === 400);
+  const clearRoute = await call(`/nodes/${n2id}`, { method: "PATCH", token: ownerToken, body: { agentPrivateIp: "" } });
+  check("clearing private address restores public route", clearRoute.status === 200 && clearRoute.body?.agentUrl === "https://192.0.2.200:7443");
+  const customerProbe = await call(`/nodes/${n2id}/check-agent`, { method: "POST", token: custToken });
+  check("customer cannot probe agent connection", customerProbe.status === 403);
+  
   const health = await call(`/nodes/${n2id}/refresh-health`, { method: "POST", token: ownerToken });
   check("refresh health returns staleness info", (health.status === 200 || health.status === 201) && typeof health.body?.heartbeatAgeSeconds !== "undefined");
 
@@ -579,3 +590,4 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   console.error("smoke test harness error:", e.message);
   process.exit(1);
 });
+

@@ -66,6 +66,12 @@ export class NodesController {
     return this.nodes.refreshHealth(id);
   }
 
+  @Post(":id/check-agent")
+  @Roles("owner", "admin")
+  checkAgent(@Param("id") id: string) {
+    return this.nodes.checkAgent(id);
+  }
+
   @SkipThrottle()
   @Get(":id/workloads")
   @Roles("owner", "admin", "staff")
@@ -135,3 +141,4 @@ export class NodesController {
     return this.nodes.heartbeat(node, hb as never);
   }
 }
+

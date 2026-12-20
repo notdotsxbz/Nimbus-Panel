@@ -371,3 +371,11 @@ Failed installs reserve capacity until the updated agent confirms no service
 container exists. On insufficient capacity, the API checks a bounded batch of
 older failed records; retries also verify absence and recheck RAM/disk limits.
 The data directory remains on disk, so monitor host filesystem usage separately.
+
+
+
+### AWS and private-network agent connectivity
+
+A fresh node heartbeat proves only agent-to-panel traffic. Installing, starting and deleting services also require the panel to reach the authenticated agent on TCP 7443. For instances in a routable private network, allow inbound TCP 7443 in the compute instance security group from the panel instance's security group (when supported) or its private IPv4 /32. If a host firewall is active, allow the same source there. Do not expose the management port to the entire internet.
+
+In Admin → Nodes → Details → Edit, keep the public allocation IPv4 unchanged and enter the compute node's private IPv4 in **Private agent IP**. Save, then use **Test agent connection** in Details. Existing nodes use their original public route until configured. Clearing the private field restores that public route. This does not change enrollment credentials, server data or customer allocations. Retry service deletion after the authenticated test succeeds. Unreachable agents cannot confirm removal; Nimbus retains the service record and allocation instead of falsely reporting success.
