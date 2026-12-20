@@ -16,6 +16,13 @@ export class Service {
   @Prop() containerId?: string;
   @Prop({ default: false }) containerAbsentVerified?: boolean;
   @Prop({ default: false }) deletionPending?: boolean;
+  @Prop({ type: Date }) deletionRequestedAt?: Date;
+  @Prop() deletionRequestedBy?: string;
+  @Prop({ type: Date }) deletionNextAttemptAt?: Date;
+  @Prop({ type: Date }) deletionLeaseUntil?: Date;
+  @Prop({ default: 0 }) deletionAttempts?: number;
+  @Prop() deletionError?: string;
+  @Prop({ type: Date }) deletionVerifiedAt?: Date;
   @Prop({ required: true }) cpuPercent!: number;
   @Prop({ required: true }) ramMb!: number;
   @Prop({ required: true }) diskGb!: number;
@@ -47,3 +54,4 @@ ServiceSchema.index({ ownerId: 1, type: 1 });
 // NOTE: deliberately NOT a TTL index — expired services must be suspended and
 // kept for the admin (expireSweep), never silently deleted by MongoDB.
 ServiceSchema.index({ expiresAt: 1 });
+ServiceSchema.index({ deletionPending: 1, deletionNextAttemptAt: 1, deletionLeaseUntil: 1 });

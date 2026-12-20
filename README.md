@@ -358,7 +358,11 @@ Update the control plane **and every compute node agent** to the same release
 (using the existing node upgrade procedure). Delete from **Admin → Services**;
 the agent removes only matching service/rollback containers and verifies
 absence, preserving service data directories. If the node is unreachable the
-record remains pending deletion; retry after reconnecting. Owner-attested orphan
+record remains pending deletion. The durable deletion queue retries up to three
+times, reports the reason on the Services page, and resumes after API restarts.
+Click Retry deletion once the underlying issue is resolved. A previously pending
+legacy record needs a new click to opt into the queue. The agent confirms absence
+before allocations and the database record are removed. Owner-attested orphan
 recovery is available for offline/retired or missing nodes after verifying
 container absence independently. Allocations are released only after verified
 deletion or explicit owner recovery.

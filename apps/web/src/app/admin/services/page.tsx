@@ -16,8 +16,14 @@ interface ServiceRow {
   expiresAt?: string;
   subscriptionStatus?: string;
   deletionPending?: boolean;
+  deletionNextAttemptAt?: string;
+  deletionLeaseUntil?: string;
+  deletionError?: string;
+  deletionAttempts?: number;
   activity?: { action: string; ok: boolean; detail?: string }[];
 }
+
+const deletionScheduled = (row: ServiceRow) => Boolean(row.deletionNextAttemptAt || (row.deletionLeaseUntil && Date.parse(row.deletionLeaseUntil) > Date.now()));
 
 interface NodeOption {
   nodeId: string;
@@ -53,22 +59,34 @@ export default function AdminServices() {
   const [workingId, setWorkingId] = useState<string | null>(null);
   const { show, node } = useToast();
 
+  const loadServices = async () => {
+    const res = await api.get<{ items?: ServiceRow[] } | ServiceRow[]>("/services");
+    setServices(Array.isArray(res) ? res : res.items ?? []);
+  };
   const load = async () => {
     try {
-      const [res, userRes] = await Promise.all([
-        api.get<{ items?: ServiceRow[] } | ServiceRow[]>("/services"),
-        api.get<{ items: { _id: string; username: string; role?: string }[] }>("/users"),
-      ]);
-      setServices(Array.isArray(res) ? res : res.items ?? []);
-      setUsers((userRes.items ?? []).filter(u => u.role === "customer"));
-    } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load services", "err");
-    }
+      const results = await Promise.allSettled([loadServices(), api.get<{ items: { _id: string; username: string; role?: string }[] }>("/users")]);
+      if (results[0].status === "rejected") throw results[0].reason;
+      if (results[1].status === "fulfilled") setUsers((results[1].value.items ?? []).filter(u => u.role === "customer"));
+    } catch (err) { show(err instanceof Error ? err.message : "Failed to load services", "err"); }
   };
 
+  useEffect(() => { void load(); }, []);
+  const hasQueuedDeletion = services.some(s => s.deletionPending && deletionScheduled(s));
   useEffect(() => {
-    void load();
-  }, []);
+    if (!hasQueuedDeletion) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const res = await api.get<{items?:ServiceRow[]}|ServiceRow[]>("/services");
+        if (active) setServices(Array.isArray(res) ? res : res.items ?? []);
+      } catch { /* Retry the refresh on the next tick. */ }
+      finally { if (active) timer = setTimeout(tick, 4000); }
+    };
+    timer = setTimeout(tick, 4000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [hasQueuedDeletion]);
 
   const loadCatalogVersions = async (id: string) => {
     const page = await api.get<SoftwareVersionPage>("/software/" + id + "/versions?page=1&limit=100");
@@ -191,15 +209,20 @@ export default function AdminServices() {
   };
 
   const serviceAction = async (service: ServiceRow, action: "suspend" | "unsuspend" | "delete") => {
-    if (!window.confirm(action === "delete" ? `Permanently delete "${service.name}" and its containers? Data directories are retained on the node for recovery.` : `${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
+    if (!window.confirm(action === "delete" ? `Delete "${service.name}" and its containers? Data directories are retained on the node for recovery.` : `${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
     setWorkingId(service._id);
     try {
-      if (action === "delete") await api.del(`/services/${service._id}`);
-      else await api.post(`/services/${service._id}/${action}`, {});
-      show(`Service ${action === "delete" ? "deleted" : action === "suspend" ? "suspended" : "unsuspended"}`, "ok");
-      await load();
+      if (action === "delete") {
+        const result = await api.del<{ deleted:boolean; queued?:boolean }>(`/services/${service._id}`);
+        if (result.deleted) { setServices(rows=>rows.filter(row=>row._id!==service._id)); show("Service deleted", "ok"); }
+        else if (result.queued) { setServices(rows=>rows.map(row=>row._id===service._id?{...row,deletionPending:true,deletionNextAttemptAt:new Date().toISOString(),deletionError:undefined}:row)); show("Deletion queued; monitoring node confirmation", "info"); }
+        else throw new Error("Deletion was not acknowledged");
+      } else {
+        await api.post(`/services/${service._id}/${action}`, {});
+        show(`Service ${action === "suspend" ? "suspended" : "unsuspended"}`, "ok");
+      }
     } catch (err) { show(err instanceof Error ? err.message : "Service operation failed", "err"); }
-    finally { setWorkingId(null); }
+    finally { await load(); setWorkingId(null); }
   };
 
   const removeOrphan = async (service: ServiceRow) => {
@@ -272,9 +295,9 @@ export default function AdminServices() {
                 <td className="tnum px-5 py-3 text-xs text-muted">
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
-                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? "Deletion pending" : s.status} /></td>
+                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.status} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}/3</p>:null}</td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?"Retry deletion":"Delete"}</button>{s.status === "error" && !s.deletionPending && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (

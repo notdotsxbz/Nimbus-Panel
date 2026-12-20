@@ -26,7 +26,7 @@ type AgentServer struct {
 	cfg   *Config
 	mux   *http.ServeMux
 	state sync.Map // serviceId -> containerID
-	serviceLocks [256]sync.Mutex // serialize Docker mutations and verified absence checks
+	serviceLocks sync.Map // exact service IDs currently undergoing lifecycle operations
 }
 
 func NewAgentServer(cfg *Config) *AgentServer {
@@ -150,18 +150,20 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid service id", http.StatusBadRequest)
 		return
 	}
-	lock := &s.serviceLocks[sha256.Sum256([]byte(serviceID))[0]]
-	if !lock.TryLock() {
+	if _, busy := s.serviceLocks.LoadOrStore(serviceID, struct{}{}); busy {
 		http.Error(w, "service operation in progress; retry shortly", http.StatusConflict)
 		return
 	}
-	defer lock.Unlock()
+	defer s.serviceLocks.Delete(serviceID)
 	if op == "delete" || op == "presence" {
 		if (op == "delete" && r.Method != http.MethodPost) || (op == "presence" && r.Method != http.MethodGet) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		names, err := serviceContainers(serviceID)
+		// Bound Docker CLI calls even if the engine stops responding.
+		ctx, cancel := context.WithTimeout(r.Context(), 80*time.Second)
+		defer cancel()
+		names, err := serviceContainers(ctx, serviceID)
 		if err != nil {
 			http.Error(w, "Docker unavailable; could not verify service containers", http.StatusBadGateway)
 			return
@@ -170,19 +172,18 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"absent": len(names) == 0})
 			return
 		}
-		for _, name := range names {
-			if _, err := docker("rm", "-f", name); err != nil {
-				http.Error(w, "could not remove service container; retry deletion", http.StatusBadGateway)
-				return
-			}
+		if len(names) > 0 {
+			// Use only previously verified exact names; no volume or data removal.
+			// Docker may return a nonzero exit if a container disappears concurrently.
+			_, _ = dockerWithContext(ctx, append([]string{"rm", "-f"}, names...)...)
 		}
-		remaining, err := serviceContainers(serviceID)
+		remaining, err := serviceContainers(ctx, serviceID)
 		if err != nil || len(remaining) != 0 {
 			http.Error(w, "container removal not verified; retry deletion", http.StatusBadGateway)
 			return
 		}
 		s.state.Delete(serviceID)
-		writeJSON(w, map[string]any{"status": "deleted", "dataRetained": true})
+		writeJSON(w, map[string]any{"status": "deleted", "dataRetained": true, "absenceVerified": true})
 		return
 	}
 	dir, err := s.servicePath(serviceID)
@@ -550,8 +551,8 @@ func (s *AgentServer) serviceMetrics(w http.ResponseWriter, r *http.Request, id 
 
 // Match only the exact service and rollback containers created by this agent.
 // A successful Docker listing is required; missing directories do not imply absence.
-func serviceContainers(serviceID string) ([]string, error) {
-	output, err := docker("ps", "-a", "--format", "{{.Names}}")
+func serviceContainers(ctx context.Context, serviceID string) ([]string, error) {
+	output, err := dockerWithContext(ctx, "ps", "-a", "--format", "{{.Names}}")
 	if err != nil { return nil, err }
 	return matchingServiceContainers(serviceID, output), nil
 }
@@ -564,6 +565,12 @@ func matchingServiceContainers(serviceID, output string) []string {
 		if name == "nimbus-"+serviceID || previous.MatchString(name) { names = append(names, name) }
 	}
 	return names
+}
+
+func dockerWithContext(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // docker executes ONLY whitelisted docker subcommands — never arbitrary shell.

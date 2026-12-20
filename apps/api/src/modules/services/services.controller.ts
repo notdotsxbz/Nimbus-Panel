@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { ServicesService } from "./services.service";
 
@@ -64,6 +64,7 @@ export class ServicesController {
   }
 
   @Delete(":id")
+  @HttpCode(202)
   @Roles("owner", "admin")
   remove(@Param("id") id: string, @CurrentUser() actor: AuthUser) {
     return this.services.remove(id, actor);
