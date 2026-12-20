@@ -64,15 +64,21 @@ function installationFailure(error: unknown): string {
 export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private expiryTimer?: ReturnType<typeof setInterval>;
   private sweeping = false;
+  private deletionTimer?: ReturnType<typeof setInterval>;
+  private processingDeletion = false;
 
   onModuleInit() {
     void this.runExpirySweep();
     this.expiryTimer = setInterval(() => { void this.runExpirySweep(); }, 60_000);
     this.expiryTimer.unref?.();
+    this.deletionTimer = setInterval(() => { void this.runDeletionQueue(); }, 5_000);
+    this.deletionTimer.unref?.();
+    void this.runDeletionQueue();
   }
 
   onModuleDestroy() {
     if (this.expiryTimer) clearInterval(this.expiryTimer);
+    if (this.deletionTimer) clearInterval(this.deletionTimer);
   }
 
   private async runExpirySweep() {
@@ -364,27 +370,107 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return service;
   }
 
+  /** Queue an explicit deletion request, independently of browser/proxy timeouts. */
   async remove(id: string, actor: AuthUser) {
-    const service = await this.get(id, actor);
-    if (["installing","updating","starting","stopping","restarting"].includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
-    const locked = await this.services.updateOne({_id:service._id,status:{$nin:["installing","updating","starting","stopping","restarting"]}},{$set:{deletionPending:true}});
-    if (!locked.matchedCount) throw new BadRequestException("Service state changed; refresh before deleting");
-    // Keep deletion pending on failure so retries cannot revive a partly removed
-    // workload. Repeating Delete is safe and retains the data directory.
-    // Never remove the database record until the node confirms cleanup.
-    try {
-      const node = await this.nodes.get(service.nodeId.toString());
-      if (node.status === "retired") throw new Error("Node retired");
-      const result = await this.nodes.agentCall(node, `/services/${service._id}/delete`, undefined, "POST", 25_000);
-      if (result?.status !== "deleted") throw new Error("Agent did not confirm deletion");
-    } catch {
-      throw new BadRequestException("Deletion could not be verified on the compute node. Reconnect the node and retry. If the container is absent and the node cannot be recovered, use the owner-only verified orphan cleanup procedure. The panel record and data directory were retained; retry deletion after updating the node agent.");
+    if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can delete services");
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid service ID");
+    const service = await this.services.findById(id);
+    if (!service) return { deleted: true, dataRetained: true };
+    const now = new Date();
+    const busy: ServiceStatus[] = ["installing", "updating", "starting", "stopping", "restarting"];
+    if (busy.includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
+    // A duplicate click must not reset an active lease or its retry counter.
+    const locked = await this.services.findOneAndUpdate({
+      _id: service._id, status: { $nin: busy },
+      $or: [{ deletionLeaseUntil: null }, { deletionLeaseUntil: { $lte: now } }],
+    }, { $set: {
+      deletionPending: true, deletionRequestedAt: now, deletionRequestedBy: actor.id,
+      deletionNextAttemptAt: now, deletionAttempts: 0,
+    }, $unset: { deletionLeaseUntil: "", deletionError: "" } }, { new: true });
+    if (!locked) {
+      const current = await this.services.findById(id);
+      if (!current) return { deleted: true, dataRetained: true };
+      if (current.deletionPending) return { deleted: false, queued: true, status: "deleting" };
+      throw new BadRequestException("Service state changed; refresh before deleting");
     }
-    // Release only allocations belonging to the deleted service.
-    await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
-    await this.services.deleteOne({ _id: service._id });
-    await this.audit.log({ actorId: actor.id, action: "services.delete", targetType: "service", targetId: id, sensitive: true });
-    return { deleted: true };
+    await this.audit.log({ actorId: actor.id, action: "services.deleteRequested", targetType: "service", targetId: id, sensitive: true });
+    void this.runDeletionQueue();
+    return { deleted: false, queued: true, status: "queued" };
+  }
+
+  /** Durable, bounded retry queue. Old pending records are only queued by a new explicit click. */
+  async runDeletionQueue() {
+    if (this.processingDeletion) return;
+    this.processingDeletion = true;
+    try {
+      const now = new Date();
+      const lease = new Date(now.getTime() + 180_000);
+      const row = await this.services.findOneAndUpdate({
+        deletionPending: true, deletionRequestedAt: { $exists: true },
+        deletionNextAttemptAt: { $lte: now },
+        $or: [{ deletionLeaseUntil: null }, { deletionLeaseUntil: { $lte: now } }],
+        status: { $nin: ["installing", "updating", "starting", "stopping", "restarting"] },
+      }, { $set: { deletionLeaseUntil: lease }, $inc: { deletionAttempts: 1 }, $unset: { deletionError: "" } },
+      { new: true, sort: { deletionNextAttemptAt: 1 } });
+      if (!row) return;
+      const guard = { _id: row._id, deletionPending: true, deletionLeaseUntil: lease };
+      try {
+        if (!row.deletionVerifiedAt) {
+          await this.verifyRemoteDeletion(row);
+          const verified = await this.services.updateOne(guard, { $set: { deletionVerifiedAt: new Date(), containerAbsentVerified: true } });
+          if (!verified.matchedCount) return;
+        }
+        // Idempotent finalization: a crash after remote cleanup or allocation
+        // release is recoverable, without requiring the remote node again.
+        const stillOwned = await this.services.exists(guard);
+        if (!stillOwned) return;
+        await this.services.db.collection("allocations").updateMany({ serviceId: row._id }, { $unset: { serviceId: "" } });
+        const removed = await this.services.deleteOne(guard);
+        if (removed.deletedCount) await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.delete", targetType: "service", targetId: row._id.toString(), sensitive: true, detail: "Container absence verified; service data retained" });
+      } catch (error) {
+        const message = error instanceof BadRequestException ? error.message : "Panel database cleanup failed; retry deletion.";
+        const retry = (row.deletionAttempts ?? 1) < 3;
+        await this.services.updateOne(guard, {
+          $set: { deletionError: message, ...(retry ? { deletionNextAttemptAt: new Date(Date.now() + 15_000 * (row.deletionAttempts ?? 1)) } : {}) },
+          $unset: { deletionLeaseUntil: "", ...(!retry ? { deletionNextAttemptAt: "" } : {}) },
+        });
+        await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.deleteFailed", targetType: "service", targetId: row._id.toString(), detail: message, sensitive: true });
+      }
+    } catch {
+      // Do not log credentials or raw node responses. A persisted lease expires.
+      console.error("Service deletion queue could not complete; retry scheduled jobs.");
+    } finally { this.processingDeletion = false; }
+  }
+
+  private async verifyRemoteDeletion(service: ServiceDocument) {
+    const node = await this.nodes.get(service.nodeId.toString()).catch(error => {
+      if (error instanceof NotFoundException) throw new BadRequestException("Compute node is missing. Owner recovery requires independent verification that all service containers are absent.");
+      throw error;
+    });
+    if (node.status === "retired") throw new BadRequestException("Compute node is retired. Verify containers on the host before using owner recovery.");
+    const path = `/services/${service._id}`;
+    let error: unknown;
+    try {
+      const result = await this.nodes.agentCall(node, path + "/delete", {}, "POST", 90_000);
+      if (result?.status === "deleted" && result?.dataRetained === true && result?.absenceVerified === true) return;
+      error = new Error("Unconfirmed response");
+    } catch (err) { error = err; }
+    // If a response was lost after successful removal, check the independently
+    // authenticated presence endpoint. It shares the agent's lifecycle lock.
+    try {
+      const presence = await this.nodes.agentCall(node, path + "/presence", undefined, "GET", 10_000);
+      if (presence?.absent === true) return;
+    } catch { /* Retain the record when presence is unknown. */ }
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      if (status === 401 || status === 403) throw new BadRequestException("Node rejected its agent credentials. Reconnect or re-enroll the node before retrying.");
+      if (status === 409) throw new BadRequestException("An operation is still running on the compute node. Retry after it finishes.");
+      if (status === 404 || status === 405) throw new BadRequestException("Compute agent does not support verified deletion. Upgrade the agent on this node.");
+      if (status === 502 || status === 503) throw new BadRequestException("Docker could not verify or remove the service containers. Check Docker and the node agent logs.");
+      if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") throw new BadRequestException("Node deletion timed out; container absence has not yet been verified.");
+      if (!error.response) throw new BadRequestException("Unable to reach the compute agent on TCP 7443. Check the node address, firewall and agent status.");
+    }
+    throw new BadRequestException("Node did not confirm container removal. Upgrade the compute agent and retry.");
   }
 
   /** Owner-attested recovery only: never claims remote deletion or erases host data. */
@@ -395,8 +481,20 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
     const node = await this.nodes.get(service.nodeId.toString()).catch(error => { if (error instanceof NotFoundException) return null; throw error; });
     if (node && node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
-    await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
-    await this.services.deleteOne({ _id: service._id });
+    const recoveryLease = new Date(Date.now() + 180_000);
+    const claimed = await this.services.updateOne({
+      _id: service._id, status: { $in: ["error", "suspended", "offline"] },
+      $or: [{ deletionLeaseUntil: null }, { deletionLeaseUntil: { $lte: new Date() } }],
+    }, { $set: { deletionPending: true, deletionLeaseUntil: recoveryLease }, $unset: { deletionNextAttemptAt: "" } });
+    if (!claimed.matchedCount) throw new BadRequestException("Deletion is in progress; retry recovery later.");
+    const guard = { _id: service._id, deletionPending: true, deletionLeaseUntil: recoveryLease };
+    try {
+      await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
+      await this.services.deleteOne(guard);
+    } catch {
+      await this.services.updateOne(guard, { $set: { deletionError: "Owner recovery database cleanup failed; retry recovery." }, $unset: { deletionLeaseUntil: "" } });
+      throw new BadRequestException("Owner recovery database cleanup failed; retry recovery.");
+    }
     await this.audit.log({ actorId: actor.id, action: "services.orphanRecordRemoved", targetType: "service", targetId: id, sensitive: true, detail: "Owner attested container absence; no remote cleanup performed" });
     return { deleted: true, remoteCleanupVerified: false, dataRetained: true };
   }

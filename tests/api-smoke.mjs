@@ -9,6 +9,11 @@
  * Uses the bootstrap credentials from env (defaults admin@gmail.com/admin).
  * Exits non-zero if any assertion fails.
  */
+// Run deterministic deletion queue regression tests before live Mongo/API smoke.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+execFileSync(process.execPath, ["--test", fileURLToPath(new URL("./service-deletion.test.mjs", import.meta.url))], { stdio: "inherit" });
+
 const BASE = process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:4100/api/v1";
 const ADMIN_ID = process.env.BOOTSTRAP_ADMIN_EMAIL ?? "admin@gmail.com";
 const ADMIN_PW = process.env.BOOTSTRAP_ADMIN_PASSWORD ?? "admin";

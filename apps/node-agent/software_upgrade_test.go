@@ -325,3 +325,50 @@ func TestDeleteAbsentServiceDoesNotCreateDataDirectory(t *testing.T) {
 		t.Fatalf("deletion must not create a service directory: %v", err)
 	}
 }
+
+func TestDeleteRemovesOnlyMatchingContainersAndVerifiesAbsence(t *testing.T) {
+	dir := t.TempDir()
+	id := "6b0c49ae24be410ea0b0cca2"
+	script := `#!/bin/sh
+case "$1" in
+ps)
+  if [ -f "$DELETION_STATE" ]; then
+    echo "nimbus-other"
+  else
+    echo "nimbus-$SERVICE_ID"
+    echo "nimbus-prev-$SERVICE_ID-123"
+    echo "nimbus-other"
+  fi
+  ;;
+rm)
+  [ "$#" -eq 4 ] && [ "$2" = "-f" ] && [ "$3" = "nimbus-$SERVICE_ID" ] && [ "$4" = "nimbus-prev-$SERVICE_ID-123" ] || exit 1
+  touch "$DELETION_STATE"
+  # Docker can report a failure after a container has already disappeared.
+  exit 1
+  ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0755); err != nil { t.Fatal(err) }
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("SERVICE_ID", id)
+	t.Setenv("DELETION_STATE", filepath.Join(dir, "gone"))
+	server := NewAgentServer(&Config{DataDir: dir})
+	for attempt := 0; attempt < 2; attempt++ {
+		rec := httptest.NewRecorder()
+		server.handleService(rec, httptest.NewRequest(http.MethodPost, "/services/"+id+"/delete", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "\"absenceVerified\":true") {
+			t.Fatalf("not verified on attempt %d: %d %s", attempt, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDeleteDoesNotClaimSuccessWhenDockerUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil { t.Fatal(err) }
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	server := NewAgentServer(&Config{DataDir: dir})
+	rec := httptest.NewRecorder()
+	server.handleService(rec, httptest.NewRequest(http.MethodPost, "/services/6b0c49ae24be410ea0b0cca2/delete", nil))
+	if rec.Code != http.StatusBadGateway { t.Fatalf("unreachable Docker must not confirm deletion: %d %s", rec.Code, rec.Body.String()) }
+}
