@@ -72,13 +72,29 @@ export class NodesService {
 
   async list() {
     await this.nodes.updateMany({ online: true, status: { $ne: "retired" }, lastHeartbeatAt: { $not: { $gte: new Date(Date.now() - 60_000) } } }, { $set: { online: false } });
-    return this.nodes.find({ status: { $ne: "retired" } }).sort({ name: 1 });
+    const rows = await this.nodes.find({ status: { $ne: "retired" } }).sort({ name: 1 });
+    return Promise.all(rows.map(async node => ({ ...node.toObject(), connection: await this.connectionStatus(node) })));
   }
 
   async get(id: string) {
     const node = await this.nodes.findById(id);
     if (!node) throw new NotFoundException("Node not found");
     return node;
+  }
+
+  /** A heartbeat alone never establishes readiness for control-plane commands. */
+  async connectionStatus(node: NodeDocument) {
+    const heartbeatFresh = node.online === true && !!node.lastHeartbeatAt && Date.now() - new Date(node.lastHeartbeatAt).getTime() <= 60_000;
+    if (node.status === "enrolling") return { status: "enrolling", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Waiting for node enrollment." };
+    if (node.status === "retired" || !heartbeatFresh) return { status: "offline", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Heartbeat missing or stale; command connection not verified." };
+    const probe = await this.probeAgent(node);
+    return {
+      status: !probe.reachable ? "degraded" : node.maintenanceMode || node.status === "maintenance" ? "maintenance" : "online",
+      heartbeatFresh: true,
+      agentReachable: probe.reachable,
+      checkedAt: new Date().toISOString(),
+      note: probe.note,
+    };
   }
 
   /** Admin edit of node metadata/capacity. Registration identity is immutable. */
@@ -120,9 +136,10 @@ export class NodesService {
       lastHeartbeat: node.lastHeartbeat ?? null,
       lastHeartbeatAt: node.lastHeartbeatAt ?? null,
       heartbeatAgeSeconds: Number.isFinite(staleMs) ? Math.round(staleMs / 1000) : null,
-      note: Number.isFinite(staleMs) && staleMs > 60_000
-        ? "Heartbeat is stale — the agent may be down or unreachable."
-        : "Heartbeat is fresh.",
+      connection: await this.connectionStatus(node),
+      note: !Number.isFinite(staleMs) ? "No heartbeat received." : staleMs > 60_000 || !node.online
+        ? "Heartbeat is stale or unavailable."
+        : "Heartbeat is fresh; see the separate command connection result.",
     };
   }
 
@@ -347,7 +364,8 @@ export class NodesService {
       cur.disk += s.diskGb;
       usage.set(key, cur);
     }
-    return nodes
+    const verified = await Promise.all(nodes.map(async n => ({ n, connection: await this.connectionStatus(n) })));
+    return verified.filter(entry => entry.connection.status === "online").map(entry => entry.n)
       .filter((n) => {
         const used = usage.get(n._id!.toString()) ?? { ram: 0, disk: 0 };
         return n.ramTotalMb - used.ram >= ramMb && n.diskTotalGb - used.disk >= diskGb;
@@ -361,14 +379,17 @@ export class NodesService {
           ramTotalMb: n.ramTotalMb,
           diskAllocatedGb: used.disk,
           diskTotalGb: n.diskTotalGb,
-          healthy: n.online && !n.maintenanceMode,
+          healthy: true, // only verified responsive, non-maintenance nodes reach this mapping
         };
       });
   }
 
   /** Test the actual authenticated panel-to-agent route, not the reverse heartbeat. */
   async checkAgent(id: string) {
-    const node = await this.get(id);
+    return this.probeAgent(await this.get(id));
+  }
+
+  private async probeAgent(node: NodeDocument) {
     if (node.status === "retired") return { reachable: false, note: "Node is retired." };
     try {
       const reply = await this.agentCall(node, "/services/000000000000000000000000/capabilities", undefined, "GET", 5_000);

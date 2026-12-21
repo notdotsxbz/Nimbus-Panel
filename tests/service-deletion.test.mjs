@@ -98,3 +98,40 @@ test("fresh heartbeat does not substitute for an authenticated agent connection"
   assert.equal(result.reachable,false);
   assert.match(result.note,/TCP 7443/);
 });
+
+test("node status requires fresh heartbeat AND authenticated current endpoint",async()=>{
+  const nodes = new NodesService({},{},{},{},{});
+  const node={online:true,status:"active",lastHeartbeatAt:new Date(),agentUrl:"https://192.0.2.9:7443"};
+  let probes=0;
+  nodes.agentCall=async(target)=>{
+    probes++;
+    if(target.agentUrl.includes("192.0.2.9"))throw Object.assign(new Error("timeout"),{isAxiosError:true,code:"ECONNABORTED"});
+    return {minecraftPortPublishing:true};
+  };
+  let result=await nodes.connectionStatus(node);
+  assert.equal(result.status,"degraded");
+  assert.equal(result.heartbeatFresh,true);
+  assert.equal(result.agentReachable,false);
+  node.agentUrl="https://10.0.0.8:7443";
+  result=await nodes.connectionStatus(node);
+  assert.equal(result.status,"online");
+  assert.equal(result.agentReachable,true);
+  assert.ok(result.checkedAt);
+  node.maintenanceMode=true;
+  assert.equal((await nodes.connectionStatus(node)).status,"maintenance");
+  node.lastHeartbeatAt=new Date(Date.now()-61000);
+  result=await nodes.connectionStatus(node);
+  assert.equal(result.status,"offline");
+  assert.equal(result.agentReachable,null);
+  assert.equal(probes,3);
+});
+
+test("service capacity excludes heartbeat-only nodes",async()=>{
+  const bad={_id:new Types.ObjectId(),name:"bad",online:true,status:"active",lastHeartbeatAt:new Date(),ramTotalMb:4096,diskTotalGb:20,agentUrl:"https://192.0.2.9:7443"};
+  const good={...bad,_id:new Types.ObjectId(),name:"good",agentUrl:"https://10.0.0.8:7443"};
+  const nodes=new NodesService({find:async()=>[bad,good]},{find:async()=>[]},{},{},{});
+  nodes.agentCall=async(target)=>target===good?{minecraftPortPublishing:true}:{};
+  const capacity=await nodes.findCapacity(512,1);
+  assert.deepEqual(capacity.map(n=>n.name),["good"]);
+  assert.equal(capacity[0].healthy,true);
+});
