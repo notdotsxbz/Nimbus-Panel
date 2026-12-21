@@ -34,3 +34,25 @@ test("Minecraft console surfaces node command failures instead of reporting succ
  await assert.rejects(controller.exec("service",{id:"owner"},{command:"list"}),/RCON unavailable/);
  await assert.rejects(controller.exec("service",{id:"owner"},{command:"list\nstop"}),/Command must be/);
 });
+
+const {BackupDownloadTickets}=require("../apps/api/dist/modules/backups/download-tickets.js");
+const {BackupsController}=require("../apps/api/dist/modules/backups/backups.controller.js");
+const actor={id:"owner",role:"customer",email:"",username:"owner",sessionTokenVersion:2};
+test("download tickets are single-use, backup-scoped, and expiring",()=>{
+ const tickets=new BackupDownloadTickets();
+ const ticket=tickets.issue("one",actor,100);
+ assert.throws(()=>tickets.consume("two",ticket,101),/Invalid or expired/);
+ assert.deepEqual(tickets.consume("one",ticket,102),actor);
+ assert.throws(()=>tickets.consume("one",ticket,103),/Invalid or expired/);
+ const expired=tickets.issue("one",actor,100);
+ assert.throws(()=>tickets.consume("one",expired,60100),/Invalid or expired/);
+});
+test("ticket issuance requires backup ownership and redemption rechecks session revocation",async()=>{
+ const res={setHeader(){}};
+ const denied=new BackupsController({downloadableService:async()=>{throw Error("denied")}},{},{});
+ await assert.rejects(denied.issueDownloadTicket("id",actor,res),/denied/);
+ const c=new BackupsController({downloadableService:async()=>({}),download:async()=>assert.fail("revoked session downloaded")},{},{getTokenVersion:async()=>3});
+ const {ticket}=await c.issueDownloadTicket("id",actor,res);
+ await assert.rejects(c.redeemDownloadTicket("id",{ticket},res),/Session revoked/);
+ await assert.rejects(c.redeemDownloadTicket("id",{ticket},res),/Invalid or expired/);
+});

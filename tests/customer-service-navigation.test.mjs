@@ -84,3 +84,40 @@ test("private backup downloads and dashboard navigation bypass the service worke
    handlers.fetch({request:{method:"GET",url:self.location.origin+path,mode:"navigate"},respondWith:()=>assert.fail("private content intercepted")});
  }
 });
+
+test("Minecraft overview displays assigned IP and port even before node verification",()=>{
+ const service={...row,ramMb:1024,diskGb:10,cpuPercent:100};
+ const telemetry={metrics:null,allocations:[{host:"play.example.org",ip:"192.0.2.10",port:4001,protocol:"tcp",published:false}]};
+ const html=renderPage("[id]/page.tsx",[null,telemetry,service,"Overview"],{
+  "@/components/glass":{GlassCard:Box,StatusBadge:Box,Modal:()=>null,useToast:()=>({show:()=>{},node:null}),CopyField:({label,value})=>React.createElement("p",null,label+": "+value)}
+ });
+ assert.match(html,/Minecraft server IP &amp; port/);
+ assert.match(html,/192\.0\.2\.10/);
+ assert.match(html,/play\.example\.org:4001/);
+ assert.match(html,/Assigned · not verified/);
+});
+
+test("backup download requests ticket with bearer authorization and submits only ticket in form",async()=>{
+ const source=readFileSync(new URL("../apps/web/src/lib/api.ts",import.meta.url),"utf8");
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}});
+ const mod={exports:{}};
+ const ticket="a".repeat(64);
+ let submitted=false;
+ const form={style:{},appendChild(input){this.input=input;},submit(){submitted=true;},remove(){}};
+ const document={createElement:tag=>tag==="form"?form:{},body:{appendChild(){}}};
+ const fetchMock=async(url,init)=>{
+  assert.equal(url,"/api/v1/backups/backup/download-ticket");
+  assert.equal(init.headers.authorization,"Bearer example-session");
+  assert.equal(init.method,"POST");
+  return {ok:true,json:async()=>({ticket})};
+ };
+ new Function("module","exports","window","localStorage","document","fetch","process","setTimeout",outputText)(
+  mod,mod.exports,{}, {getItem:()=> "example-session"},document,fetchMock,{env:{}},()=>0);
+ await mod.exports.downloadBackup("backup");
+ assert.equal(form.action,"/api/v1/backups/backup/download-ticket/redeem");
+ assert.equal(form.method,"POST");
+ assert.equal(form.input.name,"ticket");
+ assert.equal(form.input.value,ticket);
+ assert.ok(submitted);
+ assert.ok(!form.action.includes("example-session"));
+});

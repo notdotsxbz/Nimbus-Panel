@@ -89,12 +89,17 @@ export class BackupsService {
     return backup;
   }
 
-  async download(backupId: string, user: { id: string; role: string }) {
+  async downloadableService(backupId: string, user: { id: string; role: string }) {
     if (!Types.ObjectId.isValid(backupId)) throw new BadRequestException("Invalid backup ID");
     const backup = await this.backups.findById(backupId);
     if (!backup) throw new NotFoundException("Backup not found");
     const service = await this.services.get(backup.serviceId.toString(), user as never);
     if (backup.status !== "completed" || backup.destination !== "local") throw new BadRequestException("Only completed local backups are downloadable");
+    return service;
+  }
+
+  async download(backupId: string, user: { id: string; role: string }) {
+    const service = await this.downloadableService(backupId, user);
     const node = await this.nodes.get(service.nodeId.toString());
     return this.nodes.streamBackupArchive(node, service._id.toString(), backupId);
   }

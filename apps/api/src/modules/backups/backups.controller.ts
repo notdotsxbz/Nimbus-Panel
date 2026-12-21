@@ -1,12 +1,16 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Res, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res, StreamableFile, UnauthorizedException } from "@nestjs/common";
 import type { Response } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
+import { Public } from "../../common/public.decorator";
+import { UsersService } from "../users/users.service";
+import { BackupDownloadTickets } from "./download-tickets";
 import { BackupsService } from "./backups.service";
 import { IntegrationsService } from "../integrations/integrations.service";
 
 @Controller("backups")
 export class BackupsController {
-  constructor(private readonly backups: BackupsService, private readonly integrations: IntegrationsService) {}
+  private readonly tickets = new BackupDownloadTickets();
+  constructor(private readonly backups: BackupsService, private readonly integrations: IntegrationsService, private readonly users: UsersService) {}
 
   @Get("google-drive")
   customerDriveStatus(@CurrentUser() user: AuthUser) {
@@ -44,6 +48,25 @@ export class BackupsController {
   @Post("downloadable")
   createDownloadable(@CurrentUser() user: AuthUser, @Body() dto: { serviceId: string }) {
     return this.backups.create(dto.serviceId, user, "manual", "local", true);
+  }
+
+  @Post(":id/download-ticket")
+  async issueDownloadTicket(@Param("id") id: string, @CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
+    await this.backups.downloadableService(id, user);
+    res.setHeader("Cache-Control", "private, no-store");
+    return { ticket: this.tickets.issue(id, user) };
+  }
+
+  // Browser form submission uses a narrowly scoped, one-use grant in the POST body.
+  // The normal JWT-only GET endpoint is preserved.
+  @Public()
+  @Post(":id/download-ticket/redeem")
+  @HttpCode(200)
+  async redeemDownloadTicket(@Param("id") id: string, @Body() body: { ticket?: string }, @Res({ passthrough: true }) res: Response) {
+    const user = this.tickets.consume(id, body?.ticket);
+    const currentVersion = await this.users.getTokenVersion(user.id);
+    if (currentVersion < 0 || currentVersion !== user.sessionTokenVersion) throw new UnauthorizedException("Session revoked");
+    return this.download(id, user, res);
   }
 
   @Get(":id/download")

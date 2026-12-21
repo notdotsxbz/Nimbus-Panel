@@ -79,6 +79,25 @@ export const api = {
   },
 };
 
+/** Start a native streaming browser download without placing the session JWT in a URL.
+ * The API grants a short-lived, single-use ticket for an authorized backup. */
+export async function downloadBackup(id: string): Promise<void> {
+  const path = "/backups/" + encodeURIComponent(id) + "/download-ticket";
+  const { ticket } = await api.post<{ ticket: string }>(path);
+  if (!/^[a-f0-9]{64}$/.test(ticket)) throw new Error("Invalid backup download ticket");
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = API + path + "/redeem";
+  form.style.display = "none";
+  const input = document.createElement("input");
+  input.type = "hidden";
+  input.name = "ticket";
+  input.value = ticket;
+  form.appendChild(input);
+  document.body.appendChild(form);
+  try { form.submit(); } finally { setTimeout(() => form.remove(), 1000); }
+}
+
 export interface SessionUser {
   id: string;
   email: string;
