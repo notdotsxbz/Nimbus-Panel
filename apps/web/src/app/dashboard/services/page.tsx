@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { GlassCard, StatusBadge, EmptyState } from "@/components/glass";
 
@@ -14,16 +15,18 @@ interface ServiceRow {
 export default function MyServices() {
   const [services, setServices] = useState<ServiceRow[] | null>(null);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await api.get<{ items?: ServiceRow[] } | ServiceRow[]>("/services");
-        setServices(Array.isArray(res) ? res : res.items ?? []);
-      } catch {
-        setServices([]);
-      }
-    })();
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await api.get<{ items?: ServiceRow[] } | ServiceRow[]>("/services");
+      setServices(Array.isArray(res) ? res : res.items ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your services.");
+    }
   }, []);
+
+  useEffect(() => { void load(); }, [load]);
 
   return (
     <div className="space-y-6">
@@ -31,14 +34,19 @@ export default function MyServices() {
         <h1 className="text-2xl font-semibold">My Services</h1>
         <p className="mt-1 text-sm text-muted">Everything assigned to your account.</p>
       </header>
-      {services === null ? (
+      {error ? (
+        <GlassCard className="space-y-3 p-6">
+          <p role="alert" className="text-sm text-red-300">{error}</p>
+          <button className="btn-ghost" onClick={() => void load()}>Retry</button>
+        </GlassCard>
+      ) : services === null ? (
         <GlassCard className="p-10 text-center text-sm text-muted">Loading…</GlassCard>
       ) : services.length === 0 ? (
         <EmptyState title="No services yet" hint="Your assigned services will show up here." />
       ) : (
         <div className="space-y-3">
           {services.map((s) => (
-            <GlassCard key={s._id} className="flex items-center justify-between gap-4 px-5 py-4">
+            <Link key={s._id} href={`/dashboard/services/${s._id}`} aria-label={`Manage ${s.name}`} className="glass flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
               <div className="flex items-center gap-4">
                 <span className={`status-dot status-${s.status}`} aria-hidden />
                 <div>
@@ -46,8 +54,11 @@ export default function MyServices() {
                   <p className="text-xs uppercase tracking-wider text-muted">{s.type}</p>
                 </div>
               </div>
-              <StatusBadge status={s.status} />
-            </GlassCard>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <StatusBadge status={s.status} />
+                <span className="btn-primary shrink-0 !px-4 !py-2 text-sm">Manage <span aria-hidden>→</span></span>
+              </div>
+            </Link>
           ))}
         </div>
       )}

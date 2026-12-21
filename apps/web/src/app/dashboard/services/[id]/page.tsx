@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
+import Link from "next/link";
 import { api, ApiError, currentUser } from "@/lib/api";
 import { CopyField, GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 import { ConsoleV2 } from "@/components/console-v2";
@@ -32,12 +33,12 @@ interface Telemetry {
 
 const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
 
-const TABS = ["Overview", "Console", "Files", "Minecraft", "Properties", "Software", "Backups", "Network", "Settings"] as const;
+const TABS = ["Overview", "Console", "Files", "Minecraft", "Plugins", "Logs", "Properties", "Software", "Backups", "Network", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ServicePage() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
   const [service, setService] = useState<ServiceDetail | null>(null);
   const [tab, setTab] = useState<Tab>("Overview");
@@ -51,14 +52,16 @@ export default function ServicePage() {
   const load = useCallback(async () => {
     try {
       setService(await api.get<ServiceDetail>(`/services/${params.id}`));
+      setLoadError(null);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        router.replace("/dashboard");
+        setService(null);
+        setLoadError("This service is no longer available to your account.");
         return;
       }
-      show(err instanceof Error ? err.message : "Failed to load service", "err");
+      setLoadError(err instanceof Error ? err.message : "Failed to load service");
     }
-  }, [params.id, router, show]);
+  }, [params.id]);
 
   useEffect(() => {
     if (!currentUser()) return;
@@ -104,7 +107,13 @@ export default function ServicePage() {
   };
 
   if (!service) {
-    return <GlassCard className="p-10 text-center text-sm text-muted">Loading…</GlassCard>;
+    return <GlassCard className="space-y-3 p-10 text-center text-sm text-muted">
+      {loadError ? <>
+        <p role="alert" className="text-red-300">{loadError}</p>
+        <button className="btn-ghost" onClick={() => void load()}>Retry</button>
+        <Link href="/dashboard/services" className="btn-ghost">Back to My Services</Link>
+      </> : "Loading…"}
+    </GlassCard>;
   }
 
   const metrics = telemetry?.metrics;
@@ -114,6 +123,8 @@ export default function ServicePage() {
 
   return (
     <div className="space-y-6">
+      <Link href="/dashboard/services" className="inline-block text-sm text-muted hover:text-white">← My Services</Link>
+      {loadError && <p role="alert" className="text-sm text-red-300">Could not refresh service: {loadError}</p>}
       {/* Header + power controls */}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -135,7 +146,7 @@ export default function ServicePage() {
 
       {/* Tabs */}
       <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
-        {TABS.filter((t) => !["Properties", "Minecraft"].includes(t) || service.type === "minecraft").map((t) => (
+        {TABS.filter((t) => !["Properties", "Minecraft", "Plugins", "Logs"].includes(t) || service.type === "minecraft").map((t) => (
           <button
             key={t}
             role="tab"
@@ -189,7 +200,18 @@ export default function ServicePage() {
         />
       )}
 
-      {tab === "Files" && <FileManager serviceId={service._id} initialPath={mcFile ?? undefined} onPathConsumed={() => setMcFile(null)} />}
+      {tab === "Files" && <FileManager key="files" serviceId={service._id} initialPath={mcFile ?? undefined} onPathConsumed={() => setMcFile(null)} />}
+
+      {tab === "Plugins" && service.type === "minecraft" && <div className="space-y-3">
+        <GlassCard className="p-4">
+          <h2 className="font-semibold">Plugins and mods</h2>
+          <p className="mt-1 text-xs text-muted">Browse installed plugins and configuration files. For Fabric or Forge, use the mods folder. Binary JAR uploads require a binary-capable file transfer tool.</p>
+          <button className="btn-ghost mt-3" onClick={() => { setMcFile("/mods"); setTab("Files"); }}>Open mods folder</button>
+        </GlassCard>
+        <FileManager key="plugins" serviceId={service._id} initialPath="/plugins" />
+      </div>}
+
+      {tab === "Logs" && service.type === "minecraft" && <FileManager key="logs" serviceId={service._id} initialPath="/logs" />}
 
       {tab === "Properties" && service.type === "minecraft" && <MinecraftProperties serviceId={service._id} />}
 
@@ -287,8 +309,8 @@ export default function ServicePage() {
               ))}
             </div>
             <p className="mt-4 text-[11px] leading-relaxed text-muted">
-              Plugin/mod installs: drop .jar files into plugins/ (Bukkit/Spigot/Paper) or mods/
-              (Fabric/Forge/NeoForge) via the Files tab — the server loads them on next restart.
+              Plugin/mod installs: use a binary-capable file transfer tool to put .jar files into plugins/
+              (Bukkit/Spigot/Paper) or mods/ (Fabric/Forge/NeoForge) — the server loads them on next restart.
               Plugins and mods are different ecosystems; a Bukkit plugin never runs as a Fabric mod.
             </p>
           </GlassCard>
@@ -309,6 +331,7 @@ export default function ServicePage() {
           >
             Create backup now
           </button>
+          <Link href="/dashboard/backups" className="btn-ghost ml-2">Manage backups</Link>
           <p className="mt-3 text-xs text-muted">
             Snapshots include sha256 integrity checksums. Scheduled backups can be enabled after
             connecting Google Drive in Account → Backups.
