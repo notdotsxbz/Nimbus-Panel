@@ -272,7 +272,15 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     return {
       metrics,
-      allocations: allocations.map(a => ({ host: a.hostname || a.ip, ip: a.ip, port: a.port, protocol: a.protocol, published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port) })),
+      allocations: allocations.map(a => ({
+        // Minecraft customers receive only the advertised DNS alias; the
+        // origin address remains in the admin allocation record.
+        host: service.type === "minecraft" ? (a.hostname && !/^[0-9.]+$/.test(a.hostname) && !a.hostname.includes(":") ? a.hostname : null) : (a.hostname || a.ip),
+        ...(service.type === "minecraft" ? {} : { ip: a.ip }),
+        port: a.port,
+        protocol: a.protocol,
+        published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port),
+      })),
     };
   }
 
@@ -660,4 +668,3 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       .then((r) => (r[0]?.total ?? 0));
   }
 }
-

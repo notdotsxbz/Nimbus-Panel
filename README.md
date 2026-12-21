@@ -443,12 +443,16 @@ including overdue plans at deployment. Review deadlines before deploying.
 3. In the compute node's cloud firewall/security group, permit inbound TCP
    on only the allocated game ports from the intended players. Keep TCP 7443
    restricted to the panel's private source; do not expose SSH or databases.
-4. Optional: create a DNS-only A record such as play.example.com pointing to
-   the node's public IPv4 and enter that hostname in the allocation. DNS
-   aliases are display names, not proxies or automatic DNS records.
+4. Configure a public DNS hostname such as play.example.com and enter it
+   in the allocation. Minecraft customers only see the hostname and port;
+   without a hostname the panel shows a configuration warning, not the IP.
+   A direct DNS-only record exposes the origin IP. For origin shielding,
+   use a compatible DDoS-protected Minecraft/TCP proxy and restrict origin
+   game-port access to the proxy as documented by its provider.
 5. Assign a new supported Java Minecraft service on the same node. Nimbus
    automatically leases an unused TCP allocation and publishes it to the
-   container. The customer uses hostname:port or public-IP:port in Minecraft.
+   container. The customer uses hostname:port in Minecraft Java Multiplayer.
+   A verified container mapping is not proof of public DNS or firewall access.
    Allocation creation alone does not reconfigure already installed containers.
 
 ### Paper and Folia installation version compatibility

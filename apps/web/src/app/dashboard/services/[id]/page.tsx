@@ -31,7 +31,7 @@ interface ServiceDetail {
 
 interface Telemetry {
   metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
-  allocations: { host: string; ip?:string; port: number; protocol: string; published: boolean }[];
+  allocations: { host: string | null; port: number; protocol: string; published: boolean }[];
 }
 
 const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
@@ -120,8 +120,19 @@ export default function ServicePage() {
   }
 
   const metrics = telemetry?.metrics;
-  const connections = telemetry?.allocations ?? [];
-  const connection = connections.find(a => a.protocol === "tcp" && a.published) ?? connections.find(a => a.protocol === "tcp");
+  const connections = (telemetry?.allocations ?? []).map(a => ({
+    ...a,
+    // Also suppress literal origin addresses from older API versions.
+    host: service.type === "minecraft" && a.host && (/^[0-9.]+$/.test(a.host) || a.host.includes(":")) ? null : a.host,
+  }));
+  const connection = connections.find(a => a.protocol === "tcp" && a.published && a.host)
+    ?? connections.find(a => a.protocol === "tcp" && a.host)
+    ?? connections.find(a => a.protocol === "tcp" && a.published)
+    ?? connections.find(a => a.protocol === "tcp");
+  const mappingVerified = connection?.published && metrics?.running !== false;
+  const connectionStatus = !telemetry ? "Checking allocation…" : !connection ? "No TCP allocation"
+    : !connection.host ? "Hostname not configured" : metrics?.running === false ? "Server stopped"
+    : mappingVerified ? "Port mapping verified" : "Assigned · not verified";
   const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
 
   return (
@@ -167,17 +178,15 @@ export default function ServicePage() {
       {tab === "Overview" && service.type === "minecraft" && (
         <GlassCard className="p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Minecraft server IP &amp; port</h2>
-            <span className={`text-xs font-medium ${connection?.published ? "text-emerald-300" : "text-amber-300"}`}>{connection?.published ? "Port mapping verified" : connection ? "Assigned · not verified" : telemetry ? "No TCP allocation" : "Checking allocation…"}</span>
+            <h2 className="text-lg font-semibold">Minecraft server address</h2>
+            <span className={`text-xs font-medium ${mappingVerified && connection?.host ? "text-emerald-300" : "text-amber-300"}`}>{connectionStatus}</span>
           </div>
-          {connection ? <>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {connection?.host ? <>
+            <div className="mt-3">
               <CopyField label="Server address" value={address(connection.host, connection.port)} />
-              <CopyField label="IP address" value={connection.ip ?? connection.host} />
-              <CopyField label="Port" value={connection.port} />
             </div>
-            <p className="mt-3 text-sm text-muted">{connection.published ? "Enter the server address in Minecraft Multiplayer. DNS and firewall access must also be configured." : "This is the assigned address. The node has not confirmed that the port is published; players may not be able to connect yet."}</p>
-          </> : <p className="mt-3 text-sm text-muted">{telemetry ? "Ask your administrator to assign a TCP allocation to this server in Admin → Allocations." : "Waiting for connection details from the panel."}</p>}
+            <p className="mt-3 text-sm text-muted">{metrics?.running === false ? "Start the server before joining." : mappingVerified ? "Enter this address in Minecraft Java Multiplayer. The port mapping is confirmed; DNS and firewall reachability still need to be checked." : "The address is assigned, but the node has not confirmed the port mapping. Players may not be able to connect yet."}</p>
+          </> : <p className="mt-3 text-sm text-muted">{!telemetry ? "Waiting for connection details from the panel." : connection ? "Ask your administrator to configure a public DNS hostname in Admin → Allocations." : "No public TCP allocation is assigned. Contact your administrator to configure a game port."}</p>}
         </GlassCard>
       )}
       {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
@@ -186,8 +195,7 @@ export default function ServicePage() {
           <GlassCard className="p-6">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">{service.type === "minecraft" ? "Server software" : "Connection details"}</h2>
             <div className="space-y-2">
-              {service.type !== "minecraft" && (connection?.published ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>)}
-              {service.type !== "minecraft" && connection?.published && <><CopyField label="IP address" value={connection.ip ?? connection.host}/><CopyField label="Port" value={connection.port}/></>}
+              {service.type !== "minecraft" && (connection?.published && connection.host ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>)}
               {service.type === "minecraft" && <CopyField label="Minecraft version" value={service.softwareVersion} />}
               <CopyField label="Software" value={service.software} />
             </div>
@@ -362,7 +370,7 @@ export default function ServicePage() {
       {tab === "Network" && (
         <GlassCard className="space-y-3 p-6">
           <h2 className="font-semibold">Network allocations</h2>
-          {connections.map((allocation, i) => <div className="space-y-1" key={`${allocation.host}-${allocation.port}-${i}`}><CopyField label={`${allocation.protocol.toUpperCase()} address`} value={address(allocation.host, allocation.port)} /><p className="text-xs text-muted">{allocation.published ? "Container port mapping confirmed; DNS and firewall must be configured." : "Port mapping not verified."}</p></div>)}
+          {connections.map((allocation, i) => <div className="space-y-1" key={`${allocation.host}-${allocation.port}-${i}`}>{allocation.host ? <CopyField label={`${allocation.protocol.toUpperCase()} address`} value={address(allocation.host, allocation.port)} /> : <p className="text-sm text-muted">Public hostname not configured.</p>}<p className="text-xs text-muted">{allocation.published ? "Container port mapping confirmed; DNS and firewall must be configured." : "Port mapping not verified."}</p></div>)}
           {!connections.length && <p className="text-sm text-muted">No assigned allocations. Contact your administrator.</p>}
         </GlassCard>
       )}
