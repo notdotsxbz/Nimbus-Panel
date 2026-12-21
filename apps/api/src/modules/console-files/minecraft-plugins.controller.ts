@@ -19,11 +19,24 @@ export function validatedPluginFile(version: any, projectId: string, game: strin
   if (!file || !/^[a-zA-Z0-9][a-zA-Z0-9_.+()-]{0,199}\.jar$/i.test(file.filename) ||
       !/^[a-f0-9]{128}$/i.test(file.hashes?.sha512 ?? "") || !Number.isInteger(file.size) || file.size <= 0 || file.size > maxFile)
     throw new BadRequestException("No supported verified JAR file");
-  const url = new URL(file.url);
+  let url: URL;
+  try { url = new URL(file.url); } catch { throw new BadRequestException("Invalid Modrinth download URL"); }
   if (url.protocol !== "https:" || url.hostname !== "cdn.modrinth.com" || url.port || url.username || url.password)
     throw new BadRequestException("Unexpected Modrinth download source");
   return file as {filename:string;url:string;size:number;hashes:{sha512:string}};
 }
+
+/** Prefer the newest stable, verified compatible artifact; fall back to beta/alpha if necessary. */
+export function compatiblePluginVersions(rows: unknown, projectId: string, game: string, loader: string): any[] {
+  if (!Array.isArray(rows)) return [];
+  const priority: Record<string, number> = { release: 0, beta: 1, alpha: 2 };
+  return rows.filter(v => {
+    if (typeof v?.id !== "string" || !/^[A-Za-z0-9]{1,32}$/.test(v.id) || !Object.hasOwn(priority, v.version_type)) return false;
+    try { validatedPluginFile(v, projectId, game, loader); return true; } catch { return false; }
+  }).sort((a,b) => priority[a.version_type] - priority[b.version_type] ||
+    (Date.parse(b.date_published) || 0) - (Date.parse(a.date_published) || 0) || a.id.localeCompare(b.id));
+}
+
 
 @Controller("services/:id/plugins")
 export class MinecraftPluginsController {
@@ -47,28 +60,39 @@ export class MinecraftPluginsController {
     const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:Math.max(0,Math.min(1000,Number(offset)||0)),facets:JSON.stringify([["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]])});
     return {hits:data.hits??[],total:data.total_hits??0};
   }
+  private async compatibleVersions(project: string, game: string, loader: string) {
+    const rows = await this.query("/project/"+project+"/version",{loaders:JSON.stringify([loader]),game_versions:JSON.stringify([game])});
+    return compatiblePluginVersions(rows,project,game,loader);
+  }
   @Get(":project/versions")
   async versions(@Param("id") id:string,@Param("project") project:string,@CurrentUser() actor:AuthUser) {
     const {loader,game}=await this.context(id,actor);
     if(!/^[A-Za-z0-9]{1,32}$/.test(project)) throw new BadRequestException("Invalid project ID");
-    const rows=await this.query("/project/"+project+"/version",{loaders:JSON.stringify([loader]),game_versions:JSON.stringify([game])});
-    return Array.isArray(rows)?rows.filter((v:any)=>v.project_id===project).map((v:any)=>({id:v.id,name:v.name,version_number:v.version_number,version_type:v.version_type})): [];
+    const rows=await this.compatibleVersions(project,game,loader);
+    return rows.map(v=>({id:v.id,name:v.name,version_number:v.version_number,version_type:v.version_type}));
   }
   @Post("install")
-  async install(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() body:{projectId:string;versionId:string}) {
+  async install(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() body:{projectId:string;versionId?:string}) {
     const {service,loader,game}=await this.context(id,actor);
-    if(!/^[A-Za-z0-9]{1,32}$/.test(body.projectId)||!/^[A-Za-z0-9]{1,32}$/.test(body.versionId)) throw new BadRequestException("Invalid project/version");
+    if(typeof body?.projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.projectId)||(body.versionId!==undefined&&(typeof body.versionId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.versionId)))) throw new BadRequestException("Invalid project/version");
     if(service.status==="suspended"||service.deletionPending||["installing","updating"].includes(service.status)) throw new BadRequestException("Service unavailable for plugin installation");
     const project=await this.query("/project/"+body.projectId);
     if(!["plugin","mod"].includes(project.project_type) || project.server_side==="unsupported") throw new BadRequestException("Not a server plugin");
-    const file=validatedPluginFile(await this.query("/version/"+body.versionId),body.projectId,game,loader);
+    const version=body.versionId ? await this.query("/version/"+body.versionId) : (await this.compatibleVersions(body.projectId,game,loader))[0];
+    if(!version) throw new BadRequestException("No compatible plugin release found for Minecraft "+game+" ("+loader+")");
+    const file=validatedPluginFile(version,body.projectId,game,loader);
     let data:Buffer;
     try { data=Buffer.from((await axios.get(file.url,{responseType:"arraybuffer",timeout:120000,maxRedirects:0,maxContentLength:maxFile,headers:{"User-Agent":UA}})).data); }
     catch {throw new BadRequestException("Plugin download failed");}
     if(data.length!==file.size || createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase()) throw new BadRequestException("Plugin checksum mismatch");
+    // The service may have switched software while the artifact was downloading.
+    const latest = await this.context(id,actor);
+    if(latest.game!==game || latest.loader!==loader || latest.service.nodeId.toString()!==service.nodeId.toString() ||
+       latest.service.status==="suspended" || latest.service.deletionPending || ["installing","updating"].includes(latest.service.status))
+      throw new BadRequestException("Server software or status changed during download; retry installation");
     const node=await this.nodes.get(service.nodeId.toString());
     await this.nodes.uploadServiceFile(node,service._id.toString(),"/plugins/"+file.filename,data);
     await this.audit.log({actorId:actor.id,action:"plugins.install",targetId:id,detail:file.filename});
-    return {filename:file.filename,restartRequired:true};
+    return {filename:file.filename,versionNumber:version.version_number,gameVersion:game,loader,restartRequired:true};
   }
 }
