@@ -180,3 +180,23 @@ test("Minecraft installation request budget covers slow startup without changing
   assert.equal(installationRequestTimeout("custom/server:latest","minecraft-log"),35*60_000);
   assert.equal(installationRequestTimeout("nginx:alpine"),15*60_000);
 });
+
+
+test("Minecraft telemetry never returns raw origin IP even without hostname",async()=>{
+ const row={_id:new Types.ObjectId(id),nodeId:new Types.ObjectId(),type:"minecraft",containerId:"container",ownerId:new Types.ObjectId()};
+ const records=[{hostname:"play.example.org",ip:"192.0.2.10",port:4001,protocol:"tcp"},{ip:"192.0.2.11",port:4002,protocol:"tcp"},{hostname:"192.0.2.12",ip:"192.0.2.12",port:4003,protocol:"tcp"}];
+ const model={findById:async()=>row,db:{collection:()=>({find:filter=>{
+  assert.deepEqual(filter,{serviceId:row._id,nodeId:row.nodeId});
+  return {toArray:async()=>records};
+ }})}};
+ const service=new ServicesService(model,{},{
+  get:async()=>({}),agentCall:async()=>({running:true,ports:[4001]})
+ },{});
+ const result=await service.telemetry(id,{id:row.ownerId.toString(),role:"customer"});
+ assert.deepEqual(result.allocations,[
+  {host:"play.example.org",port:4001,protocol:"tcp",published:true},
+  {host:null,port:4002,protocol:"tcp",published:false},
+  {host:null,port:4003,protocol:"tcp",published:false}
+ ]);
+ assert.doesNotMatch(JSON.stringify(result),/192\.0\.2\./);
+});

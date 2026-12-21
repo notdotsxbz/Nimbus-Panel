@@ -77,7 +77,7 @@ export default function AdminNetwork() {
           <ol className="mt-3 list-decimal space-y-2 pl-5 text-muted">
             <li>Choose the compute node that will run the game server and use its current public IPv4 address (not its private agent address).</li>
             <li>Choose one unused TCP port, such as 4001. Create one allocation per Java server. For a public game server, permit that game port in the node's cloud security group and host firewall. Keep agent port 7443 private to the panel.</li>
-            <li>Optional: add a DNS-only A record pointing a hostname to the compute node's public IP, then enter that hostname here. Leave the hostname blank to show the raw IP.</li>
+            <li>Configure a DNS hostname and enter it here. Minecraft customers see only that hostname and port, or a missing-hostname warning. DNS-only records expose the origin IP; use a compatible game proxy for DDoS protection.</li>
             <li>Click Allocate before assigning the Minecraft service on the same node. New supported Java Minecraft installations automatically lease a free TCP allocation. Check the server Overview for its address and port.</li>
           </ol>
           <p className="mt-3 text-xs text-muted">Creating an allocation does not create DNS records or firewall rules. Already installed servers may need a planned reinstall or migration to publish a new port; download a backup first.</p>
@@ -102,7 +102,7 @@ export default function AdminNetwork() {
               <option value="udp">UDP</option>
             </select>
           </div>
-          <div className="col-span-2"><label className="label" htmlFor="a-hostname">Public domain (optional)</label><input id="a-hostname" name="hostname" className="input" placeholder="play.example.com" /><p className="mt-1 text-xs text-muted">Create a DNS-only A/AAAA record pointing to the public IP above.</p></div>
+          <div className="col-span-2"><label className="label" htmlFor="a-hostname">Public domain (optional)</label><input id="a-hostname" name="hostname" className="input" placeholder="play.example.com" /><p className="mt-1 text-xs text-muted">Required to display the Minecraft join address. Configure DNS separately; DNS alone does not hide the origin.</p></div>
           <div className="flex items-end">
             <button className="btn-primary w-full">Allocate</button>
           </div>

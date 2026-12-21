@@ -85,16 +85,39 @@ test("private backup downloads and dashboard navigation bypass the service worke
  }
 });
 
-test("Minecraft overview displays assigned IP and port even before node verification",()=>{
+test("Minecraft overview displays only the assigned hostname and port even before node verification",()=>{
  const service={...row,ramMb:1024,diskGb:10,cpuPercent:100};
  const telemetry={metrics:null,allocations:[{host:"play.example.org",ip:"192.0.2.10",port:4001,protocol:"tcp",published:false}]};
  const html=renderPage("[id]/page.tsx",[null,telemetry,service,"Overview"],{
   "@/components/glass":{GlassCard:Box,StatusBadge:Box,Modal:()=>null,useToast:()=>({show:()=>{},node:null}),CopyField:({label,value})=>React.createElement("p",null,label+": "+value)}
  });
- assert.match(html,/Minecraft server IP &amp; port/);
- assert.match(html,/192\.0\.2\.10/);
+ assert.match(html,/Minecraft server address/);
+ assert.doesNotMatch(html,/192\.0\.2\.10/);
+ assert.doesNotMatch(html,/IP address|>Port:/);
  assert.match(html,/play\.example\.org:4001/);
  assert.match(html,/Assigned · not verified/);
+});
+
+test("Minecraft hides raw addresses from older APIs and shows missing hostname in both tabs",()=>{
+ const service={...row,ramMb:1024,diskGb:10,cpuPercent:100};
+ for(const host of [null,"192.0.2.10","2001:db8::1"]) {
+  const telemetry={metrics:{running:true},allocations:[{host,ip:"192.0.2.10",port:4001,protocol:"tcp",published:true}]};
+  for(const tab of ["Overview","Network"]) {
+   const html=renderPage("[id]/page.tsx",[null,telemetry,service,tab],{
+    "@/components/glass":{GlassCard:Box,StatusBadge:Box,Modal:()=>null,useToast:()=>({show:()=>{},node:null}),CopyField:({label,value})=>React.createElement("p",null,label+": "+value)}
+   });
+   assert.doesNotMatch(html,/192\.0\.2\.10|2001:db8::1/);
+   assert.match(html,/hostname/i);
+  }
+ }
+});
+
+test("Minecraft distinguishes stopped servers from verified mappings",()=>{
+ const service={...row,ramMb:1024,diskGb:10,cpuPercent:100};
+ const telemetry={metrics:{running:false},allocations:[{host:"play.example.org",port:4001,protocol:"tcp",published:true}]};
+ const html=renderPage("[id]/page.tsx",[null,telemetry,service,"Overview"]);
+ assert.match(html,/Server stopped/);
+ assert.doesNotMatch(html,/Port mapping verified/);
 });
 
 test("backup download requests ticket with bearer authorization and submits only ticket in form",async()=>{
