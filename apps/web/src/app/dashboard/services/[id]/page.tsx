@@ -121,7 +121,7 @@ export default function ServicePage() {
 
   const metrics = telemetry?.metrics;
   const connections = telemetry?.allocations ?? [];
-  const connection = connections.find(a => a.published);
+  const connection = connections.find(a => a.protocol === "tcp" && a.published) ?? connections.find(a => a.protocol === "tcp");
   const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
 
   return (
@@ -164,15 +164,31 @@ export default function ServicePage() {
         ))}
       </div>
 
+      {tab === "Overview" && service.type === "minecraft" && (
+        <GlassCard className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Minecraft server IP &amp; port</h2>
+            <span className={`text-xs font-medium ${connection?.published ? "text-emerald-300" : "text-amber-300"}`}>{connection?.published ? "Port mapping verified" : connection ? "Assigned · not verified" : telemetry ? "No TCP allocation" : "Checking allocation…"}</span>
+          </div>
+          {connection ? <>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <CopyField label="Server address" value={address(connection.host, connection.port)} />
+              <CopyField label="IP address" value={connection.ip ?? connection.host} />
+              <CopyField label="Port" value={connection.port} />
+            </div>
+            <p className="mt-3 text-sm text-muted">{connection.published ? "Enter the server address in Minecraft Multiplayer. DNS and firewall access must also be configured." : "This is the assigned address. The node has not confirmed that the port is published; players may not be able to connect yet."}</p>
+          </> : <p className="mt-3 text-sm text-muted">{telemetry ? "Ask your administrator to assign a TCP allocation to this server in Admin → Allocations." : "Waiting for connection details from the panel."}</p>}
+        </GlassCard>
+      )}
       {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
       {tab === "Overview" && (
         <div className="grid gap-4 md:grid-cols-2">
           <GlassCard className="p-6">
-            <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Connection details</h2>
+            <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">{service.type === "minecraft" ? "Server software" : "Connection details"}</h2>
             <div className="space-y-2">
-              {connection ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>}
-              {connection && <><CopyField label="IP address" value={connection.ip ?? connection.host}/><CopyField label="Port" value={connection.port}/></>}
-              {connection && service.type === "minecraft" ? <p className="text-xs text-muted">Use this address in Minecraft Multiplayer.</p> : null}
+              {service.type !== "minecraft" && (connection?.published ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>)}
+              {service.type !== "minecraft" && connection?.published && <><CopyField label="IP address" value={connection.ip ?? connection.host}/><CopyField label="Port" value={connection.port}/></>}
+              {service.type === "minecraft" && <CopyField label="Minecraft version" value={service.softwareVersion} />}
               <CopyField label="Software" value={service.software} />
             </div>
           </GlassCard>

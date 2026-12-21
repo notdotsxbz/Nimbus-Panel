@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, downloadBackup } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
 
 interface BackupRow {
@@ -30,6 +30,10 @@ export default function CustomerBackups() {
   useEffect(() => {
     void load();
   }, []);
+
+  const download = async (id:string) => {
+    try { await downloadBackup(id); } catch (err) {show(err instanceof Error ? err.message : "Download failed", "err");}
+  };
 
   const restore = async (id: string) => {
     if (!confirm("Restore this backup? Current data is staged and only replaced after verification.")) return;
@@ -72,7 +76,7 @@ export default function CustomerBackups() {
                 <td className="px-5 py-3 text-xs">{b.status}</td>
                 <td className="tnum px-5 py-3 text-xs text-muted">{new Date(b.createdAt).toLocaleString()}</td>
                 <td className="px-5 py-3 text-right">
-                  {b.status === "completed" && b.destination === "local" && <a className="btn-ghost !px-2.5 !py-1 text-xs" href={(process.env.NEXT_PUBLIC_API_URL??"").replace(/\/$/,"") + "/api/v1/backups/"+encodeURIComponent(b._id)+"/download"}>Download TAR</a>}
+                  {b.status === "completed" && b.destination === "local" && <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={()=>void download(b._id)}>Download TAR</button>}
                   {b.status === "completed" ? (
                     <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void restore(b._id)}>Restore</button>
                   ) : null}

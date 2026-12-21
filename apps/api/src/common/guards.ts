@@ -67,6 +67,7 @@ export class JwtAuthGuard implements CanActivate {
       role: payload.role ?? "customer",
       mustChangePassword: payload.mustChangePassword,
       sessionIssuedAt: payload.iat,
+      sessionTokenVersion: tokenVersion,
     };
     return true;
   }

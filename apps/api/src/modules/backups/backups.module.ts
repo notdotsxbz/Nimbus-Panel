@@ -4,6 +4,7 @@ import { AuditModule } from "../audit/audit.module";
 import { NodesModule } from "../nodes/nodes.module";
 import { ServicesModule } from "../services/services.module";
 import { IntegrationsModule } from "../integrations/integrations.module";
+import { UsersModule } from "../users/users.module";
 import { Backup, BackupSchema } from "./backup.schema";
 import { BackupsController } from "./backups.controller";
 import { BackupsService } from "./backups.service";
@@ -15,6 +16,7 @@ import { BackupsService } from "./backups.service";
     ServicesModule,
     IntegrationsModule,
     AuditModule,
+    UsersModule,
   ],
   controllers: [BackupsController],
   providers: [BackupsService],
