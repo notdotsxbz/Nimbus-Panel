@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+    "time"
 )
 
 func installFakeDocker(t *testing.T) string {
@@ -23,6 +24,12 @@ case "$1" in
     exit 0
     ;;
   inspect)
+    if [ "${RECOVER_HEALTH:-0}" = "1" ]; then
+      health=unhealthy
+      if [ -f "$DOCKER_LOG.first-inspect" ]; then health=healthy; else touch "$DOCKER_LOG.first-inspect"; fi
+      printf '[{"Config":{"Image":"new:1","Env":["VERSION=1.21.11"]},"State":{"Running":true,"Health":{"Status":"%s"}}}]\n' "$health"
+      exit 0
+    fi
     if [ "${OMIT_VERSION:-0}" = "1" ]; then
       if [ "${UNHEALTHY:-0}" = "1" ]; then
         echo '[{"Config":{"Image":"new:1","Env":["TOKEN=existing-secret","MODE=production","APP_ENV=production"]},"State":{"Running":true,"Health":{"Status":"unhealthy"}}}]'
@@ -173,6 +180,7 @@ func TestSoftwareUpgradeRollsBackUnhealthyReplacement(t *testing.T) {
 	logPath := installFakeDocker(t)
 	t.Setenv("UNHEALTHY", "1")
 	server := NewAgentServer(&Config{DataDir: t.TempDir(), AgentToken: "test-token", NodeID: "node-test"})
+    server.healthWaitOverride = time.Millisecond
 	rec := runUpgradeRequest(t, server)
 	if rec.Code != http.StatusBadGateway { t.Fatalf("expected 502, got %d: %s", rec.Code, rec.Body.String()) }
 	log, err := os.ReadFile(logPath)
@@ -371,4 +379,41 @@ func TestDeleteDoesNotClaimSuccessWhenDockerUnavailable(t *testing.T) {
 	rec := httptest.NewRecorder()
 	server.handleService(rec, httptest.NewRequest(http.MethodPost, "/services/6b0c49ae24be410ea0b0cca2/delete", nil))
 	if rec.Code != http.StatusBadGateway { t.Fatalf("unreachable Docker must not confirm deletion: %d %s", rec.Code, rec.Body.String()) }
+}
+
+func TestMinecraftStartupBudgetIsVersionIndependent(t *testing.T) {
+    for _, image := range []string{"itzg/minecraft-server:java8", "itzg/minecraft-server:java21", "docker.io/itzg/minecraft-server:java25", "itzg/minecraft-server@sha256:abcd"} {
+        if got := startupHealthBudget(image, ""); got != 15*time.Minute { t.Fatalf("%s budget = %v", image, got) }
+    }
+    if got := startupHealthBudget("custom/server:latest", "minecraft-log"); got != 15*time.Minute { t.Fatalf("Minecraft probe budget = %v", got) }
+    if got := startupHealthBudget("nginx:alpine", ""); got != 4*time.Minute { t.Fatalf("Other image budget = %v", got) }
+}
+
+func TestInitialInstallStillRejectsUnhealthyContainer(t *testing.T) {
+    logPath := installFakeDocker(t)
+    t.Setenv("UNHEALTHY", "1")
+    server := NewAgentServer(&Config{DataDir: t.TempDir(), AgentToken: "test-token", NodeID: "node-test"})
+    server.healthWaitOverride = time.Millisecond
+    body := []byte(`{"dockerImage":"new:1","cpuPercent":36,"ramMb":1048,"diskGb":10,"env":{"VERSION":"1.21.11"},"versionProbe":"minecraft-log","expectedVersion":"1.21.11"}`)
+    rec := httptest.NewRecorder()
+    req := httptest.NewRequest(http.MethodPost, "/services/svc-test/install", bytes.NewReader(body))
+    server.handleService(rec, req)
+    if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "health check did not become healthy") { t.Fatalf("unexpected result: %d %s", rec.Code, rec.Body.String()) }
+    log, err := os.ReadFile(logPath)
+    if err != nil || !strings.Contains(string(log), "rm -f nimbus-svc-test") { t.Fatalf("failed install cleanup not confirmed: %v %s", err, log) }
+}
+
+func TestMinecraftInstallWaitsForUnhealthyStartupToRecover(t *testing.T) {
+    logPath := installFakeDocker(t)
+    t.Setenv("RECOVER_HEALTH", "1")
+    server := NewAgentServer(&Config{DataDir: t.TempDir(), AgentToken: "test-token", NodeID: "node-test"})
+    body := []byte(`{"dockerImage":"new:1","cpuPercent":36,"ramMb":1048,"diskGb":10,"env":{"VERSION":"1.21.11"},"versionProbe":"minecraft-log","expectedVersion":"1.21.11"}`)
+    rec := httptest.NewRecorder()
+    req := httptest.NewRequest(http.MethodPost, "/services/svc-test/install", bytes.NewReader(body))
+    server.handleService(rec, req)
+    if rec.Code != http.StatusOK { t.Fatalf("expected recovery and verification: %d %s", rec.Code, rec.Body.String()) }
+    var result map[string]any
+    if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result["healthStatus"] != "healthy" || result["versionVerified"] != true { t.Fatalf("unexpected result %#v, %v", result, err) }
+    log, err := os.ReadFile(logPath)
+    if err != nil || strings.Contains(string(log), "rm -f nimbus-svc-test") { t.Fatalf("healthy container must not be removed: %v %s", err, log) }
 }

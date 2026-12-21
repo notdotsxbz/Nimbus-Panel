@@ -4,6 +4,10 @@ import axios from "axios";
 const options = { timeout: 15000, maxRedirects: 0, headers: { Accept: "application/json", "User-Agent": "NIMBUS-Software-Manager/1.0" } };
 const manifest = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const cache = new Map<string, { major: number; expires: number }>();
+// Keep the API deadline longer than the agent's bounded image pull, health and version checks.
+export function installationRequestTimeout(image: string, versionProbe = ""): number {
+  return versionProbe === "minecraft-log" || isMinecraftImage(image) ? 35 * 60_000 : 15 * 60_000;
+}
 export function isMinecraftImage(image: string): boolean {
   return /^itzg[/]minecraft-server(?::|@|$)/.test(image);
 }

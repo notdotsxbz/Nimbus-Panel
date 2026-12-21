@@ -27,6 +27,7 @@ type AgentServer struct {
 	mux   *http.ServeMux
 	state sync.Map // serviceId -> containerID
 	serviceLocks sync.Map // exact service IDs currently undergoing lifecycle operations
+	healthWaitOverride time.Duration // tests can exercise timeout paths without waiting minutes
 }
 
 func NewAgentServer(cfg *Config) *AgentServer {
@@ -136,6 +137,22 @@ func runContainerVersionProbe(container, probe string) (string, error) {
 	return docker(args...)
 }
 
+// Minecraft can spend several minutes on initial downloads, Paper remapping
+// and world generation, especially under fractional CPU allocations. "Unhealthy"
+// during startup is not proof of a crash. Still require real readiness.
+func startupHealthBudget(image, versionProbe string) time.Duration {
+    image = strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(image), "docker.io/"), "index.docker.io/")
+    if versionProbe == "minecraft-log" || image == "itzg/minecraft-server" || strings.HasPrefix(image, "itzg/minecraft-server:") || strings.HasPrefix(image, "itzg/minecraft-server@") {
+        return 15 * time.Minute
+    }
+    return 4 * time.Minute
+}
+
+func (s *AgentServer) healthBudget(image, versionProbe string) time.Duration {
+    if s.healthWaitOverride > 0 { return s.healthWaitOverride }
+    return startupHealthBudget(image, versionProbe)
+}
+
 func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/") // services/<id>/<op>
 	if len(parts) != 3 {
@@ -226,17 +243,17 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 		args = append(args, req.DockerImage)
 		args = append(args, req.StartupCommand...)
-	containerID, runErr := docker(args...)
+	containerID, runErr := dockerWithTimeout(8*time.Minute, args...)
 	if runErr != nil {
 		http.Error(w, "container installation failed (Docker run); check image availability, resource limits and existing container name", http.StatusBadGateway)
 		return
 	}
-	inspectJSON, inspectErr := docker("inspect", "nimbus-"+serviceID)
+	inspectJSON, inspectErr := dockerWithTimeout(15*time.Second, "inspect", "nimbus-"+serviceID)
 	var inspected []inspectResult
 	if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
-	for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && attempt < 120; attempt++ {
+	for deadline := time.Now().Add(s.healthBudget(req.DockerImage, req.VersionProbe)); inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && time.Now().Before(deadline); {
 		time.Sleep(2 * time.Second)
-		inspectJSON, inspectErr = docker("inspect", "nimbus-"+serviceID)
+		inspectJSON, inspectErr = dockerWithTimeout(15*time.Second, "inspect", "nimbus-"+serviceID)
 		inspected = nil
 		if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
 	}
@@ -260,8 +277,8 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	versionVerified := req.VersionProbe == ""
 	if req.VersionProbe == "minecraft-log" {
-		for attempt := 0; attempt < 120; attempt++ {
-			logs, logErr := docker("logs", "--tail", "500", "nimbus-"+serviceID)
+		for deadline := time.Now().Add(4*time.Minute); time.Now().Before(deadline); {
+			logs, logErr := dockerWithTimeout(10*time.Second, "logs", "--tail", "500", "nimbus-"+serviceID)
 			if logErr == nil && minecraftLogHasVersion(logs, req.ExpectedVersion) { versionVerified = true; break }
 			time.Sleep(2 * time.Second)
 		}
@@ -314,7 +331,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	case "upgrade":
 		if req.DockerImage == "" { http.Error(w, "missing target Docker image", http.StatusBadRequest); return }
 		// Pull before touching the running container so registry failures are harmless.
-		if _, err := docker("pull", req.DockerImage); err != nil { http.Error(w, "could not pull target image: "+err.Error(), http.StatusBadGateway); return }
+		if _, err := dockerWithTimeout(8*time.Minute, "pull", req.DockerImage); err != nil { http.Error(w, "could not pull target image: "+err.Error(), http.StatusBadGateway); return }
 		oldName := "nimbus-" + serviceID
 		previousName := fmt.Sprintf("nimbus-prev-%s-%d", serviceID, time.Now().UnixNano())
 		existingJSON, existingErr := docker("inspect", oldName)
@@ -358,15 +375,15 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		for k, v := range environment { args = append(args, "-e", k+"="+v) }
 		args = append(args, req.DockerImage)
 		args = append(args, req.StartupCommand...)
-		containerID, runErr := docker(args...)
+		containerID, runErr := dockerWithTimeout(8*time.Minute, args...)
 		if runErr != nil { if rollbackErr := rollback(); rollbackErr != nil { http.Error(w, "upgrade failed and automatic rollback needs administrator attention: "+rollbackErr.Error(), http.StatusInternalServerError); return }; http.Error(w, "new container failed to start; previous container restored: "+runErr.Error(), http.StatusBadGateway); return }
-		inspectJSON, inspectErr := docker("inspect", oldName)
+		inspectJSON, inspectErr := dockerWithTimeout(15*time.Second, "inspect", oldName)
 		var inspected []inspectResult
 		if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
-		// If the image defines a Docker health check, wait up to 60 seconds for it.
-		for attempt := 0; inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && attempt < 120; attempt++ {
+		// Apply the same slow-start readiness budget to replacement containers.
+		for deadline := time.Now().Add(s.healthBudget(req.DockerImage, req.VersionProbe)); inspectErr == nil && len(inspected) > 0 && inspected[0].State.Running && inspected[0].State.Health != nil && inspected[0].State.Health.Status != "healthy" && time.Now().Before(deadline); {
 			time.Sleep(2 * time.Second)
-			inspectJSON, inspectErr = docker("inspect", oldName)
+			inspectJSON, inspectErr = dockerWithTimeout(15*time.Second, "inspect", oldName)
 			inspected = nil
 			if inspectErr == nil { inspectErr = json.Unmarshal([]byte(inspectJSON), &inspected) }
 		}
@@ -384,8 +401,8 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		}
 		versionVerified := req.VersionProbe == ""
 		if req.VersionProbe == "minecraft-log" {
-			for attempt := 0; attempt < 120; attempt++ {
-				logs, logErr := docker("logs", "--tail", "500", oldName)
+			for deadline := time.Now().Add(4*time.Minute); time.Now().Before(deadline); {
+				logs, logErr := dockerWithTimeout(10*time.Second, "logs", "--tail", "500", oldName)
 				if logErr == nil && minecraftLogHasVersion(logs, req.ExpectedVersion) { versionVerified = true; break }
 				time.Sleep(2 * time.Second)
 			}
@@ -565,6 +582,12 @@ func matchingServiceContainers(serviceID, output string) []string {
 		if name == "nimbus-"+serviceID || previous.MatchString(name) { names = append(names, name) }
 	}
 	return names
+}
+
+func dockerWithTimeout(timeout time.Duration, args ...string) (string, error) {
+    ctx, cancel := context.WithTimeout(context.Background(), timeout)
+    defer cancel()
+    return dockerWithContext(ctx, args...)
 }
 
 func dockerWithContext(ctx context.Context, args ...string) (string, error) {
