@@ -106,6 +106,7 @@ export default function AdminServices() {
   };
   const changeCatalogSoftware = async (id: string) => {
     setSoftwareId(id);
+    setExactVersion("");
     setVersionId("");
     setCatalogVersions([]);
     if (!id) return;
@@ -115,6 +116,7 @@ export default function AdminServices() {
 
   const changeServiceType = async (type: string) => {
     setServiceType(type);
+    setExactVersion("");
     const first = (type === "minecraft" ? catalog.find(item => item.enabled && item.identifier === "minecraft-vanilla" && item.installationConfig?.method === "docker-image-template") : undefined) ?? catalog.find(item => item.enabled && item.serviceTypes.includes(type) && item.installationConfig?.method === "docker-image-template");
     setSoftwareId(first?._id ?? "");
     setVersionId("");
@@ -127,6 +129,7 @@ export default function AdminServices() {
 
   const openWizard = async () => {
     setOpen(true);
+    setExactVersion("");
     setWizardLoading(true);
     setNodes([]);
     setNodeId("");
@@ -177,10 +180,13 @@ export default function AdminServices() {
         show("No healthy compute node available. Verify the node agent heartbeat under Admin → Nodes.", "err");
         return;
       }
-      if (!softwareId || !versionId) {
-        show("Choose a published software version before assigning this service.", "err");
+      if (!softwareId || (!versionId && !(serviceType === "minecraft" && exactVersion.trim()))) {
+        show("Choose a software version or enter an exact Minecraft version.", "err");
         return;
       }
+      const chosenVersionId = serviceType === "minecraft" && exactVersion.trim()
+        ? (await api.post<SoftwareVersionRow>(`/software/${softwareId}/resolve-version`, {version:exactVersion.trim()}))._id
+        : versionId;
       const created = await api.post<ServiceRow>("/software/provision", {
         name: f.get("name"),
         type: f.get("type"),
@@ -191,7 +197,7 @@ export default function AdminServices() {
         diskGb: Number(f.get("diskGb")),
         startupCommand: String(f.get("startupCommand") ?? "").split(/\r?\n/).map(value => value.trim()).filter(Boolean),
         softwareId,
-        versionId,
+        versionId: chosenVersionId,
         backgroundInstall: true,
         expiresAt: f.get("durationDays") ? new Date(Date.now() + Number(f.get("durationDays")) * 86_400_000).toISOString() : undefined,
       });
@@ -400,15 +406,15 @@ export default function AdminServices() {
           </div>
           <div className="col-span-2">
             <label className="label" htmlFor="s-version">Published version</label>
-            <select id="s-version" name="versionId" className="input" value={versionId} onChange={event => setVersionId(event.target.value)} disabled={!softwareId}>
+            <select id="s-version" name="versionId" className="input" value={versionId} onChange={event => {setVersionId(event.target.value);setExactVersion("");}} disabled={!softwareId}>
               <option value="">Select published version…</option>
               {catalogVersions.map(item => <option key={item._id} value={item._id}>{item.version}{item.recommended ? " · Recommended" : ""}</option>)}
             </select>
-            {serviceType==="minecraft"&&softwareId&&<div className="mt-2 flex gap-2"><input className="input flex-1" placeholder="Exact Minecraft version" value={exactVersion} onChange={e=>setExactVersion(e.target.value)}/><button type="button" className="btn-ghost" disabled={!exactVersion.trim()} onClick={()=>void resolveExactVersion()}>Verify version</button></div>}
-            {!catalogVersions.length ? <p className="mt-1 text-xs text-muted">No published installable versions. <a className="underline" href="/admin/software">Add or publish a version</a> first.</p> : null}
+            {serviceType==="minecraft"&&softwareId&&<div className="mt-2 flex gap-2"><input className="input flex-1" placeholder="Exact Minecraft version" value={exactVersion} onChange={e=>{setExactVersion(e.target.value);setVersionId("");}}/><button type="button" className="btn-ghost" disabled={!exactVersion.trim()} onClick={()=>void resolveExactVersion()}>Verify version</button></div>}
+            {!catalogVersions.length ? <p className="mt-1 text-xs text-muted">{serviceType === "minecraft" ? "Enter an exact game version above to verify it automatically." : <>No published installable versions. <a className="underline" href="/admin/software">Add or publish a version</a> first.</>}</p> : null}
           </div>
           <div className="col-span-2">
-            <button className="btn-primary w-full disabled:opacity-50" disabled={creating || wizardLoading || !nodes.length || !softwareId || !versionId}>{creating ? "Installing service… do not submit again" : "Create & install service"}</button>
+            <button className="btn-primary w-full disabled:opacity-50" disabled={creating || wizardLoading || !nodes.length || !softwareId || (!versionId && !(serviceType === "minecraft" && exactVersion.trim()))}>{creating ? "Installing service… do not submit again" : "Create & install service"}</button>
           </div>
         </form>
       </Modal>

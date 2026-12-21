@@ -389,3 +389,25 @@ In Admin → Nodes → Details → Edit, keep the public allocation IPv4 unchang
 The Admin service wizard submits catalog installations with `backgroundInstall: true` and receives an installing record without waiting for Docker or application health verification. The persisted installation queue runs on the control plane; the panel automatically refreshes while installation or retry is pending. Initial catalog operation history is recorded when verification finishes. Older API clients can omit the flag to keep their synchronous response. An interrupted claimed job is marked failed after its bounded lease; Nimbus never blindly repeats Docker installation without confirming container absence. Inspect Installation details in All Services for the actual failure, and use Retry installation only after the cause is corrected.
 
 Minecraft first-start and replacement containers may take up to **15 minutes** to become healthy after Docker launches them, allowing time for downloads, Paper remapping, and world generation on fractional CPUs. Other images retain their four-minute budget. The control-plane request and installation queue lease are longer than the readiness phase. Health, exact version, container identity, and running-state verification still apply. Failed startups retain diagnostics; increasing the time budget does not guarantee startup on inadequate resources.
+
+### Minecraft customer software and plugins
+
+New Minecraft service assignments default to Vanilla when it is enabled. Customers
+can switch between enabled built-in Vanilla, Paper, Purpur, Spigot, Folia, Fabric
+and Quilt adapters without an administrator manually publishing each game version.
+In the Software tab, choose a software and a listed version or type the exact game
+version and select **Back up & change software/version**. Nimbus checks official
+metadata, Java runtime availability and the selected software before starting the
+existing backup and verified replacement workflow. Disabled versions and software
+remain blocked. Forge/NeoForge catalog entries and arbitrary custom JARs are not
+automatically installable with these adapters. Additional administrator-configured
+software continues to use the existing customer-access and publication controls.
+
+The Plugins tab offers **Download & install**, which automatically prefers the
+newest compatible stable Modrinth release (beta/alpha only when no stable release
+is available), using the service's recorded Minecraft version and plugin loader.
+**Choose version** remains available to select a compatible release manually.
+The API checks project, loader, game version, download source, size and checksum
+before writing to the service's plugins folder. Restart the Minecraft server to
+load the plugin. Vanilla and mod-only loaders do not have a Bukkit plugin folder
+installation workflow; dependencies are not installed automatically.

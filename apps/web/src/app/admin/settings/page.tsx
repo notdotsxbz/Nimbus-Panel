@@ -131,7 +131,7 @@ export default function AdminSettings() {
       </header>
       <div className="grid gap-4 md:grid-cols-2">
         {discordOwner&&<GlassCard className="p-6"><h2 className="font-semibold">Minecraft software choices</h2>
-          <p className="mt-2 text-sm text-muted">Allow customers to select enabled official Minecraft software and verify exact versions on demand. Disabled or unsupported adapters remain unavailable.</p>
+          <p className="mt-2 text-sm text-muted">Verified built-in Minecraft adapters are automatically available to customers while enabled. Customers can verify exact versions on demand without manually publishing them. Disabled adapters remain unavailable.</p>
           <button className="btn-primary mt-3" disabled={busy} onClick={async()=>{if(!confirm("Enable official Minecraft software choices for all customers?"))return;setBusy(true);try{const r=await api.post<{matched:number}>("/software/minecraft/enable-official-choices");show(`Enabled customer choices for ${r.matched} configured adapters`,"ok");}catch(e){show(e instanceof Error?e.message:"Could not enable choices","err");}finally{setBusy(false);}}}>Enable official choices</button>
         </GlassCard>}
 

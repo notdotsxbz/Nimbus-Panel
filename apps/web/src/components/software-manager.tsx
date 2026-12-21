@@ -28,9 +28,10 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
       ]);
       setData(options);
       setOperations(history);
-      const first = options.options.find(item => item.software.installable && item.versions.length);
+      const usable = options.options.filter(item => item.software.installable && (item.versions.length || item.software.autoPublish));
+      const first = usable.find(item => item.software.identifier === options.currentSoftware) ?? usable.find(item => item.software.identifier === "minecraft-vanilla") ?? usable[0];
       setSoftwareId(current => current || first?.software.id || "");
-      setVersionId(current => current || first?.versions[0]?._id || "");
+      setVersionId(current => current || (first?.versions.find(v => v.version === options.currentVersion) ?? first?.versions[0])?._id || "");
     } catch (error) {
       show(error instanceof Error ? error.message : "Could not load software options", "err");
     } finally { setLoading(false); }
@@ -46,10 +47,12 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
     catch(e){show(e instanceof Error?e.message:"Version verification failed","err");}finally{setBusy(false);}
   };
   const change = async () => {
-    if (!softwareId || !versionId) return;
+    if (!softwareId || (!versionId && !(selected?.software.autoPublish && exact.trim()))) return;
+    if (serviceType === "minecraft" && !window.confirm("Change server software/version? A backup will be created first. Switching software or downgrading may be incompatible with existing worlds, plugins or mods.")) return;
     setBusy(true);
     try {
-      const response = await api.raw("/software/services/" + serviceId + "/change", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({softwareId,versionId})});
+      const chosenVersionId = selected?.software.autoPublish && exact.trim() ? (await api.post<VersionOption>(`/software/services/${serviceId}/resolve-version`,{softwareId,version:exact.trim()}))._id : versionId;
+      const response = await api.raw("/software/services/" + serviceId + "/change", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({softwareId,versionId:chosenVersionId})});
       const operation = await response.json() as Operation & {message?:string};
       if(!response.ok)throw new Error(operation.message??"Software upgrade failed");
       show("Upgrade completed and the new container was verified as running.", "ok");
@@ -72,24 +75,24 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
         <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-100">VPS and VDS operating-system changes are restricted to authorized administrators. Customer OS controls are not available here.</p>
       ) : (
         <>
-          <p className="mt-4 text-xs text-muted">Only published versions with a configured, supported installation adapter can be installed. A local pre-update backup is created before the service container is replaced.</p>
+          <p className="mt-4 text-xs text-muted">Choose a supported server software and a listed version, or enter any exact Minecraft game version to verify it on demand. A local pre-update backup is created before the service container is replaced.</p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm">Software
-              <select className="input w-full" value={softwareId} onChange={event => { setSoftwareId(event.target.value); setVersionId(""); }}>
+              <select className="input w-full" value={softwareId} disabled={busy} onChange={event => { setSoftwareId(event.target.value); setVersionId(""); setExact(""); }}>
                 <option value="">Choose software…</option>
                 {(data?.options ?? []).map(item => <option key={item.software.id} value={item.software.id} disabled={!item.software.installable || (item.versions.length === 0&&!item.software.autoPublish)}>{item.software.name}{!item.software.installable ? " (not installable yet)" : ""}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-sm">Published version
-              <select className="input w-full" value={versionId} onChange={event => setVersionId(event.target.value)} disabled={!selected}>
+              <select className="input w-full" value={versionId} onChange={event => {setVersionId(event.target.value);setExact("");}} disabled={!selected || busy}>
                 <option value="">Choose version…</option>
                 {(selected?.versions ?? []).map(version => <option key={version._id} value={version._id}>{version.version}{version.releaseName ? " · " + version.releaseName : ""}{version.recommended ? " · Recommended" : ""}{version.prerelease ? " · Prerelease" : ""}</option>)}
               </select>
             </label>
           </div>
           {serviceType==="minecraft"&&selected?.software.autoPublish&&<div className="mt-3 flex gap-2">
-            <input className="input flex-1" placeholder="Exact version (e.g. 1.21.4)" aria-label="Exact Minecraft version" value={exact} onChange={e=>setExact(e.target.value)}/>
-            <button className="btn-ghost" disabled={busy||!exact.trim()} onClick={()=>void resolve()}>Verify version</button>
+            <input className="input flex-1" placeholder="Exact version (e.g. 1.21.4)" aria-label="Exact Minecraft version" value={exact} disabled={busy} onChange={e=>{setExact(e.target.value);setVersionId("");}}/>
+            <button className="btn-ghost" disabled={busy||!exact.trim()} onClick={()=>void resolve()}>Verify &amp; select</button>
           </div>}
           {selected ? <div className="mt-3 rounded-lg border border-white/10 p-3 text-xs text-muted">
             {selected.software.description ? <p>{selected.software.description}</p> : null}
@@ -101,8 +104,8 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
             {selected.versions.find(item => item._id === versionId)?.architectures?.length ? <p className="mt-1">Version architectures: {selected.versions.find(item => item._id === versionId)?.architectures?.join(", ")}</p> : null}
             {selected.versions.find(item => item._id === versionId)?.runtimeRequirements ? <p className="mt-1">Runtime requirements: {JSON.stringify(selected.versions.find(item => item._id === versionId)?.runtimeRequirements)}</p> : null}
           </div> : null}
-<button className="btn-primary mt-4" disabled={busy || !selected?.software.installable || !versionId} onClick={() => void change()}>{busy ? "Backing up and upgrading…" : "Back up & change version"}</button>
-          {!data?.options.some(item => item.software.installable && item.versions.length) && <p className="mt-3 text-xs text-muted">No installable software versions have been published for this service type yet.</p>}
+<button className="btn-primary mt-4" disabled={busy || !selected?.software.installable || (!versionId && !(selected?.software.autoPublish && exact.trim()))} onClick={() => void change()}>{busy ? "Backing up and upgrading…" : "Back up & change software/version"}</button>
+          {!data?.options.some(item => item.software.installable && (item.versions.length || item.software.autoPublish)) && <p className="mt-3 text-xs text-muted">No supported software is currently available for this service type.</p>}
         </>
       )}
     </GlassCard>

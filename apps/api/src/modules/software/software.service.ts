@@ -33,6 +33,24 @@ type DiscoveredVersion = {
   signature?: string;
 };
 
+/** Built-in exact-version adapters may be used by customers without manual publishing.
+ * A modified template is not implicitly trusted, and disabling the catalog entry still blocks it. */
+export function officialMinecraftKind(software: Pick<Software, "identifier" | "category" | "serviceTypes" | "installationConfig">): string | undefined {
+  const kind = ({ "minecraft-vanilla":"VANILLA", "minecraft-paper":"PAPER", "minecraft-purpur":"PURPUR", "minecraft-spigot":"SPIGOT", "minecraft-folia":"FOLIA", "minecraft-fabric":"FABRIC", "minecraft-quilt":"QUILT" } as Record<string,string>)[software.identifier];
+  const cfg = software.installationConfig;
+  const env = cfg?.environment as Record<string, unknown> | undefined;
+  if (!kind || software.category !== "minecraft" || !software.serviceTypes.includes("minecraft") ||
+      cfg?.method !== "docker-image-template" || typeof cfg.imageTemplate !== "string" || !isMinecraftImage(cfg.imageTemplate) ||
+      cfg.versionProbe !== "minecraft-log" || env?.TYPE !== kind || env?.VERSION !== "{version}" || env?.EULA !== "TRUE" ||
+      Object.keys(env).some(key => !["TYPE", "VERSION", "EULA"].includes(key))) return undefined;
+  return kind;
+}
+
+export function customerSoftwareAvailable(software: Software, serviceType: string): boolean {
+  return software.enabled && software.serviceTypes.includes(serviceType) &&
+    (software.customerAvailable || (serviceType === "minecraft" && !!officialMinecraftKind(software)));
+}
+
 @Injectable()
 export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   private syncTimer?: NodeJS.Timeout;
@@ -62,7 +80,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
 
   private async seedDefaultCatalog() {
     const presets: Partial<Software>[] = [
-      { name: "Minecraft Vanilla", identifier: "minecraft-vanilla", description: "Official Mojang vanilla server versions. Admin review is required before customer availability.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "minecraft-manifest", officialWebsite: "https://www.minecraft.net/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "VANILLA", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
+      { name: "Minecraft Vanilla", identifier: "minecraft-vanilla", description: "Official Mojang vanilla server versions.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "minecraft-manifest", officialWebsite: "https://www.minecraft.net/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "VANILLA", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Minecraft Paper", identifier: "minecraft-paper", description: "PaperMC versions for Minecraft. Uses the official PaperMC project metadata and startup-log verification.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "papermc", sourceConfig: { project: "paper" }, officialWebsite: "https://papermc.io/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "PAPER", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Minecraft Folia", identifier: "minecraft-folia", description: "Folia versions from the official PaperMC project metadata.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "papermc", sourceConfig: { project: "folia" }, officialWebsite: "https://papermc.io/software/folia", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "FOLIA", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Minecraft Purpur", identifier: "minecraft-purpur", description: "Purpur Minecraft versions from the official Purpur API.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "purpur", officialWebsite: "https://purpurmc.org/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "PURPUR", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
@@ -584,7 +602,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const [software, version] = await Promise.all([this.catalog.findById(softwareId), this.versions.findById(versionId)]);
     if (!software) throw new NotFoundException("Software not found");
     if (!version || version.softwareId.toString() !== software._id.toString()) throw new NotFoundException("Software version not found");
-    if (!software.enabled || !software.customerAvailable || !software.serviceTypes.includes(service.type)) throw new BadRequestException("This software is not available for this service type");
+    if (!customerSoftwareAvailable(software, service.type)) throw new BadRequestException("This software is not available for this service type");
     if (version.publicationStatus !== "published" || version.deprecated) throw new BadRequestException("This version is not available for new installations");
     if (version.compatible === false) throw new BadRequestException("This software version is incompatible with the configured service platform");
     await this.assertNodeOsCompatibility(software, service.nodeId.toString());
@@ -690,12 +708,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (!software.enabled || !software.serviceTypes.includes("minecraft")) throw new BadRequestException("Minecraft software unavailable");
     if (serviceId) {
       const service = await this.services.get(serviceId, actor);
-      if (service.type !== "minecraft" || !software.customerAvailable || !software.autoPublish) throw new BadRequestException("Ask your administrator to enable customer access and automatic publishing for this software");
+      if (service.type !== "minecraft" || !customerSoftwareAvailable(software, service.type)) throw new BadRequestException("This Minecraft software is not available for your service");
     }
-    const kind = ({ "minecraft-vanilla":"VANILLA", "minecraft-paper":"PAPER", "minecraft-purpur":"PURPUR", "minecraft-spigot":"SPIGOT", "minecraft-folia":"FOLIA", "minecraft-fabric":"FABRIC", "minecraft-quilt":"QUILT" } as Record<string,string>)[software.identifier];
-    const cfg = software.installationConfig;
-    const environment = cfg?.environment as Record<string,string> | undefined;
-    if (!kind || cfg?.method !== "docker-image-template" || typeof cfg.imageTemplate !== "string" || !isMinecraftImage(cfg.imageTemplate) || environment?.TYPE !== kind || environment?.VERSION !== "{version}") throw new BadRequestException("No verified official Minecraft adapter");
+    const kind = officialMinecraftKind(software);
+    if (!kind) throw new BadRequestException("No verified official Minecraft adapter");
     if (typeof versionName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(versionName)) throw new BadRequestException("Enter an exact Minecraft version");
     const existing = await this.versions.findOne({softwareId:software._id,version:versionName});
     if (existing && (existing.deprecated || existing.compatible === false || existing.publicationStatus === "disabled")) throw new BadRequestException("This version is disabled or incompatible");
@@ -710,7 +726,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   async customerOptions(serviceId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, options: [] };
-    const options = await this.catalog.find({ enabled: true, customerAvailable: true, serviceTypes: service.type }).lean();
+    const options = (await this.catalog.find({ enabled: true, serviceTypes: service.type, ...(service.type !== "minecraft" ? { customerAvailable: true } : {}) }).lean()).filter(software => customerSoftwareAvailable(software, service.type));
     const [latestSuccess, output] = await Promise.all([
       this.operations.findOne({ serviceId: service._id, status: "completed" }).sort({ completedAt: -1 }).select("completedAt").lean(),
       Promise.all(options.map(async (software) => ({
@@ -718,7 +734,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
           id: software._id, name: software.name, identifier: software.identifier, description: software.description,
           category: software.category, officialWebsite: software.officialWebsite, iconUrl: software.iconUrl,
           supportedOperatingSystems: software.supportedOperatingSystems, supportedArchitectures: software.supportedArchitectures,
-          requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: software.autoPublish,
+          requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: service.type === "minecraft" ? !!officialMinecraftKind(software) : software.autoPublish,
           installable: software.installationConfig?.method === "docker-image-template" && typeof software.installationConfig?.imageTemplate === "string" && (software.installationConfig.imageTemplate.includes("{version}") || Object.values((software.installationConfig.environment ?? {}) as Record<string, string>).some(value => typeof value === "string" && value.includes("{version}"))),
         },
         versions: await this.versions.find({ softwareId: software._id, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean(),
