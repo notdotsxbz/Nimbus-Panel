@@ -525,7 +525,7 @@ cat > /etc/nginx/sites-available/nimbus <<EOF
 server {
   listen 80;
   server_name ${PANEL_DOMAIN};
-  location /api/ { proxy_pass http://127.0.0.1:4000; proxy_http_version 1.1;
+  location /api/ { client_max_body_size 100m; proxy_read_timeout 600s; proxy_pass http://127.0.0.1:4000; proxy_http_version 1.1;
     proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection "upgrade";
     proxy_set_header Host \$host; }
   location / { proxy_pass http://127.0.0.1:3000; proxy_http_version 1.1;

@@ -7,6 +7,13 @@ import { IntegrationsService } from "./integrations.service";
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}
 
+  @Get("modrinth")
+  modrinthStatus() { return this.integrations.modrinthStatus(); }
+
+  @Post("modrinth")
+  @Roles("owner")
+  modrinthSave(@Body() dto: {token: string}, @CurrentUser() actor: AuthUser) { return this.integrations.saveModrinthToken(dto.token, actor.id); }
+
   @Get("discord-mfa")
   discordStatus() { return this.integrations.discordMfaStatus(); }
 

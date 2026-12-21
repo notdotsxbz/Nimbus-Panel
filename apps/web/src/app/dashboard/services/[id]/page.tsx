@@ -8,6 +8,9 @@ import { CopyField, GlassCard, Modal, StatusBadge, Toast, useToast } from "@/com
 import { ConsoleV2 } from "@/components/console-v2";
 import { FileManager } from "@/components/file-manager";
 import { MinecraftProperties } from "@/components/minecraft-properties";
+import { PluginBrowser } from "@/components/plugin-browser";
+import { ServiceBackupDownload } from "@/components/service-backup-download";
+import { ServiceResourceGraphs } from "@/components/service-resource-graphs";
 import { SoftwareManager } from "@/components/software-manager";
 
 interface ServiceDetail {
@@ -28,7 +31,7 @@ interface ServiceDetail {
 
 interface Telemetry {
   metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
-  allocations: { host: string; port: number; protocol: string; published: boolean }[];
+  allocations: { host: string; ip?:string; port: number; protocol: string; published: boolean }[];
 }
 
 const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
@@ -161,12 +164,14 @@ export default function ServicePage() {
         ))}
       </div>
 
+      {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
       {tab === "Overview" && (
         <div className="grid gap-4 md:grid-cols-2">
           <GlassCard className="p-6">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Connection details</h2>
             <div className="space-y-2">
               {connection ? <CopyField label="Server address" value={address(connection.host, connection.port)} /> : <p className="text-sm text-muted">{telemetry ? "No verified published port. Contact your administrator." : "Checking connection…"}</p>}
+              {connection && <><CopyField label="IP address" value={connection.ip ?? connection.host}/><CopyField label="Port" value={connection.port}/></>}
               {connection && service.type === "minecraft" ? <p className="text-xs text-muted">Use this address in Minecraft Multiplayer.</p> : null}
               <CopyField label="Software" value={service.software} />
             </div>
@@ -203,12 +208,9 @@ export default function ServicePage() {
       {tab === "Files" && <FileManager key="files" serviceId={service._id} initialPath={mcFile ?? undefined} onPathConsumed={() => setMcFile(null)} />}
 
       {tab === "Plugins" && service.type === "minecraft" && <div className="space-y-3">
-        <GlassCard className="p-4">
-          <h2 className="font-semibold">Plugins and mods</h2>
-          <p className="mt-1 text-xs text-muted">Browse installed plugins and configuration files. For Fabric or Forge, use the mods folder. Binary JAR uploads require a binary-capable file transfer tool.</p>
-          <button className="btn-ghost mt-3" onClick={() => { setMcFile("/mods"); setTab("Files"); }}>Open mods folder</button>
-        </GlassCard>
-        <FileManager key="plugins" serviceId={service._id} initialPath="/plugins" />
+        <PluginBrowser serviceId={service._id} software={service.software} game={service.softwareVersion}/>
+        <button className="btn-ghost" onClick={()=>{setMcFile("/plugins");setTab("Files");}}>Manage installed plugin files</button>
+        <button className="btn-ghost ml-2" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Open mods folder</button>
       </div>}
 
       {tab === "Logs" && service.type === "minecraft" && <FileManager key="logs" serviceId={service._id} initialPath="/logs" />}
@@ -309,7 +311,7 @@ export default function ServicePage() {
               ))}
             </div>
             <p className="mt-4 text-[11px] leading-relaxed text-muted">
-              Plugin/mod installs: use a binary-capable file transfer tool to put .jar files into plugins/
+              Plugin/mod installs: use the Plugins tab or binary upload to put .jar files into plugins/
               (Bukkit/Spigot/Paper) or mods/ (Fabric/Forge/NeoForge) — the server loads them on next restart.
               Plugins and mods are different ecosystems; a Bukkit plugin never runs as a Fabric mod.
             </p>
@@ -318,6 +320,7 @@ export default function ServicePage() {
       )}
       {tab === "Minecraft" && service.type !== "minecraft" ? null : null}
 
+      {tab === "Backups" && service.type === "minecraft" && <ServiceBackupDownload serviceId={service._id} />}
       {tab === "Backups" && (
         <GlassCard className="p-6">
           <button
@@ -329,7 +332,7 @@ export default function ServicePage() {
                 .catch((e: Error) => show(e.message, "err"))
             }
           >
-            Create backup now
+            Create Google Drive backup
           </button>
           <Link href="/dashboard/backups" className="btn-ghost ml-2">Manage backups</Link>
           <p className="mt-3 text-xs text-muted">

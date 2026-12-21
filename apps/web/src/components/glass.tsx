@@ -66,12 +66,14 @@ export function Modal({
   onClose,
   children,
   footer,
+  wide = false,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  wide?: boolean;
 }) {
   if (!open) return null;
   return (
@@ -82,7 +84,7 @@ export function Modal({
       aria-label={title}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <GlassCard raised className="animate-rise grid h-[min(90dvh,48rem)] max-h-[calc(100dvh-2rem)] min-h-0 w-full max-w-lg grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6">
+      <GlassCard raised className={`animate-rise grid max-h-[calc(100dvh-2rem)] min-h-0 w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-6 ${wide ? "h-[calc(100dvh-2rem)] max-w-none" : "h-[min(90dvh,48rem)] max-w-lg"}`}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button onClick={onClose} className="btn-ghost !px-2.5 !py-1" aria-label="Close dialog">

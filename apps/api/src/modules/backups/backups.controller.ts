@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Res, StreamableFile } from "@nestjs/common";
+import type { Response } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { BackupsService } from "./backups.service";
 import { IntegrationsService } from "../integrations/integrations.service";
@@ -38,6 +39,19 @@ export class BackupsController {
     @Body() dto: { serviceId: string; trigger?: string; destination?: string },
   ) {
     return this.backups.create(dto.serviceId, user, dto.trigger ?? "manual", dto.destination ?? "gdrive");
+  }
+
+  @Post("downloadable")
+  createDownloadable(@CurrentUser() user: AuthUser, @Body() dto: { serviceId: string }) {
+    return this.backups.create(dto.serviceId, user, "manual", "local", true);
+  }
+
+  @Get(":id/download")
+  async download(@Param("id") id: string, @CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
+    const archive = await this.backups.download(id, user);
+    res.setHeader("Cache-Control", "private, no-store");
+    const length = Number(archive.headers["content-length"]);
+    return new StreamableFile(archive.data, { type: "application/x-tar", disposition: `attachment; filename="nimbus-${id}.tar"`, ...(Number.isSafeInteger(length) && length >= 0 ? { length } : {}) });
   }
 
   @Post("selected")

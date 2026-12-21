@@ -1,0 +1,30 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+require("reflect-metadata");
+const {validatedPluginFile,pluginLoader,MinecraftPluginsController}=require("../apps/api/dist/modules/console-files/minecraft-plugins.controller.js");
+const {BackupsService}=require("../apps/api/dist/modules/backups/backups.service.js");
+const {ConsoleFilesController}=require("../apps/api/dist/modules/console-files/console-files.controller.js");
+const version={project_id:"abcd",game_versions:["1.21.4"],loaders:["paper"],files:[{filename:"test.jar",url:"https://cdn.modrinth.com/data/abcd/test.jar",size:10,hashes:{sha512:"a".repeat(128)},primary:true}]};
+test("Modrinth checks project, game, loader, CDN, size and digest",()=>{
+ assert.equal(pluginLoader("minecraft-paper"),"paper");
+ assert.equal(pluginLoader("minecraft-vanilla"),undefined);
+ assert.equal(validatedPluginFile(version,"abcd","1.21.4","paper").filename,"test.jar");
+ for(const args of [["wrong","1.21.4","paper"],["abcd","1.8","paper"],["abcd","1.21.4","fabric"]])assert.throws(()=>validatedPluginFile(version,...args));
+ for(const patch of [{url:"https://127.0.0.1/a.jar"},{filename:"../bad.jar"},{size:104857601},{hashes:{sha512:"bad"}}])assert.throws(()=>validatedPluginFile({...version,files:[{...version.files[0],...patch}]},"abcd","1.21.4","paper"));
+});
+test("plugin and upload operations enforce service ownership before contacting the node",async()=>{
+ const denied={get:async()=>{throw Error("denied")}};
+ const nodes={get:()=>assert.fail("node contacted before ownership check")};
+ const plugins=new MinecraftPluginsController(denied,nodes,{},{});
+ await assert.rejects(plugins.install("id",{id:"other"},{projectId:"abcd",versionId:"abcd"}),/denied/);
+ const files=new ConsoleFilesController(denied,nodes,{});
+ await assert.rejects(files.upload("id",{id:"other"},"/foo.jar",{}),/denied/);
+});
+test("download checks backup service ownership before streaming",async()=>{
+ const backups={findById:async()=>({serviceId:"owned",status:"completed",destination:"local"})};
+ const nodes={get:()=>assert.fail("node accessed")};
+ const service=new BackupsService(backups,nodes,{get:async()=>{throw Error("denied")}},{},{});
+ await assert.rejects(service.download("6b28fee8670d33e45ff9aec4",{id:"other",role:"customer"}),/denied/);
+});

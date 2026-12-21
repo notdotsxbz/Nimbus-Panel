@@ -13,6 +13,8 @@ export default function AdminSettings() {
   const [discordOwner,setDiscordOwner] = useState(false);
   const [discord,setDiscord] = useState<{connected:boolean;botId?:string|null}>({connected:false});
   const [discordToken,setDiscordToken] = useState("");
+  const [modrinthToken,setModrinthToken] = useState("");
+  const [modrinthConfigured,setModrinthConfigured] = useState(false);
   const [firebase, setFirebase] = useState<FirebaseStatus>({ connected: false, projectId: null, webConfigured: false, connectedAt: null });
   const [cloudflare, setCloudflare] = useState<ConnectionStatus>({ connected: false, connectedAt: null });
   const [drive, setDrive] = useState<ConnectionStatus>({ connected: false, connectedAt: null });
@@ -54,7 +56,7 @@ export default function AdminSettings() {
     }
   };
 
-  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); }, []);
+  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); void api.get<{configured:boolean}>("/integrations/modrinth").then(s=>setModrinthConfigured(s.configured)).catch(()=>{}); }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -128,6 +130,19 @@ export default function AdminSettings() {
         <p className="mt-1 text-sm text-muted">Connect the services used by your Nimbus installation.</p>
       </header>
       <div className="grid gap-4 md:grid-cols-2">
+        {discordOwner&&<GlassCard className="p-6"><h2 className="font-semibold">Minecraft software choices</h2>
+          <p className="mt-2 text-sm text-muted">Allow customers to select enabled official Minecraft software and verify exact versions on demand. Disabled or unsupported adapters remain unavailable.</p>
+          <button className="btn-primary mt-3" disabled={busy} onClick={async()=>{if(!confirm("Enable official Minecraft software choices for all customers?"))return;setBusy(true);try{const r=await api.post<{matched:number}>("/software/minecraft/enable-official-choices");show(`Enabled customer choices for ${r.matched} configured adapters`,"ok");}catch(e){show(e instanceof Error?e.message:"Could not enable choices","err");}finally{setBusy(false);}}}>Enable official choices</button>
+        </GlassCard>}
+
+        <GlassCard className="p-6">
+          <h2 className="font-semibold">Modrinth plugins</h2>
+          <p className="mt-2 text-sm text-muted">{modrinthConfigured ? "Private API token configured." : "Public API mode (no token required)."} The optional token is encrypted and never exposed to customers.</p>
+          {discordOwner && <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const s=await api.post<{configured:boolean}>("/integrations/modrinth",{token:modrinthToken});setModrinthConfigured(s.configured);setModrinthToken("");show("Modrinth settings saved","ok");}catch(error){show(error instanceof Error?error.message:"Modrinth setup failed","err");}finally{setBusy(false);}}}>
+           <label className="label">Optional API token<input className="input w-full" type="password" autoComplete="new-password" value={modrinthToken} onChange={e=>setModrinthToken(e.target.value)}/></label>
+           <button className="btn-primary" disabled={busy||(!modrinthToken&&!modrinthConfigured)}>{modrinthToken ? "Validate & save" : "Remove token"}</button>
+          </form>}
+        </GlassCard>
         <GlassCard className="p-6">
           <h2 className="font-semibold">Discord two-factor authentication</h2>
           <p className="mt-2 text-sm text-muted">{discord.connected ? "Bot configured" : "Setup required"}{discord.botId ? " · Bot ID: "+discord.botId : ""}. Use a bot that can send enrolled users direct messages. Only the owner can save its token.</p>

@@ -46,7 +46,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Body() dto: { command?: string },
   ) {
-    if (!dto.command || dto.command.length > 500) {
+    if (typeof dto.command !== "string" || !dto.command.trim() || dto.command.length > 500 || /[\r\n\x00]/.test(dto.command)) {
       throw new BadRequestException("Command must be 1–500 characters");
     }
     const { service, node } = await this.agentTarget(id, user);
@@ -55,6 +55,7 @@ export class ConsoleFilesController {
       command: dto.command,
       minecraft,
     });
+    if (out?.error) throw new BadRequestException(out.lines?.join(" ") || "Console command failed");
     await this.audit.log({
       actorId: user.id,
       action: "console.exec",
@@ -84,6 +85,18 @@ export class ConsoleFilesController {
   ) {
     const { service, node } = await this.agentTarget(id, user);
     return this.nodes.agentCall(node, `/files/${service._id}/read?path=${encodeURIComponent(path)}`, undefined, "GET");
+  }
+
+  @Post("services/:id/files/upload")
+  async upload(@Param("id") id: string, @CurrentUser() user: AuthUser, @Query("path") path: string, @Req() req: Request) {
+    const { service, node } = await this.agentTarget(id, user);
+    const limit = 100 * 1024 * 1024;
+    const size = Number(req.headers["content-length"]);
+    if (!path || path === "/" || req.headers["content-type"] !== "application/octet-stream" ||
+        !Number.isSafeInteger(size) || size < 0 || size > limit) throw new BadRequestException("Upload must be a binary file of at most 100 MiB");
+    const result = await this.nodes.uploadServiceFile(node, service._id.toString(), path, req, size);
+    await this.audit.log({ actorId: user.id, action: "files.upload", targetId: id, detail: path });
+    return result;
   }
 
   @Post("services/:id/files/write")
