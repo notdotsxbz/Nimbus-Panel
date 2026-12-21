@@ -172,3 +172,11 @@ test("installation queue does not falsely report online on unreachable agent",as
   assert.equal(row.status,"error");
   assert.equal(row.activity.at(-1).detail,"Agent is unreachable");
 });
+
+test("Minecraft installation request budget covers slow startup without changing health requirements",()=>{
+  const { installationRequestTimeout }=require("../apps/api/dist/modules/software/minecraft-runtime.js");
+  assert.equal(installationRequestTimeout("itzg/minecraft-server:java8"),35*60_000);
+  assert.equal(installationRequestTimeout("itzg/minecraft-server:java21","minecraft-log"),35*60_000);
+  assert.equal(installationRequestTimeout("custom/server:latest","minecraft-log"),35*60_000);
+  assert.equal(installationRequestTimeout("nginx:alpine"),15*60_000);
+});

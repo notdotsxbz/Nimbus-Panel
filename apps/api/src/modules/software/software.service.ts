@@ -1,4 +1,4 @@
-import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory } from "./minecraft-runtime";
+import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
@@ -602,7 +602,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA");
       applyMinecraftMemory(resolvedEnvironment, service.ramMb);
     }
-    const versionProbe = software.installationConfig?.versionProbe ?? "";
+    const versionProbe = typeof software.installationConfig?.versionProbe === "string" ? software.installationConfig.versionProbe : "";
     const beforeStatus = service.status;
     const previousState = { dockerImage: service.dockerImage, software: service.software, softwareVersion: service.softwareVersion, containerId: service.containerId };
     let agentNode: any;
@@ -628,7 +628,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
         dockerImage, cpuPercent: service.cpuPercent, ramMb: service.ramMb, diskGb: service.diskGb,
         startupCommand: service.startupCommand ?? [], env: resolvedEnvironment,
         versionProbe, expectedVersion: versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion,
-      }, "POST", 10 * 60 * 1000);
+      }, "POST", installationRequestTimeout(dockerImage, versionProbe) + 5 * 60_000);
       operation.status = "verifying"; operation.progress = 85; await operation.save();
       if (agentUpgrade.status !== "online" || !agentUpgrade.running || agentUpgrade.installedImage !== dockerImage || !agentUpgrade.containerId || !agentUpgrade.previousContainerName || (versionProbe !== "" && agentUpgrade.versionVerified !== true) || (Object.keys(resolvedEnvironment).length > 0 && agentUpgrade.environmentVerified !== true)) throw new BadRequestException("Node Agent did not verify the requested application version, replacement container, and rollback state");
       service.dockerImage = dockerImage; service.software = software.identifier; service.softwareVersion = version.version;

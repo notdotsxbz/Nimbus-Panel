@@ -1,4 +1,4 @@
-import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory } from "../software/minecraft-runtime";
+import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "../software/minecraft-runtime";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
@@ -11,6 +11,8 @@ import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
 import { User, UserDocument } from "../users/user.schema";
+
+const INSTALLATION_LEASE_MS = 40 * 60_000; // longer than the longest agent installation request
 
 const SERVICE_TYPES = ["minecraft", "discord", "website", "backend", "nodejs", "python", "vps", "vds", "mongodb", "database", "docker", "custom", "lavalink"] as const satisfies readonly ServiceType[];
 
@@ -182,7 +184,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       }, { $set: { status: "error", containerAbsentVerified: false }, $push: { activity: { at: now, action: "install", ok: false, detail: "Installation interrupted before confirmation; verify container state before retrying." } } });
       const finished = await this.services.findOne({ installationQueuedAt: { $exists: true }, status: { $in: ["online", "error", "offline", "suspended"] } });
       if (finished) await this.finishInstallationJob(finished);
-      const lease = new Date(Date.now() + 15 * 60_000);
+      const lease = new Date(Date.now() + INSTALLATION_LEASE_MS);
       const row = await this.services.findOneAndUpdate({
         status: "installing", installationQueuedAt: { $exists: true }, installationLeaseUntil: null,
         deletionPending: { $ne: true },
@@ -217,7 +219,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         $setOnInsert: {
           serviceId: row._id, requestedBy: job.requestedBy, softwareId: job.softwareId, versionId: job.versionId,
           previousSoftware: "", previousVersion: "", requestedSoftware: row.software ?? "", requestedVersion: row.softwareVersion ?? "",
-          startedAt: row.installationLeaseUntil ? new Date(row.installationLeaseUntil.getTime() - 15 * 60_000) : row.installationQueuedAt,
+          startedAt: row.installationLeaseUntil ? new Date(Math.max(row.installationQueuedAt?.getTime() ?? 0, row.installationLeaseUntil.getTime() - INSTALLATION_LEASE_MS)) : row.installationQueuedAt,
           createdAt: row.installationQueuedAt,
         },
         $set: {
@@ -285,7 +287,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         versionProbe: versionProbe ?? "",
         expectedVersion: expectedVersion ?? "",
         hostPort,
-      }, "POST", 600_000) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean; publishedPort?: number };
+      }, "POST", installationRequestTimeout(service.dockerImage, versionProbe)) as { status?: string; containerId?: string; installedImage?: string; running?: boolean; environmentVerified?: boolean; versionVerified?: boolean; publishedPort?: number };
       if ((hostPort !== undefined && installed.publishedPort !== hostPort) || installed.status !== "online" || installed.running !== true || installed.installedImage !== service.dockerImage || !installed.containerId || (versionProbe && installed.versionVerified !== true) || (Object.keys(environment).length > 0 && installed.environmentVerified !== true)) {
         throw new BadRequestException("Node Agent did not verify the newly installed container");
       }
