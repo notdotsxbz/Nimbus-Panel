@@ -27,6 +27,8 @@ interface ServiceDetail {
   expiresAt?: string;
   nodeId: { name?: string; ip?: string } | string;
   containerId?: string;
+  installationQueuedAt?: string;
+  activity?: { action: string; ok: boolean; detail?: string }[];
 }
 
 interface Telemetry {
@@ -100,7 +102,7 @@ export default function ServicePage() {
     setBusy(true);
     try {
       await api.post(`/services/${params.id}/power/${action}`);
-      show(`${action} sent — waiting for node confirmation…`, "info");
+      show(action === "reinstall" && service?.type === "minecraft" ? "Reinstall queued. Check installation status in Overview." : `${action} sent — waiting for node confirmation…`, "info");
       setTimeout(() => void load(), 1500);
     } catch (err) {
       show(err instanceof Error ? err.message : "Operation failed", "err");
@@ -175,6 +177,8 @@ export default function ServicePage() {
         ))}
       </div>
 
+      {tab === "Overview" && service.status === "installing" && <GlassCard className="p-4"><p className="text-sm text-muted">Installation is in progress. Wait for the node to confirm completion before using power controls.</p></GlassCard>}
+      {tab === "Overview" && service.status === "error" && <GlassCard className="p-4"><p role="alert" className="text-sm text-red-300">{[...(service.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "Installation failed. Contact your administrator for the node diagnostics."}</p></GlassCard>}
       {tab === "Overview" && service.type === "minecraft" && (
         <GlassCard className="p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -385,8 +389,7 @@ export default function ServicePage() {
       {/* Destructive confirmation */}
       <Modal open={confirm === "reinstall"} title="Reinstall service?" onClose={() => setConfirm(null)}>
         <p className="text-sm text-muted">
-          Reinstalling wipes the service data and reinstalls the software image. Create a backup
-          first — existing data cannot be recovered afterwards.
+          {service.type === "minecraft" ? "Reinstall recreates the Minecraft container using the selected software and version, keeping existing worlds, files, plan and port allocation. Download a backup first." : "Reinstalling wipes service data. Download a backup first — existing data cannot be recovered afterwards."}
         </p>
         <div className="mt-5 flex gap-2">
           <button className="btn-danger flex-1" disabled={busy} onClick={() => void power("reinstall")}>

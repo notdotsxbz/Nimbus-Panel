@@ -200,3 +200,44 @@ test("Minecraft telemetry never returns raw origin IP even without hostname",asy
  ]);
  assert.doesNotMatch(JSON.stringify(result),/192\.0\.2\./);
 });
+
+test("Minecraft reinstall queues without calling the legacy destructive agent endpoint",async()=>{
+ const row={_id:new Types.ObjectId(id),nodeId:new Types.ObjectId(),type:"minecraft",dockerImage:"itzg/minecraft-server:java21",status:"offline",subscriptionStatus:"active",containerId:"old",expiresAt:new Date(Date.now()+86400000)};
+ const svc=new ServicesService({findOneAndUpdate:async(filter,update)=>{
+  assert.equal(filter.status,"offline");assert.equal(filter.deletionPending.$ne,true);
+  assert.equal(update.$set.reinstallationRequested,true);
+  assert.ok(update.$set.installationQueuedAt instanceof Date);
+  assert.equal(update.$set.expiresAt,undefined);
+  return {...row,...update.$set};
+ }},{},{get:async()=>({}),agentCall:async()=>assert.fail("no synchronous agent call")},{log:async()=>{}});
+ svc.get=async()=>row;
+ const result=await svc.power(id,"reinstall",actor);
+ assert.equal(result.status,"installing");
+ assert.equal(result.expiresAt,row.expiresAt);
+ assert.equal(result.containerId,"old");
+});
+
+test("reinstall worker verifies data-preserving cleanup before installing and clears stale container ID",async()=>{
+ const axios=require("axios");
+ const old=axios.get;
+ const version="1.21.4";
+ axios.get=async url=>{
+  if(url.includes("version_manifest_v2.json"))return {data:{versions:[{id:version,url:"https://piston-meta.mojang.com/test.json"}]}};
+  if(url.includes("test.json"))return {data:{id:version,javaVersion:{majorVersion:21},downloads:{server:{url:"https://piston-data.mojang.com/server.jar"}}}};
+  if(url.includes("images.json"))return {data:[{tag:"java21"}]};
+  assert.fail("unexpected metadata URL "+url);
+ };
+ try{
+  for(const confirmed of [true,false]){
+   const row={_id:new Types.ObjectId(id),nodeId:new Types.ObjectId(),status:"installing",subscriptionStatus:"active",type:"minecraft",dockerImage:"itzg/minecraft-server:java21",softwareVersion:version,ramMb:2048,envVars:new Map([["TYPE","VANILLA"]]),activity:[],containerId:"old",reinstallationRequested:true,installationQueuedAt:new Date(),save:async()=>{}};
+   const model={updateMany:async()=>{},findOne:async()=>null,findOneAndUpdate:async()=>row,updateOne:async()=>{}};
+   const nodes={get:async()=>({online:true,status:"active",lastHeartbeatAt:new Date()}),checkAgent:async()=>({reachable:true}),agentCall:async(_node,path)=>{assert.match(path,/prepare-reinstall$/);return {absenceVerified:confirmed,dataRetained:true};}};
+   const svc=new ServicesService(model,{},nodes,{log:async()=>{}});
+   let installed=false;
+   svc.installExisting=async r=>{installed=true;assert.equal(r.containerId,undefined);assert.equal(r.expectedVersion,version);r.status="online";};
+   await svc.runInstallationQueue();
+   assert.equal(installed,confirmed);
+   assert.equal(row.status,confirmed?"online":"error");
+  }
+ }finally{axios.get=old;}
+});

@@ -412,11 +412,10 @@ before writing to the service's plugins folder. Restart the Minecraft server to
 load the plugin. Vanilla and mod-only loaders do not have a Bukkit plugin folder
 installation workflow; dependencies are not installed automatically.
 
-### Monthly service plans and retirement
+### Daily service plans and retirement
 
-The service assignment wizard accepts 1–120 months, with each month exactly
-31 × 24 hours. Leave duration blank for an unlimited plan. The API calculates
-the deadline from server time. In All Services, **+1 month** adds 31 days to
+The service assignment wizard accepts 1–3650 days, each exactly 24 hours. Leave duration blank for an unlimited plan. The API calculates
+the deadline from server time. In All Services, **+31 days** adds 31 days to
 the current deadline (or from today for a legacy expired plan). Renewal
 does not change a suspended workload's power state. Plan edits and renewal
 are blocked once deletion is queued.
@@ -467,3 +466,7 @@ Existing failed installations can be retried without deleting their service
 record or changing their plan. The official Java runtime, health and exact
 startup version checks still apply. This workflow replaces competing custom
 Paper/Folia download overrides with the verified official artifact.
+
+### Minecraft reinstall
+
+Minecraft reinstall now queues a verified container recreation, preserving the existing data directory, service ID, allocation and expiry. Update both the panel and compute agent before using it. Download a backup first. The agent refuses to discard an unresolved upgrade recovery container. Previously wiped data cannot be recovered by reinstall.
