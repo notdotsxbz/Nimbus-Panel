@@ -382,3 +382,8 @@ In Admin → Nodes → Details → Edit, keep the public allocation IPv4 unchang
 
 
 **Node readiness:** Admin Nodes and the admin dashboard distinguish incoming heartbeats from authenticated panel-to-agent commands. A node is **Verified online** only with a heartbeat within 60 seconds and a successful current agent capability probe; failed probes show **Command connection failed**, and stale heartbeats show **Heartbeat offline**. The page refreshes automatically and shows the management endpoint and last check. Only verified, non-maintenance nodes are offered in the service assignment capacity list. These checks measure management availability, not public Minecraft port accessibility. The underlying `online` database field remains the heartbeat flag for compatibility.
+
+
+### Background service installation
+
+The Admin service wizard submits catalog installations with `backgroundInstall: true` and receives an installing record without waiting for Docker or application health verification. The persisted installation queue runs on the control plane; the panel automatically refreshes while installation or retry is pending. Initial catalog operation history is recorded when verification finishes. Older API clients can omit the flag to keep their synchronous response. An interrupted claimed job is marked failed after its bounded lease; Nimbus never blindly repeats Docker installation without confirming container absence. Inspect Installation details in All Services for the actual failure, and use Retry installation only after the cause is corrected.

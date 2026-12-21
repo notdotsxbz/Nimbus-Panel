@@ -17,6 +17,7 @@ export class ApiError extends Error {
 
 function normalizeNetworkError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
+  if (err instanceof Error && err.name === "AbortError") return new ApiError(0, "Request timed out. The server may still be processing it; check the current status before retrying.");
   // fetch() rejects with TypeError "Failed to fetch" on DNS/TLS/mixed-content
   // failures — surface a readable, actionable message instead.
   return new ApiError(0, "Cannot reach the NIMBUS API server. Check your connection or try again shortly.");

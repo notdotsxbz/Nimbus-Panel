@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { api, currentUser } from "@/lib/api";
+import { api, ApiError, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 
 interface ServiceRow {
@@ -15,6 +15,8 @@ interface ServiceRow {
   nodeId: { _id: string; name: string } | string;
   expiresAt?: string;
   subscriptionStatus?: string;
+  installationQueuedAt?: string;
+  installationLeaseUntil?: string;
   deletionPending?: boolean;
   deletionNextAttemptAt?: string;
   deletionLeaseUntil?: string;
@@ -72,9 +74,9 @@ export default function AdminServices() {
   };
 
   useEffect(() => { void load(); }, []);
-  const hasQueuedDeletion = services.some(s => s.deletionPending && deletionScheduled(s));
+  const hasQueuedWork = services.some(s => s.status === "installing" || s.installationQueuedAt || (s.deletionPending && deletionScheduled(s)));
   useEffect(() => {
-    if (!hasQueuedDeletion) return;
+    if (!hasQueuedWork) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -86,7 +88,7 @@ export default function AdminServices() {
     };
     timer = setTimeout(tick, 4000);
     return () => { active = false; clearTimeout(timer); };
-  }, [hasQueuedDeletion]);
+  }, [hasQueuedWork]);
 
   const loadCatalogVersions = async (id: string) => {
     const page = await api.get<SoftwareVersionPage>("/software/" + id + "/versions?page=1&limit=100");
@@ -183,17 +185,24 @@ export default function AdminServices() {
         startupCommand: String(f.get("startupCommand") ?? "").split(/\r?\n/).map(value => value.trim()).filter(Boolean),
         softwareId,
         versionId,
+        backgroundInstall: true,
         expiresAt: f.get("durationDays") ? new Date(Date.now() + Number(f.get("durationDays")) * 86_400_000).toISOString() : undefined,
       });
       setOpen(false);
-      if (created.status === "online") show("Service installed and container version verification completed.", "ok");
+      setServices(rows => rows.some(row => row._id === created._id) ? rows : [...rows, created]);
+      if (created.status === "installing") show("Installation queued. Progress will update automatically.", "info");
+      else if (created.status === "online") show("Service installed and container version verification completed.", "ok");
       else {
         const failure = [...(created.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok);
         show(`Service record created, but installation failed: ${failure?.detail ?? "Check node-agent connectivity and operation history."}`, "err");
       }
       void load();
     } catch (err) {
-      show(err instanceof Error ? err.message : "Assignment failed", "err");
+      if (err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 504)) {
+        setOpen(false);
+        show("Creation response was interrupted. Check All Services before creating again.", "info");
+        await load();
+      } else show(err instanceof Error ? err.message : "Assignment failed", "err");
     } finally { setCreating(false); }
   };
 
@@ -239,9 +248,11 @@ export default function AdminServices() {
     if (!window.confirm("Retry this failed installation without replacing an existing container?")) return;
     setWorkingId(service._id);
     try {
-      const result = await api.post<ServiceRow>(`/services/${service._id}/retry-install`, {});
+      const result = await api.post<ServiceRow>(`/services/${service._id}/retry-install`, { backgroundInstall: true });
       const failure = [...(result.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok);
-      show(result.status === "online" ? "Installation verified" : failure?.detail ?? "Installation failed", result.status === "online" ? "ok" : "err");
+      setServices(rows => rows.map(row => row._id === result._id ? {...row, ...result} : row));
+      if (result.status === "installing") show("Retry queued. Progress will update automatically.", "info");
+      else show(result.status === "online" ? "Installation verified" : failure?.detail ?? "Installation failed", result.status === "online" ? "ok" : "err");
     } catch (err) { show(err instanceof Error ? err.message : "Retry failed", "err"); }
     finally { await load(); setWorkingId(null); }
   };
@@ -295,9 +306,9 @@ export default function AdminServices() {
                 <td className="tnum px-5 py-3 text-xs text-muted">
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
-                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.status} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}/3</p>:null}</td>
+                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.status} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}/3</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (
