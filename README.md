@@ -450,3 +450,16 @@ including overdue plans at deployment. Review deadlines before deploying.
    automatically leases an unused TCP allocation and publishes it to the
    container. The customer uses hostname:port or public-IP:port in Minecraft.
    Allocation creation alone does not reconfigure already installed containers.
+
+### Paper and Folia installation version compatibility
+
+Nimbus resolves the exact game version and official PaperMC build artifact before
+provisioning, a software change, or an installation retry. It prefers stable
+builds for that game version; if none are available it can select an available
+prerelease build of the same version. For Paper/Folia the resolved content-addressed
+official download URL is passed to the container installer, avoiding old helper
+version-parser failures such as `Invalid value for minecraft version: 26.3-rc-3`.
+Existing failed installations can be retried without deleting their service
+record or changing their plan. The official Java runtime, health and exact
+startup version checks still apply. This workflow replaces competing custom
+Paper/Folia download overrides with the verified official artifact.
