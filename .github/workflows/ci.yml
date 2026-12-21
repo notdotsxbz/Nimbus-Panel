@@ -55,6 +55,9 @@ jobs:
       - name: Validate service module definitions
         run: node tests/service-modules.mjs
 
+      - name: Customer service navigation regression tests
+        run: node --test tests/customer-service-navigation.test.mjs
+
       - name: Build web
         run: npm run build --workspace @nimbus/web
         env:
