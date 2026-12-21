@@ -20,7 +20,7 @@ function fixture(agentCall, extra = {}) {
     deleteOne:async()=>{calls.push("record");removed=true;return {deletedCount:1};},
     db:{collection:()=>({updateMany:async()=>{calls.push("allocations");}})}
   };
-  const nodes={get:async()=>({status:"active"}),agentCall:async(...args)=>{calls.push(args[1]);return agentCall(...args);}};
+  const nodes={get:async()=>({status:"active"}),checkAgent:async()=>({reachable:true}),agentCall:async(...args)=>{calls.push(args[1]);return agentCall(...args);}};
   const service = new ServicesService(model,{},nodes,{log:async()=>{}});
   return {service,writes,calls,row};
 }
@@ -67,4 +67,34 @@ test("deletion queues immediately and rejects customers",async()=>{
   assert.deepEqual(await f.service.remove(id,actor),{deleted:false,queued:true,status:"queued"});
   assert.equal(f.calls.length,0);
   assert.ok(f.writes.some(w=>w.update.$set?.deletionPending===true));
+});
+
+test("unreachable agent retains records and reports the firewall error before deletion",async()=>{
+  const f=fixture(async()=>{throw Error("must not call delete");});
+  f.service.nodes.checkAgent=async()=>({reachable:false,note:"Panel cannot reach TCP 7443"});
+  await f.service.runDeletionQueue();
+  assert.deepEqual(f.calls,[]);
+  assert.ok(f.writes.some(w=>w.update.$set?.deletionError?.includes("TCP 7443")));
+});
+
+const { NodesService, normalizePrivateAgentIp } = require("../apps/api/dist/modules/nodes/nodes.service.js");
+test("private agent IP validates RFC1918 only and permits clearing",()=>{
+  for(const ip of ["10.0.0.1","172.16.0.1","172.31.0.1","192.168.0.1"]) assert.equal(normalizePrivateAgentIp(ip),ip);
+  for(const ip of ["172.32.0.1","169.254.169.254","127.0.0.1","8.8.8.8","10.0.0.256","https://10.0.0.1"]) assert.throws(()=>normalizePrivateAgentIp(ip),/RFC1918/);
+  assert.equal(normalizePrivateAgentIp(""),undefined);
+});
+test("fresh heartbeat does not substitute for an authenticated agent connection",async()=>{
+  const nodes = new NodesService({},{},{},{},{});
+  nodes.get=async()=>({online:true,status:"active"});
+  nodes.agentCall=async(_node,path,_body,method,timeout)=>{
+    assert.equal(path,"/services/000000000000000000000000/capabilities");
+    assert.equal(method,"GET");
+    assert.equal(timeout,5000);
+    return {minecraftPortPublishing:true};
+  };
+  assert.equal((await nodes.checkAgent(id)).reachable,true);
+  nodes.agentCall=async()=>{throw Object.assign(new Error("timeout"),{isAxiosError:true,code:"ECONNABORTED"});};
+  const result=await nodes.checkAgent(id);
+  assert.equal(result.reachable,false);
+  assert.match(result.note,/TCP 7443/);
 });

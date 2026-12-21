@@ -448,6 +448,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       throw error;
     });
     if (node.status === "retired") throw new BadRequestException("Compute node is retired. Verify containers on the host before using owner recovery.");
+    const probe = await this.nodes.checkAgent(service.nodeId.toString());
+    if (!probe.reachable) throw new BadRequestException(probe.note);
     const path = `/services/${service._id}`;
     let error: unknown;
     try {
@@ -550,3 +552,4 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       .then((r) => (r[0]?.total ?? 0));
   }
 }
+

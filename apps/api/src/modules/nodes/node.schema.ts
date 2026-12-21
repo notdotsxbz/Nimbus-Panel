@@ -6,6 +6,7 @@ import type { NodeHeartbeat } from "@nimbus/shared";
 export class Node {
   @Prop({ required: true, unique: true }) name!: string;
   @Prop({ required: true }) ip!: string;
+  @Prop() agentPrivateIp?: string; // optional RFC1918 control-plane address; never a customer allocation
   @Prop({ enum: ["aws", "vps"], default: "vps" }) provider!: string;
   @Prop({ default: 22 }) sshPort!: number;
   @Prop({ default: "root" }) sshUsername!: string;
@@ -38,3 +39,4 @@ export type NodeDocument = HydratedDocument<Node>;
 export const NodeSchema = SchemaFactory.createForClass(Node);
 NodeSchema.index({ online: 1 });
 NodeSchema.index({ status: 1 });
+

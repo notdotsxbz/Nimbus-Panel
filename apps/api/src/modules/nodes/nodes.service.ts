@@ -33,10 +33,24 @@ const decryptAgentToken = (value?: string) => {
   return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("utf8");
 };
 
+/** An explicit private management address, separate from the public allocation IP. */
+export function normalizePrivateAgentIp(value: unknown): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string") throw new BadRequestException("Enter an RFC1918 private IPv4 address or leave it blank");
+  const ip = value.trim();
+  if (!ip) return undefined;
+  const [a, b] = ip.split(".").map(Number);
+  if (isIP(ip) !== 4 || !(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))) {
+    throw new BadRequestException("Enter an RFC1918 private IPv4 address or leave it blank");
+  }
+  return ip;
+}
+
 export interface NodeDto {
   provider?: "aws" | "vps";
   name: string;
   ip: string;
+  agentPrivateIp?: string;
   sshPort: number;
   sshUsername: string;
   os?: string;
@@ -73,11 +87,15 @@ export class NodesService {
     if (node.status === "retired") throw new BadRequestException("Node is retired");
     if (dto.ip !== undefined && (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4)) throw new BadRequestException("Enter a valid IPv4 address");
     if (dto.ip !== undefined) dto.ip = dto.ip.trim();
+    const privateIp = dto.agentPrivateIp === undefined ? node.agentPrivateIp : normalizePrivateAgentIp(dto.agentPrivateIp);
     const editable = ["name", "ip", "sshPort", "sshUsername", "os", "location", "cpuCores", "ramTotalMb", "diskTotalGb"] as const;
     for (const key of editable) {
       if (dto[key] !== undefined) (node as unknown as Record<string, unknown>)[key] = dto[key];
     }
-    if (dto.ip) node.agentUrl = `https://${dto.ip}:7443`;
+    if (dto.agentPrivateIp !== undefined) node.agentPrivateIp = privateIp;
+    if (dto.ip !== undefined || dto.agentPrivateIp !== undefined) {
+      node.agentUrl = `https://${privateIp || node.ip}:7443`;
+    }
     await node.save();
     await this.audit.log({ actorId, action: "nodes.update", targetType: "node", targetId: id, sensitive: true });
     return node;
@@ -215,7 +233,7 @@ export class NodesService {
   async create(dto: NodeDto, actorId: string) {
     if (typeof dto.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(dto.name.trim()) || dto.name.startsWith("retired-")) throw new BadRequestException("Use a valid node name (1–64 letters, digits, dots, underscores or hyphens)");
     if (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4) throw new BadRequestException("Enter a valid IPv4 address");
-    dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim() };
+    dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim(), agentPrivateIp: normalizePrivateAgentIp(dto.agentPrivateIp) };
     const retired = await this.nodes.findOne({ name: dto.name, status: "retired" });
     if (retired) await this.nodes.updateOne({ _id: retired._id, status: "retired" }, { $set: { name: `retired-${retired._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
     if (await this.nodes.exists({ name: dto.name })) throw new BadRequestException("Node name is already in use");
@@ -223,7 +241,7 @@ export class NodesService {
     const node = await this.nodes.create({
       ...dto,
       provider: dto.provider === "aws" ? "aws" : "vps",
-      agentUrl: `https://${dto.ip}:7443`,
+      agentUrl: `https://${dto.agentPrivateIp || dto.ip}:7443`,
       status: "enrolling",
     }).catch((err: { code?: number }) => { if (err.code === 11000) throw new BadRequestException("Node name is already in use"); throw err; });
     const enrollmentToken = await this.issueEnrollmentToken(node);
@@ -348,6 +366,27 @@ export class NodesService {
       });
   }
 
+  /** Test the actual authenticated panel-to-agent route, not the reverse heartbeat. */
+  async checkAgent(id: string) {
+    const node = await this.get(id);
+    if (node.status === "retired") return { reachable: false, note: "Node is retired." };
+    try {
+      const reply = await this.agentCall(node, "/services/000000000000000000000000/capabilities", undefined, "GET", 5_000);
+      if (reply?.minecraftPortPublishing === true) return { reachable: true, note: "Authenticated panel-to-agent connection succeeded." };
+      return { reachable: false, note: "Unexpected agent capabilities response. Check the configured agent address and upgrade the agent." };
+    } catch (error) {
+      if (error instanceof BadRequestException) return { reachable: false, note: "Node credential is unavailable or invalid. Reconnect the node." };
+      if (axios.isAxiosError(error)) {
+        const status = error.response?.status;
+        if (status === 401 || status === 403) return { reachable: false, note: "Agent rejected its credentials. Reconnect the node." };
+        if (status === 404 || status === 405) return { reachable: false, note: "Agent capability endpoint unavailable. Check the configured address and upgrade the agent." };
+        if (!error.response) return { reachable: false, note: "Panel cannot reach the compute agent on TCP 7443. Check its private agent IP, security group, firewall and listener. A fresh heartbeat alone does not prove this connection." };
+        return { reachable: false, note: `Agent connection test failed (HTTP ${status}). Check the agent logs.` };
+      }
+      return { reachable: false, note: "Agent connection test failed. Check node credentials and panel logs." };
+    }
+  }
+
   /** Authenticated command to a node agent (never the control plane shell). */
   async agentCall(node: NodeDocument, path: string, body?: unknown, method: "GET" | "POST" = "POST", timeoutMs = 15_000) {
     const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
@@ -358,6 +397,8 @@ export class NodesService {
       data: body,
       headers: { authorization: `Bearer ${token}`, "x-nimbus-node": node._id!.toString() },
       timeout: timeoutMs,
+      maxRedirects: 0,
+      proxy: false,
       // Agents use self-signed certificates scoped to their own IP
       httpsAgent: new HttpsAgent({ rejectUnauthorized: false }),
     });
@@ -374,6 +415,8 @@ export class NodesService {
       data: { serviceId, backupId },
       headers: { authorization: `Bearer ${token}`, "x-nimbus-node": node._id!.toString() },
       timeout: 10 * 60 * 1000,
+      maxRedirects: 0,
+      proxy: false,
       maxContentLength: Infinity,
       maxBodyLength: Infinity,
       responseType: "arraybuffer",
@@ -386,3 +429,4 @@ export class NodesService {
     await this.nodes.updateOne({ _id: id }, { online: false });
   }
 }
+
