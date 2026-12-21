@@ -426,6 +426,28 @@ export class NodesService {
     return res.data;
   }
 
+  /** Binary file transfer; caller has already checked service ownership and size. */
+  async uploadServiceFile(node: NodeDocument, serviceId: string, path: string, data: Buffer | import("node:stream").Readable, size: number = Buffer.isBuffer(data) ? data.length : -1) {
+    const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
+    const token = decryptAgentToken(credential?.agentTokenEncrypted);
+    const result = await axios.post(`${node.agentUrl}/files/${serviceId}/upload?path=${encodeURIComponent(path)}`, data, {
+      headers: { authorization: `Bearer ${token}`, "x-nimbus-node": node._id!.toString(), "content-type": "application/octet-stream", "content-length": String(size) },
+      timeout: 300_000, maxBodyLength: 100 * 1024 * 1024, maxRedirects: 0, proxy: false,
+      httpsAgent: new HttpsAgent({ rejectUnauthorized: false }),
+    });
+    return result.data;
+  }
+
+  async streamBackupArchive(node: NodeDocument, serviceId: string, backupId: string) {
+    const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
+    const token = decryptAgentToken(credential?.agentTokenEncrypted);
+    return axios.post(`${node.agentUrl}/backups/download`, { serviceId, backupId }, {
+      headers: { authorization: `Bearer ${token}`, "x-nimbus-node": node._id!.toString() },
+      responseType: "stream", timeout: 600_000, maxRedirects: 0, proxy: false,
+      httpsAgent: new HttpsAgent({ rejectUnauthorized: false }),
+    });
+  }
+
   /** Download a completed archive from the authenticated node agent. */
   async downloadBackupArchive(node: NodeDocument, serviceId: string, backupId: string): Promise<Buffer> {
     const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");

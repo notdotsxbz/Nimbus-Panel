@@ -34,8 +34,8 @@ export default function CustomerBackups() {
   const restore = async (id: string) => {
     if (!confirm("Restore this backup? Current data is staged and only replaced after verification.")) return;
     try {
-      await api.post(`/backups/${id}/restore`);
-      show("Restore queued", "ok");
+      await api.post(`/backups/${id}/restore`, {confirm:true});
+      show("Restore staged; verify completion with your administrator", "ok");
     } catch (err) {
       show(err instanceof Error ? err.message : "Restore failed", "err");
     }
@@ -50,7 +50,7 @@ export default function CustomerBackups() {
           <h1 className="text-2xl font-semibold">Backups</h1>
           <p className="mt-1 text-sm text-muted">Snapshots with integrity verification and staged restores.</p>
         </div>
-        <span className="text-xs text-muted">Backups are stored in the Drive configured by your panel owner.</span>
+        <span className="text-xs text-muted">Local service archives and Google Drive backups, where configured.</span>
       </header>
 
       <GlassCard className="overflow-x-auto">
@@ -72,6 +72,7 @@ export default function CustomerBackups() {
                 <td className="px-5 py-3 text-xs">{b.status}</td>
                 <td className="tnum px-5 py-3 text-xs text-muted">{new Date(b.createdAt).toLocaleString()}</td>
                 <td className="px-5 py-3 text-right">
+                  {b.status === "completed" && b.destination === "local" && <a className="btn-ghost !px-2.5 !py-1 text-xs" href={(process.env.NEXT_PUBLIC_API_URL??"").replace(/\/$/,"") + "/api/v1/backups/"+encodeURIComponent(b._id)+"/download"}>Download TAR</a>}
                   {b.status === "completed" ? (
                     <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void restore(b._id)}>Restore</button>
                   ) : null}

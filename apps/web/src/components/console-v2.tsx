@@ -6,7 +6,7 @@ import { GlassCard } from "@/components/glass";
 
 /** Universal service console — live logs (polled through the authenticated
  *  panel API, relayed to the node agent) + command execution. Works for every
- *  service type; Minecraft commands are piped into the server console. */
+ *  service type; Minecraft commands use the image’s RCON client. */
 export function ConsoleV2({
   serviceId,
   type,
@@ -65,11 +65,13 @@ export function ConsoleV2({
       await new Promise((r) => setTimeout(r, 50));
       setHistory((h) => [initialCommand, ...h].slice(0, 50));
       try {
-        await api.post(`/services/${serviceId}/console/exec`, {
+        const result = await api.post<{lines?:string[];error?:boolean}>(`/services/${serviceId}/console/exec`, {
           command: initialCommand,
           minecraft: type === "minecraft",
         });
+        if(result.error) throw new Error(result.lines?.join(" ") || "Command failed");
         await fetchLogs();
+        if(result.lines?.length) setLines(lines=>[...lines,...result.lines!]);
       } catch (err) {
         setError(err instanceof Error ? err.message : "execution failed");
       }
@@ -85,8 +87,10 @@ export function ConsoleV2({
     setCommand("");
     setLines((prev) => [...prev.slice(-400), `> ${cmd}`]);
     try {
-      await api.post(`/services/${serviceId}/console/exec`, { command: cmd, minecraft: type === "minecraft" });
+      const result = await api.post<{lines?:string[];error?:boolean}>(`/services/${serviceId}/console/exec`, { command: cmd, minecraft: type === "minecraft" });
+      if(result.error) throw new Error(result.lines?.join(" ") || "Command failed");
       await fetchLogs();
+      if(result.lines?.length) setLines(lines=>[...lines,...result.lines!]);
     } catch (err) {
       setLines((prev) => [...prev, `execution failed: ${err instanceof Error ? err.message : "unknown"}`]);
     }

@@ -47,6 +47,21 @@ export class SoftwareController {
   createServiceFromCatalog(@Body() body: Record<string, unknown>, @CurrentUser() actor: AuthUser) {
     return this.software.createServiceFromCatalog(body as never, actor);
   }
+  @Post("minecraft/enable-official-choices")
+  @Roles("owner")
+  enableOfficialChoices(@CurrentUser() actor:AuthUser) { return this.software.enableOfficialMinecraftChoices(actor); }
+
+  @Post("services/:serviceId/resolve-version")
+  resolveCustomerVersion(@Param("serviceId") serviceId: string, @Body() body:{softwareId:string;version:string}, @CurrentUser() actor:AuthUser) {
+    return this.software.resolveMinecraftVersion(body.softwareId, body.version, actor, serviceId);
+  }
+
+  @Post(":id/resolve-version")
+  @Roles("owner","admin")
+  resolveAdminVersion(@Param("id") id:string,@Body() body:{version:string},@CurrentUser() actor:AuthUser) {
+    return this.software.resolveMinecraftVersion(id,body.version,actor);
+  }
+
   @Post("services/:serviceId/change")
   changeServiceSoftware(@Param("serviceId") serviceId: string, @Body() body: { softwareId: string; versionId: string }, @CurrentUser() actor: AuthUser) {
     return this.software.changeServiceSoftware(serviceId, body.softwareId, body.versionId, actor);

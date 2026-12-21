@@ -263,7 +263,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     return {
       metrics,
-      allocations: allocations.map(a => ({ host: a.hostname || a.ip, port: a.port, protocol: a.protocol, published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port) })),
+      allocations: allocations.map(a => ({ host: a.hostname || a.ip, ip: a.ip, port: a.port, protocol: a.protocol, published: a.protocol === "tcp" && Array.isArray(metrics?.ports) && metrics.ports.includes(a.port) })),
     };
   }
 

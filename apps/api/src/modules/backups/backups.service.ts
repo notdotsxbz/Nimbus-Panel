@@ -37,7 +37,7 @@ export class BackupsService {
     return this.backups.find({ serviceId: { $in: allowedIds } }).sort({ createdAt: -1 }).limit(100);
   }
 
-  async create(serviceId: string, user: { id: string; role: string }, trigger: string, destination = "local") {
+  async create(serviceId: string, user: { id: string; role: string }, trigger: string, destination = "local", background = false) {
     if (destination !== "local" && destination !== "gdrive") throw new BadRequestException("Unsupported backup destination");
     const service = await this.services.get(serviceId, user as never);
     const node = await this.nodes.get(service.nodeId.toString());
@@ -48,8 +48,16 @@ export class BackupsService {
       trigger,
       createdBy: new Types.ObjectId(user.id),
     });
+    if (background) {
+      void this.finishBackup(backup, serviceId, user, destination, node).catch(() => {});
+      return backup;
+    }
+    return this.finishBackup(backup, serviceId, user, destination, node);
+  }
+
+  private async finishBackup(backup: BackupDocument, serviceId: string, user: { id: string; role: string }, destination: string, node: Awaited<ReturnType<NodesService["get"]>>) {
     try {
-      // Agent creates tar.zst, computes sha256, reports back.
+      // Agent creates tar archive, computes sha256, reports back.
       const result = await this.nodes.agentCall(node, "/backups/create", {
         serviceId,
         backupId: backup._id!.toString(),
@@ -79,6 +87,16 @@ export class BackupsService {
       sensitive: true,
     });
     return backup;
+  }
+
+  async download(backupId: string, user: { id: string; role: string }) {
+    if (!Types.ObjectId.isValid(backupId)) throw new BadRequestException("Invalid backup ID");
+    const backup = await this.backups.findById(backupId);
+    if (!backup) throw new NotFoundException("Backup not found");
+    const service = await this.services.get(backup.serviceId.toString(), user as never);
+    if (backup.status !== "completed" || backup.destination !== "local") throw new BadRequestException("Only completed local backups are downloadable");
+    const node = await this.nodes.get(service.nodeId.toString());
+    return this.nodes.streamBackupArchive(node, service._id.toString(), backupId);
   }
 
   /** Selectively back up services the actor is permitted to access. */

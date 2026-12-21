@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { GlassCard, useToast } from "@/components/glass";
 
 type VersionOption = { _id: string; version: string; releaseName?: string; releaseDate?: string; recommended?: boolean; prerelease?: boolean; publicationStatus: string; compatibility?: string[]; architectures?: string[]; runtimeRequirements?: Record<string, unknown> };
-type SoftwareOption = { software: { id: string; name: string; identifier: string; description: string; category: string; officialWebsite?: string; iconUrl?: string; supportedOperatingSystems?: string[]; supportedArchitectures?: string[]; requiredRuntime?: string; defaultVersion?: string; installable: boolean }; versions: VersionOption[] };
+type SoftwareOption = { software: { id: string; name: string; identifier: string; description: string; category: string; officialWebsite?: string; iconUrl?: string; supportedOperatingSystems?: string[]; supportedArchitectures?: string[]; requiredRuntime?: string; defaultVersion?: string; installable: boolean; autoPublish?:boolean }; versions: VersionOption[] };
 type OptionsResponse = { serviceType: string; currentSoftware: string | null; currentVersion: string | null; lastSuccessfulUpdate?: string | null; options: SoftwareOption[] };
 type Operation = { _id: string; requestedSoftware: string; requestedVersion: string; previousSoftware: string; previousVersion: string; status: string; progress: number; error?: string; warning?: string; createdAt: string; completedAt?: string };
 
@@ -14,6 +14,7 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
   const [operations, setOperations] = useState<Operation[]>([]);
   const [softwareId, setSoftwareId] = useState("");
   const [versionId, setVersionId] = useState("");
+  const [exact,setExact]=useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const { show, node } = useToast();
@@ -39,11 +40,18 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
 
   const selected = useMemo(() => data?.options.find(item => item.software.id === softwareId), [data, softwareId]);
 
+  const resolve = async () => {
+    if(!softwareId||!exact.trim())return;setBusy(true);
+    try { const result=await api.post<VersionOption>(`/software/services/${serviceId}/resolve-version`,{softwareId,version:exact.trim()});await load();setVersionId(result._id);show("Official version verified","ok");}
+    catch(e){show(e instanceof Error?e.message:"Version verification failed","err");}finally{setBusy(false);}
+  };
   const change = async () => {
     if (!softwareId || !versionId) return;
     setBusy(true);
     try {
-      const operation = await api.post<Operation>("/software/services/" + serviceId + "/change", { softwareId, versionId });
+      const response = await api.raw("/software/services/" + serviceId + "/change", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({softwareId,versionId})});
+      const operation = await response.json() as Operation & {message?:string};
+      if(!response.ok)throw new Error(operation.message??"Software upgrade failed");
       show("Upgrade completed and the new container was verified as running.", "ok");
       await load();
       setOperations(current => [operation, ...current.filter(item => item._id !== operation._id)]);
@@ -69,7 +77,7 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
             <label className="space-y-1 text-sm">Software
               <select className="input w-full" value={softwareId} onChange={event => { setSoftwareId(event.target.value); setVersionId(""); }}>
                 <option value="">Choose software…</option>
-                {(data?.options ?? []).map(item => <option key={item.software.id} value={item.software.id} disabled={!item.software.installable || item.versions.length === 0}>{item.software.name}{!item.software.installable ? " (not installable yet)" : ""}</option>)}
+                {(data?.options ?? []).map(item => <option key={item.software.id} value={item.software.id} disabled={!item.software.installable || (item.versions.length === 0&&!item.software.autoPublish)}>{item.software.name}{!item.software.installable ? " (not installable yet)" : ""}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-sm">Published version
@@ -79,6 +87,10 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
               </select>
             </label>
           </div>
+          {serviceType==="minecraft"&&selected?.software.autoPublish&&<div className="mt-3 flex gap-2">
+            <input className="input flex-1" placeholder="Exact version (e.g. 1.21.4)" aria-label="Exact Minecraft version" value={exact} onChange={e=>setExact(e.target.value)}/>
+            <button className="btn-ghost" disabled={busy||!exact.trim()} onClick={()=>void resolve()}>Verify version</button>
+          </div>}
           {selected ? <div className="mt-3 rounded-lg border border-white/10 p-3 text-xs text-muted">
             {selected.software.description ? <p>{selected.software.description}</p> : null}
             {selected.software.officialWebsite ? <p className="mt-1"><a className="text-sky-300 underline" href={selected.software.officialWebsite} target="_blank" rel="noreferrer">Official website</a></p> : null}

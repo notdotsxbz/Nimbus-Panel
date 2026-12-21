@@ -30,6 +30,9 @@ function renderPage(path, state, overrides = {}) {
     "@/components/file-manager": { FileManager: ({ initialPath }) => React.createElement("p", null, "file path: " + initialPath) },
     "@/components/minecraft-properties": { MinecraftProperties: Box },
     "@/components/software-manager": { SoftwareManager: Box },
+    "@/components/plugin-browser": { PluginBrowser: () => React.createElement("p",null,"Modrinth plugin browser") },
+    "@/components/service-resource-graphs": { ServiceResourceGraphs: () => React.createElement("p",null,"CPU RAM Disk graphs") },
+    "@/components/service-backup-download": { ServiceBackupDownload: () => React.createElement("p",null,"Create & download backup") },
     ...overrides,
   };
   new Function("require", "module", "exports", outputText)(
@@ -51,14 +54,16 @@ test("list request failure is shown instead of an empty service list", () => {
   assert.doesNotMatch(html, /No services yet/);
 });
 
-test("Minecraft detail page exposes management tabs and direct plugin and log folders", () => {
+test("Minecraft detail page exposes management tabs and Modrinth browser and log folders", () => {
   const service = { ...row, ramMb: 1024, diskGb: 10, cpuPercent: 100 };
   const render = (tab) => renderPage("[id]/page.tsx", [null, null, service, tab]);
   const html = render("Overview");
   for (const tab of ["Console", "Files", "Plugins", "Logs", "Properties", "Software", "Backups"]) {
     assert.match(html, new RegExp(">" + tab + "</button>"));
   }
-  assert.match(render("Plugins"), /file path: \/plugins/);
+  assert.match(render("Plugins"), /Modrinth plugin browser/);
+  assert.match(html,/CPU RAM Disk graphs/);
+  assert.match(render("Backups"),/Create &amp; download backup/);
   assert.match(render("Logs"), /file path: \/logs/);
   assert.match(render("Backups"), /href="\/dashboard\/backups"/);
 });
@@ -68,4 +73,14 @@ test("unavailable detail provides a retry and return link", () => {
   assert.match(html, /no longer available/);
   assert.match(html, /Retry/);
   assert.match(html, /href="\/dashboard\/services"/);
+});
+
+test("private backup downloads and dashboard navigation bypass the service worker cache",()=>{
+ const handlers={};
+ const self={location:{origin:"https://panel.example"},addEventListener:(name,fn)=>{handlers[name]=fn}};
+ const source=readFileSync(new URL("../apps/web/public/sw.js",import.meta.url),"utf8");
+ new Function("self",source)(self);
+ for(const path of ["/api/v1/backups/abc/download","/dashboard/services/abc"]){
+   handlers.fetch({request:{method:"GET",url:self.location.origin+path,mode:"navigate"},respondWith:()=>assert.fail("private content intercepted")});
+ }
 });

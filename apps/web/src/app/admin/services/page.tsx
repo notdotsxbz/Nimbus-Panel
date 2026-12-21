@@ -56,6 +56,7 @@ export default function AdminServices() {
   const [catalog, setCatalog] = useState<SoftwareCatalogRow[]>([]);
   const [catalogVersions, setCatalogVersions] = useState<SoftwareVersionRow[]>([]);
   const [serviceType, setServiceType] = useState("minecraft");
+  const [exactVersion,setExactVersion]=useState("");
   const [softwareId, setSoftwareId] = useState("");
   const [versionId, setVersionId] = useState("");
   const [workingId, setWorkingId] = useState<string | null>(null);
@@ -97,6 +98,12 @@ export default function AdminServices() {
     setVersionId((published.find(item => item.recommended) ?? published[0])?._id ?? "");
   };
 
+  const resolveExactVersion=async()=>{
+    if(!softwareId||!exactVersion.trim())return;
+    try{const row=await api.post<SoftwareVersionRow>(`/software/${softwareId}/resolve-version`,{version:exactVersion.trim()});
+      setCatalogVersions(rows=>[row,...rows.filter(r=>r._id!==row._id)]);setVersionId(row._id);show("Official version verified","ok");
+    }catch(e){show(e instanceof Error?e.message:"Version verification failed","err");}
+  };
   const changeCatalogSoftware = async (id: string) => {
     setSoftwareId(id);
     setVersionId("");
@@ -108,7 +115,7 @@ export default function AdminServices() {
 
   const changeServiceType = async (type: string) => {
     setServiceType(type);
-    const first = catalog.find(item => item.enabled && item.serviceTypes.includes(type) && item.installationConfig?.method === "docker-image-template");
+    const first = (type === "minecraft" ? catalog.find(item => item.enabled && item.identifier === "minecraft-vanilla" && item.installationConfig?.method === "docker-image-template") : undefined) ?? catalog.find(item => item.enabled && item.serviceTypes.includes(type) && item.installationConfig?.method === "docker-image-template");
     setSoftwareId(first?._id ?? "");
     setVersionId("");
     setCatalogVersions([]);
@@ -139,7 +146,7 @@ export default function AdminServices() {
       setCatalog(softwareRows);
       if (!n.length) show("No healthy compute nodes with recent heartbeats. Check Admin → Nodes and the node agent before assigning services.", "err");
       setServiceType("minecraft");
-      const first = softwareRows.find(item => item.enabled && item.serviceTypes.includes("minecraft") && item.installationConfig?.method === "docker-image-template");
+      const first = softwareRows.find(item => item.enabled && item.identifier === "minecraft-vanilla" && item.installationConfig?.method === "docker-image-template") ?? softwareRows.find(item => item.enabled && item.serviceTypes.includes("minecraft") && item.installationConfig?.method === "docker-image-template");
       setSoftwareId(first?._id ?? "");
       setVersionId("");
       setCatalogVersions([]);
@@ -397,6 +404,7 @@ export default function AdminServices() {
               <option value="">Select published version…</option>
               {catalogVersions.map(item => <option key={item._id} value={item._id}>{item.version}{item.recommended ? " · Recommended" : ""}</option>)}
             </select>
+            {serviceType==="minecraft"&&softwareId&&<div className="mt-2 flex gap-2"><input className="input flex-1" placeholder="Exact Minecraft version" value={exactVersion} onChange={e=>setExactVersion(e.target.value)}/><button type="button" className="btn-ghost" disabled={!exactVersion.trim()} onClick={()=>void resolveExactVersion()}>Verify version</button></div>}
             {!catalogVersions.length ? <p className="mt-1 text-xs text-muted">No published installable versions. <a className="underline" href="/admin/software">Add or publish a version</a> first.</p> : null}
           </div>
           <div className="col-span-2">

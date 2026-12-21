@@ -55,6 +55,22 @@ export class IntegrationsService implements OnModuleInit {
     } catch (e) { if ((e as {code?:number}).code === 11000) throw new ConflictException("Provider settings changed; reload and retry"); throw e; }
   }
 
+  async modrinthToken() {
+    const row = await this.settings.findOne({key:"modrinth"}).lean();
+    return row ? this.decrypt(row.encryptedValue) : undefined;
+  }
+
+  async modrinthStatus() { return { configured: !!(await this.settings.exists({key:"modrinth"})) }; }
+
+  async saveModrinthToken(token: string, actorId: string) {
+    if (typeof token !== "string" || token.length > 512 || /[\r\n]/.test(token)) throw new BadRequestException("Invalid Modrinth token");
+    if (!token.trim()) { await this.settings.deleteOne({key:"modrinth"}); return this.modrinthStatus(); }
+    const response = await fetch("https://api.modrinth.com/v2/user", { headers: { Authorization: token.trim(), "User-Agent":"Nimbus-Panel/1.0 (https://github.com/notdotsxbz/Nimbus-Panel)" }, redirect:"error", signal:AbortSignal.timeout(10000) });
+    if (!response.ok) throw new BadRequestException("Modrinth rejected the token");
+    await this.settings.updateOne({key:"modrinth"}, {$set:{encryptedValue:this.encrypt(token.trim()), updatedBy:actorId,connectedAt:new Date()}},{upsert:true});
+    return this.modrinthStatus();
+  }
+
   async discordMfaToken() {
     const row = await this.settings.findOne({ key: "discord-mfa-bot" }).lean();
     return row ? this.decrypt(row.encryptedValue) : process.env.DISCORD_MFA_BOT_TOKEN;

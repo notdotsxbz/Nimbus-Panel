@@ -34,6 +34,7 @@ export function FileManager({
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [editor, setEditor] = useState<{ path: string; content: string; dirty: boolean } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const { show, node } = useToast();
 
@@ -113,19 +114,17 @@ export function FileManager({
 
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
-    for (const file of Array.from(files)) {
-      if (file.size > 1024 * 1024) {
-        show(`"${file.name}" exceeds the 1 MB browser-upload limit — use SFTP for large files`, "err");
-        continue;
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        if (file.size > 100 * 1024 * 1024) { show(`"${file.name}" exceeds 100 MiB`, "err"); continue; }
+        try {
+          const result = await api.raw(`/services/${serviceId}/files/upload?path=${encodeURIComponent(join(path,file.name))}`, { method:"POST", headers:{"content-type":"application/octet-stream"}, body:file });
+          if (!result.ok) throw new Error((await result.json().catch(()=>({}))).message || `HTTP ${result.status}`);
+          show(`Uploaded ${file.name}`, "ok");
+        } catch (error) { show(`Upload failed: ${error instanceof Error ? error.message : file.name}`, "err"); }
       }
-      try {
-        const content = await file.text();
-        await api.post(`/services/${serviceId}/files/write`, { path: join(path, file.name), content });
-        show(`Uploaded ${file.name}`, "ok");
-      } catch (err) {
-        show(`Upload failed for ${file.name}: ${err instanceof Error ? err.message : "error"}`, "err");
-      }
-    }
+    } finally { setUploading(false); if(fileInput.current) fileInput.current.value = ""; }
     void load(path);
   };
 
@@ -145,7 +144,7 @@ export function FileManager({
           ))}
         </div>
         <button className="btn-ghost !px-3 text-xs" onClick={() => setCreateOpen(true)}>+ New</button>
-        <button className="btn-ghost !px-3 text-xs" onClick={() => fileInput.current?.click()}>Upload</button>
+        <button className="btn-ghost !px-3 text-xs" disabled={uploading} onClick={() => fileInput.current?.click()}>{uploading ? "Uploading…" : "Upload (100 MiB)"}</button>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
       </div>
 
@@ -203,11 +202,11 @@ export function FileManager({
       </div>
 
       {/* editor */}
-      <Modal open={editor !== null} title={`Edit: ${editor?.path ?? ""}`} onClose={() => editor?.dirty && !confirm("Discard unsaved changes?") ? undefined : setEditor(null)}>
+      <Modal wide open={editor !== null} title={`Edit: ${editor?.path ?? ""}`} onClose={() => editor?.dirty && !confirm("Discard unsaved changes?") ? undefined : setEditor(null)}>
         {editor ? (
-          <div className="space-y-3">
+          <div className="flex h-full min-h-0 flex-col gap-3">
             <textarea
-              className="input h-80 font-mono text-xs"
+              className="input min-h-0 flex-1 resize-none font-mono text-sm leading-6"
               value={editor.content}
               onChange={(e) => setEditor({ ...editor, content: e.target.value, dirty: true })}
               spellCheck={false}

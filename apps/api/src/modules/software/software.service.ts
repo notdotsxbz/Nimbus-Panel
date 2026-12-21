@@ -604,7 +604,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     }
     const versionProbe = typeof software.installationConfig?.versionProbe === "string" ? software.installationConfig.versionProbe : "";
     const beforeStatus = service.status;
-    const previousState = { dockerImage: service.dockerImage, software: service.software, softwareVersion: service.softwareVersion, containerId: service.containerId };
+    const previousState = { dockerImage: service.dockerImage, software: service.software, softwareVersion: service.softwareVersion, containerId: service.containerId, envVars: service.envVars, versionProbe: service.versionProbe, expectedVersion: service.expectedVersion };
     let agentNode: any;
     let agentUpgrade: any;
     let serviceStateSaved = false;
@@ -633,6 +633,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       if (agentUpgrade.status !== "online" || !agentUpgrade.running || agentUpgrade.installedImage !== dockerImage || !agentUpgrade.containerId || !agentUpgrade.previousContainerName || (versionProbe !== "" && agentUpgrade.versionVerified !== true) || (Object.keys(resolvedEnvironment).length > 0 && agentUpgrade.environmentVerified !== true)) throw new BadRequestException("Node Agent did not verify the requested application version, replacement container, and rollback state");
       service.dockerImage = dockerImage; service.software = software.identifier; service.softwareVersion = version.version;
       service.containerId = agentUpgrade.containerId; service.status = "online";
+      service.envVars = new Map(Object.entries(resolvedEnvironment));
+      service.versionProbe = versionProbe; service.expectedVersion = versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion;
       service.activity.push({ at: new Date(), action: "software.upgrade", ok: true, detail: software.identifier + "@" + version.version });
       await service.save(); serviceStateSaved = true;
       operation.status = "completed"; operation.progress = 100;
@@ -659,6 +661,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       if (rollbackSucceeded || !serviceStateSaved) {
         service.dockerImage = previousState.dockerImage; service.software = previousState.software;
         service.softwareVersion = previousState.softwareVersion; service.containerId = previousState.containerId;
+        service.envVars = previousState.envVars; service.versionProbe = previousState.versionProbe; service.expectedVersion = previousState.expectedVersion;
       }
       const rollbackNeedsAttention = (!!agentUpgrade && !rollbackSucceeded) || failureDetail.toLowerCase().includes("rollback needs administrator attention");
       service.status = rollbackNeedsAttention ? "error" : beforeStatus;
@@ -669,6 +672,41 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       throw error instanceof BadRequestException ? error : new BadRequestException(rollbackNeedsAttention ? "Upgrade failed and rollback could not be verified. The service was marked for administrator attention." : "Software upgrade failed. The previous confirmed software/version was retained.");
     }
   }
+  /** Owner opt-in for enabled, built-in Minecraft adapters. Never enables arbitrary images or disabled software. */
+  async enableOfficialMinecraftChoices(actor: AuthUser) {
+    const result = await this.catalog.updateMany({
+      enabled:true, category:"minecraft", identifier:{$in:["minecraft-vanilla","minecraft-paper","minecraft-purpur","minecraft-spigot","minecraft-folia","minecraft-fabric","minecraft-quilt"]},
+      "installationConfig.method":"docker-image-template",
+      "installationConfig.imageTemplate": /^itzg\/minecraft-server(?::|@|$)/,
+      "installationConfig.environment.VERSION":"{version}",
+    },{$set:{customerAvailable:true,autoPublish:true}});
+    await this.audit.log({actorId:actor.id,action:"software.minecraft.customer_choices",detail:"Enabled official Minecraft adapters"});
+    return {matched:result.matchedCount,changed:result.modifiedCount};
+  }
+
+  /** Resolve an exact official Java server version without guessing runtime or image tags. */
+  async resolveMinecraftVersion(softwareId: string, versionName: string, actor: AuthUser, serviceId?: string) {
+    const software = await this.getSoftware(softwareId);
+    if (!software.enabled || !software.serviceTypes.includes("minecraft")) throw new BadRequestException("Minecraft software unavailable");
+    if (serviceId) {
+      const service = await this.services.get(serviceId, actor);
+      if (service.type !== "minecraft" || !software.customerAvailable || !software.autoPublish) throw new BadRequestException("Ask your administrator to enable customer access and automatic publishing for this software");
+    }
+    const kind = ({ "minecraft-vanilla":"VANILLA", "minecraft-paper":"PAPER", "minecraft-purpur":"PURPUR", "minecraft-spigot":"SPIGOT", "minecraft-folia":"FOLIA", "minecraft-fabric":"FABRIC", "minecraft-quilt":"QUILT" } as Record<string,string>)[software.identifier];
+    const cfg = software.installationConfig;
+    const environment = cfg?.environment as Record<string,string> | undefined;
+    if (!kind || cfg?.method !== "docker-image-template" || typeof cfg.imageTemplate !== "string" || !isMinecraftImage(cfg.imageTemplate) || environment?.TYPE !== kind || environment?.VERSION !== "{version}") throw new BadRequestException("No verified official Minecraft adapter");
+    if (typeof versionName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(versionName)) throw new BadRequestException("Enter an exact Minecraft version");
+    const existing = await this.versions.findOne({softwareId:software._id,version:versionName});
+    if (existing && (existing.deprecated || existing.compatible === false || existing.publicationStatus === "disabled")) throw new BadRequestException("This version is disabled or incompatible");
+    await minecraftRuntime(versionName,kind);
+    const row = await this.versions.findOneAndUpdate({softwareId:software._id,version:versionName,publicationStatus:{$ne:"disabled"},deprecated:{$ne:true},compatible:{$ne:false}},
+      {$set:{publicationStatus:"published"},$setOnInsert:{sourceId:versionName,sourceUrl:software.officialWebsite??"https://www.minecraft.net/",importedAt:new Date(),compatible:true}},
+      {upsert:true,new:true,setDefaultsOnInsert:true});
+    await this.audit.log({actorId:actor.id,action:"software.version.verified",targetId:softwareId,detail:versionName});
+    return row;
+  }
+
   async customerOptions(serviceId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, options: [] };
@@ -680,7 +718,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
           id: software._id, name: software.name, identifier: software.identifier, description: software.description,
           category: software.category, officialWebsite: software.officialWebsite, iconUrl: software.iconUrl,
           supportedOperatingSystems: software.supportedOperatingSystems, supportedArchitectures: software.supportedArchitectures,
-          requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion,
+          requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: software.autoPublish,
           installable: software.installationConfig?.method === "docker-image-template" && typeof software.installationConfig?.imageTemplate === "string" && (software.installationConfig.imageTemplate.includes("{version}") || Object.values((software.installationConfig.environment ?? {}) as Record<string, string>).some(value => typeof value === "string" && value.includes("{version}"))),
         },
         versions: await this.versions.find({ softwareId: software._id, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean(),
