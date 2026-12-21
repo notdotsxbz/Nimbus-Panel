@@ -57,6 +57,8 @@ export default function CustomerBackups() {
         <span className="text-xs text-muted">Local service archives and Google Drive backups, where configured.</span>
       </header>
 
+      <div role="note" className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm"><strong className="text-amber-300">Back up before your plan expires</strong><p className="mt-1">When a finite plan ends, its service is permanently deleted from Nimbus. Download your server backups to your device before expiry; panel backup access will no longer be available after deletion.</p></div>
+
       <GlassCard className="overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead>

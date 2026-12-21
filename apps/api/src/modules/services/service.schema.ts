@@ -21,6 +21,7 @@ export class Service {
   @Prop({ default: false }) deletionPending?: boolean;
   @Prop({ type: Date }) deletionRequestedAt?: Date;
   @Prop() deletionRequestedBy?: string;
+  @Prop({ enum: ["expiry", "manual"] }) deletionReason?: "expiry" | "manual";
   @Prop({ type: Date }) deletionNextAttemptAt?: Date;
   @Prop({ type: Date }) deletionLeaseUntil?: Date;
   @Prop({ default: 0 }) deletionAttempts?: number;
@@ -54,8 +55,7 @@ export class Service {
 export type ServiceDocument = HydratedDocument<Service>;
 export const ServiceSchema = SchemaFactory.createForClass(Service);
 ServiceSchema.index({ ownerId: 1, type: 1 });
-// NOTE: deliberately NOT a TTL index — expired services must be suspended and
-// kept for the admin (expireSweep), never silently deleted by MongoDB.
+// No TTL index: expiry must use the verified node deletion queue before releasing allocations.
 ServiceSchema.index({ expiresAt: 1 });
 ServiceSchema.index({ deletionPending: 1, deletionNextAttemptAt: 1, deletionLeaseUntil: 1 });
 

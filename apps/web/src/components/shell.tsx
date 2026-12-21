@@ -14,6 +14,38 @@ export interface NavSection {
   items: { href: string; label: string; icon: string }[];
 }
 
+// Resolve the most specific matching route so Dashboard is never highlighted
+// alongside a nested page, while service detail routes still select My Services.
+export function activeNavHref(pathname: string, sections: NavSection[]) {
+  return sections.flatMap(s => s.items).filter(i => pathname === i.href || pathname.startsWith(i.href + "/"))
+    .sort((a,b) => b.href.length - a.href.length)[0]?.href;
+}
+
+function NavIcon({href}:{href:string}) {
+  const key = href.split("/").pop() ?? "";
+  const paths: Record<string,string> = {
+    admin:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    dashboard:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    activity:"M3 12h4l3-7 4 14 3-7h4",
+    users:"M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 21v-2a4 4 0 0 0-3-4",
+    tickets:"M4 5h16v12H9l-5 4V5 M8 9h8 M8 13h5",
+    support:"M4 5h16v12H9l-5 4V5 M8 9h8 M8 13h5",
+    "virtual-machines":"M3 4h18v13H3z M8 21h8 M12 17v4",
+    nodes:"M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01 M8 17.5h.01 M12 6.5h5 M12 17.5h5",
+    network:"M3 7h17 M16 3l4 4-4 4 M21 17H4 M8 13l-4 4 4 4",
+    services:"M12 3 3 8l9 5 9-5-9-5z M3 8v9l9 5 9-5V8 M12 13v9",
+    software:"M8 6 3 12l5 6 M16 6l5 6-5 6 M14 4l-4 16",
+    domains:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M2 12h20 M12 2c5 5 5 15 0 20 M12 2c-5 5-5 15 0 20",
+    backups:"M4 5h16v15H4z M4 9h16 M12 11v6 M9 14l3 3 3-3",
+    appearance:"M12 3a9 9 0 0 0 0 18V3z M12 3a9 9 0 0 1 0 18",
+    "api-keys":"M15 3a6 6 0 0 0-5 9L3 19v2h3l2-2v-2h2l3-3a6 6 0 1 0 2-11z M17 7h.01",
+    settings:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
+    account:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a7 7 0 0 1 7-5h2a7 7 0 0 1 7 5v2",
+    metrics:"M3 20V4 M3 20h18 M7 15l4-5 4 3 6-8",
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[key] ?? paths.dashboard}/></svg>;
+}
+
 export function Shell({
   sections,
   children,
@@ -50,7 +82,7 @@ export function Shell({
         e.preventDefault();
         setPalette((p) => !p);
       }
-      if (e.key === "Escape") setPalette(false);
+      if (e.key === "Escape") { setPalette(false); setDrawer(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -80,51 +112,35 @@ export function Shell({
     router.replace("/login");
   };
 
+  const activeHref = activeNavHref(pathname, sections);
   const sidebar = (
-    <nav aria-label="Primary" className="flex h-full flex-col gap-6 overflow-y-auto p-5">
-      <Link href="/" className="px-2 text-lg font-semibold tracking-[0.3em]">
-        <BrandName />
-      </Link>
-      {sections.map((section) => (
-        <div key={section.title}>
-          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
-            {section.title}
-          </p>
-          <ul className="space-y-0.5">
-            {section.items.map((item) => {
-              const active = pathname === item.href || pathname.startsWith(item.href + "/");
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
-                      active ? "bg-white/10 font-medium text-white" : "text-neutral-400 hover:bg-white/5 hover:text-white"
-                    }`}
-                  >
-                    <span aria-hidden className="w-4 text-center text-xs opacity-70">{item.icon}</span>
-                    {item.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-      <div className="mt-auto space-y-2 px-2">
-        <button onClick={toggleLowBandwidth} className="text-xs text-muted hover:text-white">
-          Low Bandwidth Mode: {lowBandwidth ? "On" : "Off"}
-        </button>
-        {user ? (
-          <div className="glass-soft px-3 py-2 text-xs">
-            <p className="truncate font-medium">{user.username}</p>
-            <p className="truncate text-muted">{user.email}</p>
-            <p className="mt-0.5 uppercase tracking-wider text-muted">{user.role}</p>
+    <nav aria-label="Primary" className="nimbus-nav">
+      <div className="nimbus-nav-brand">
+        <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-[0.22em]"><BrandName /></Link>
+        <button className="btn-ghost !px-2 lg:hidden" onClick={()=>setDrawer(false)} aria-label="Close navigation">×</button>
+      </div>
+      <div className="nimbus-nav-scroll">
+        {sections.map(section => (
+          <div key={section.title} className="nimbus-nav-section">
+            <p className="nimbus-nav-heading">{section.title}</p>
+            <ul className="space-y-1">
+              {section.items.map(item => {
+                const active = activeHref === item.href;
+                return <li key={item.href}><Link href={item.href} aria-current={active ? "page" : undefined}
+                  className="nimbus-nav-link" onClick={()=>setDrawer(false)}>
+                  <span className="nimbus-nav-icon"><NavIcon href={item.href}/></span>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {active && <span className="nimbus-nav-indicator" aria-hidden="true"/>}
+                </Link></li>;
+              })}
+            </ul>
           </div>
-        ) : null}
-        <button onClick={doLogout} className="btn-ghost w-full text-xs">
-          Sign out
-        </button>
+        ))}
+      </div>
+      <div className="nimbus-nav-footer">
+        {user && <Link href="/account" className="nimbus-nav-profile"><span className="nimbus-nav-avatar">{user.username.slice(0,2).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{user.username}</span><span className="block truncate text-xs opacity-65">{user.role}</span></span><span aria-hidden="true">›</span></Link>}
+        <button onClick={toggleLowBandwidth} className="nimbus-nav-mode"><span>Low bandwidth</span><span className="nimbus-nav-toggle" data-on={lowBandwidth} aria-hidden="true"/><span className="sr-only">{lowBandwidth ? "On" : "Off"}</span></button>
+        <button onClick={doLogout} className="btn-ghost w-full text-xs">Sign out</button>
       </div>
     </nav>
   );
@@ -132,7 +148,7 @@ export function Shell({
   return (
     <div className="min-h-dvh">
       {/* Desktop sidebar */}
-      <aside className="glass fixed inset-y-0 left-0 z-30 hidden w-64 rounded-none border-y-0 border-l-0 lg:block">
+      <aside className="nimbus-sidebar fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
         {sidebar}
       </aside>
 
@@ -140,7 +156,7 @@ export function Shell({
       {drawer ? (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setDrawer(false)} />
-          <aside className="glass-raised absolute inset-y-0 left-0 w-72 animate-rise rounded-none">{sidebar}</aside>
+          <aside className="nimbus-sidebar nimbus-drawer absolute inset-y-0 left-0 w-72 max-w-[90vw]">{sidebar}</aside>
         </div>
       ) : null}
 
@@ -274,7 +290,7 @@ function CommandPalette({ sections, onClose }: { sections: NavSection[]; onClose
                   }}
                   className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-left text-sm hover:bg-white/10"
                 >
-                  <span aria-hidden className="opacity-60">{item.icon}</span>
+                  <span className="nimbus-nav-icon"><NavIcon href={item.href}/></span>
                   {item.label}
                 </button>
               </li>

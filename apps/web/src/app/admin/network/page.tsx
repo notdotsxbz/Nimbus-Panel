@@ -72,6 +72,16 @@ export default function AdminNetwork() {
       </header>
 
       <GlassCard className="p-5">
+        <details className="mb-4 rounded-xl border border-white/10 p-3 text-sm">
+          <summary className="cursor-pointer font-medium">How to set up Minecraft allocations</summary>
+          <ol className="mt-3 list-decimal space-y-2 pl-5 text-muted">
+            <li>Choose the compute node that will run the game server and use its current public IPv4 address (not its private agent address).</li>
+            <li>Choose one unused TCP port, such as 4001. Create one allocation per Java server. For a public game server, permit that game port in the node's cloud security group and host firewall. Keep agent port 7443 private to the panel.</li>
+            <li>Optional: add a DNS-only A record pointing a hostname to the compute node's public IP, then enter that hostname here. Leave the hostname blank to show the raw IP.</li>
+            <li>Click Allocate before assigning the Minecraft service on the same node. New supported Java Minecraft installations automatically lease a free TCP allocation. Check the server Overview for its address and port.</li>
+          </ol>
+          <p className="mt-3 text-xs text-muted">Creating an allocation does not create DNS records or firewall rules. Already installed servers may need a planned reinstall or migration to publish a new port; download a backup first.</p>
+        </details>
         <form onSubmit={allocate} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="col-span-2 sm:col-span-1">
             <label className="label" htmlFor="a-node">Node</label>
