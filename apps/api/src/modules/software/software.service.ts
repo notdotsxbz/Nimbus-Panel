@@ -523,7 +523,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async createServiceFromCatalog(input: Omit<CreateServiceDto, "dockerImage" | "software" | "softwareVersion" | "versionProbe" | "expectedVersion"> & { softwareId: string; versionId: string }, actor: AuthUser) {
+  async createServiceFromCatalog(input: Omit<CreateServiceDto, "dockerImage" | "software" | "softwareVersion" | "versionProbe" | "expectedVersion"> & { softwareId: string; versionId: string; backgroundInstall?: boolean }, actor: AuthUser) {
     const serviceType = String(input.type ?? "").toLowerCase();
     if (["vps", "vds"].includes(serviceType)) throw new BadRequestException("VPS/VDS OS provisioning requires the unavailable KVM/libvirt provider");
     if (!Types.ObjectId.isValid(input.softwareId) || !Types.ObjectId.isValid(input.versionId)) throw new BadRequestException("Choose a valid catalog software and version");
@@ -552,7 +552,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const versionProbe = typeof config.versionProbe === "string" ? config.versionProbe : "";
     if (hasEnvironmentVersion && !hasImageVersion && !versionProbe) throw new BadRequestException("This installer requires a version verification probe");
     const startedAt = new Date();
-    const result = await this.services.create({ ...input, dockerImage, envVars: resolvedEnvironment, software: software.identifier, softwareVersion: version.version, versionProbe, expectedVersion: versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion }, actor);
+    const { backgroundInstall, ...serviceInput } = input;
+    const operation = backgroundInstall === true ? { id: new Types.ObjectId(), softwareId: software._id, versionId: version._id, requestedBy: new Types.ObjectId(actor.id) } : undefined;
+    const result = await this.services.create({ ...serviceInput, dockerImage, envVars: resolvedEnvironment, software: software.identifier, softwareVersion: version.version, versionProbe, expectedVersion: versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion }, actor, operation);
+    if (operation) return result; // The durable job writes the final operation history.
     const completedAt = new Date();
     const installSucceeded = result.status === "online";
     await this.operations.create({
@@ -575,7 +578,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   async changeServiceSoftware(serviceId: string, softwareId: string, versionId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) throw new BadRequestException("VPS/VDS operating systems can only be changed by an authorized administrator through the OS management workflow");
-    if (service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
+    if (service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
     if (["installing", "updating", "starting", "stopping", "restarting"].includes(service.status)) throw new BadRequestException("Wait for the current service operation to finish first");
     if (!Types.ObjectId.isValid(softwareId) || !Types.ObjectId.isValid(versionId)) throw new BadRequestException("Invalid software or version");
     const [software, version] = await Promise.all([this.catalog.findById(softwareId), this.versions.findById(versionId)]);

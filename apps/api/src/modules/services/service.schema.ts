@@ -15,6 +15,9 @@ export class Service {
   @Prop({ type: Types.ObjectId, ref: "Node", required: true, index: true }) nodeId!: Types.ObjectId;
   @Prop() containerId?: string;
   @Prop({ default: false }) containerAbsentVerified?: boolean;
+  @Prop({ type: Date }) installationQueuedAt?: Date;
+  @Prop({ type: Date }) installationLeaseUntil?: Date;
+  @Prop({ type: Object }) installationOperation?: { id: Types.ObjectId; softwareId: Types.ObjectId; versionId: Types.ObjectId; requestedBy: Types.ObjectId };
   @Prop({ default: false }) deletionPending?: boolean;
   @Prop({ type: Date }) deletionRequestedAt?: Date;
   @Prop() deletionRequestedBy?: string;
@@ -55,3 +58,5 @@ ServiceSchema.index({ ownerId: 1, type: 1 });
 // kept for the admin (expireSweep), never silently deleted by MongoDB.
 ServiceSchema.index({ expiresAt: 1 });
 ServiceSchema.index({ deletionPending: 1, deletionNextAttemptAt: 1, deletionLeaseUntil: 1 });
+
+ServiceSchema.index({ installationQueuedAt: 1, installationLeaseUntil: 1, status: 1 });

@@ -135,3 +135,40 @@ test("service capacity excludes heartbeat-only nodes",async()=>{
   assert.deepEqual(capacity.map(n=>n.name),["good"]);
   assert.equal(capacity[0].healthy,true);
 });
+
+test("background catalog assignment persists a job without waiting for Docker", async()=>{
+  let created;
+  const model={create:async row=>{created={...row,_id:new Types.ObjectId(),activity:[]};return created;}};
+  const node={_id:new Types.ObjectId(),online:true,status:"active",lastHeartbeatAt:new Date(),ramTotalMb:8192,diskTotalGb:100};
+  const service=new ServicesService(model,{findById:async()=>({role:"customer"})},{get:async()=>node,agentCall:async()=>{throw Error("must not call agent before acknowledgement");}},{log:async()=>{}});
+  service.allocatedRam=async()=>0;service.allocatedDisk=async()=>0;
+  const job={id:new Types.ObjectId(),requestedBy:new Types.ObjectId(),softwareId:new Types.ObjectId(),versionId:new Types.ObjectId()};
+  const result=await service.create({name:"queued",type:"docker",ownerId:new Types.ObjectId().toString(),nodeId:node._id.toString(),ramMb:1024,diskGb:10,cpuPercent:100,dockerImage:"nginx:alpine"},actor,job);
+  assert.equal(result.status,"installing");
+  assert.ok(created.installationQueuedAt instanceof Date);
+  assert.deepEqual(created.installationOperation,job);
+});
+
+test("installation queue verifies agent result and persists history before clearing marker",async()=>{
+  const job={id:new Types.ObjectId(),requestedBy:new Types.ObjectId(),softwareId:new Types.ObjectId(),versionId:new Types.ObjectId()};
+  const row={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),status:"installing",subscriptionStatus:"active",type:"docker",dockerImage:"nginx:alpine",ramMb:1024,cpuPercent:100,diskGb:10,envVars:new Map(),activity:[],installationQueuedAt:new Date(),installationOperation:job,save:async()=>{}};
+  const writes=[];
+  const model={updateMany:async()=>{},findOne:async()=>null,findOneAndUpdate:async(_filter,update)=>{row.installationLeaseUntil=update.$set.installationLeaseUntil;return row;},updateOne:async(_guard,update)=>{writes.push(update);},db:{collection:()=>({updateOne:async(_guard,update)=>writes.push(update)})}};
+  const nodes={get:async()=>({online:true,status:"active",lastHeartbeatAt:new Date()}),checkAgent:async()=>({reachable:true}),agentCall:async()=>({status:"online",running:true,installedImage:"nginx:alpine",containerId:"container"})};
+  const service=new ServicesService(model,{},nodes,{log:async()=>{}});
+  await service.runInstallationQueue();
+  assert.equal(row.status,"online");
+  assert.equal(row.containerId,"container");
+  assert.equal(writes[0].$set.status,"completed");
+  assert.equal(writes[1].$unset.installationQueuedAt,"");
+});
+
+test("installation queue does not falsely report online on unreachable agent",async()=>{
+  const row={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),status:"installing",subscriptionStatus:"active",activity:[],installationQueuedAt:new Date(),save:async()=>{}};
+  const model={updateMany:async()=>{},findOne:async()=>null,findOneAndUpdate:async()=>row,updateOne:async()=>{}};
+  const nodes={get:async()=>({online:true,status:"active",lastHeartbeatAt:new Date()}),checkAgent:async()=>({reachable:false,note:"Agent is unreachable"}),agentCall:async()=>{throw Error("must not install");}};
+  const service=new ServicesService(model,{},nodes,{log:async()=>{}});
+  await service.runInstallationQueue();
+  assert.equal(row.status,"error");
+  assert.equal(row.activity.at(-1).detail,"Agent is unreachable");
+});

@@ -59,8 +59,8 @@ export class ServicesController {
 
   @Post(":id/retry-install")
   @Roles("owner", "admin")
-  retryInstall(@Param("id") id: string, @CurrentUser() actor: AuthUser) {
-    return this.services.retryInstall(id, actor);
+  retryInstall(@Param("id") id: string, @CurrentUser() actor: AuthUser, @Body() dto?: { backgroundInstall?: boolean }) {
+    return this.services.retryInstall(id, actor, dto?.backgroundInstall === true);
   }
 
   @Delete(":id")

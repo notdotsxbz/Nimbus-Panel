@@ -66,6 +66,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private sweeping = false;
   private deletionTimer?: ReturnType<typeof setInterval>;
   private processingDeletion = false;
+  private installationTimer?: ReturnType<typeof setInterval>;
+  private processingInstallation = false;
 
   onModuleInit() {
     void this.runExpirySweep();
@@ -74,11 +76,15 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     this.deletionTimer = setInterval(() => { void this.runDeletionQueue(); }, 5_000);
     this.deletionTimer.unref?.();
     void this.runDeletionQueue();
+    this.installationTimer = setInterval(() => { void this.runInstallationQueue(); }, 5_000);
+    this.installationTimer.unref?.();
+    void this.runInstallationQueue();
   }
 
   onModuleDestroy() {
     if (this.expiryTimer) clearInterval(this.expiryTimer);
     if (this.deletionTimer) clearInterval(this.deletionTimer);
+    if (this.installationTimer) clearInterval(this.installationTimer);
   }
 
   private async runExpirySweep() {
@@ -113,7 +119,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return service;
   }
 
-  async create(dto: CreateServiceDto, actor: AuthUser) {
+  async create(dto: CreateServiceDto, actor: AuthUser, operation?: Service["installationOperation"]) {
     if (dto.ramMb <= 0 || dto.diskGb <= 0) throw new BadRequestException("Invalid resource limits");
     if (dto.expiresAt !== undefined && (!Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())) throw new BadRequestException("Expiry must be a future date");
     if (["vps", "vds"].includes(String(dto.type ?? "").toLowerCase())) throw new BadRequestException("VPS/VDS provisioning is unavailable until a KVM/libvirt provider and virtualization Node Agent are installed and verified. This endpoint provisions Docker workloads only.");
@@ -150,8 +156,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       startupCommand: dto.startupCommand ?? [],
       status: "installing" as ServiceStatus,
       subscriptionStatus: "active",
+      ...(operation ? { installationQueuedAt: new Date(), installationOperation: operation } : {}),
     });
-    await this.installExisting(service, node, dto.versionProbe ?? "", dto.expectedVersion ?? "");
+    if (!operation) await this.installExisting(service, node, dto.versionProbe ?? "", dto.expectedVersion ?? "");
     await this.audit.log({
       actorId: actor.id,
       action: "services.create",
@@ -160,6 +167,71 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       sensitive: true,
     });
     return service;
+  }
+
+  /** Persisted install queue: browser disconnects do not cancel Docker work.
+   * Interrupted work is not replayed automatically because a container may exist. */
+  async runInstallationQueue() {
+    if (this.processingInstallation) return;
+    this.processingInstallation = true;
+    try {
+      const now = new Date();
+      // Recover an interrupted job conservatively; never claim container absence.
+      await this.services.updateMany({
+        status: "installing", installationQueuedAt: { $exists: true }, installationLeaseUntil: { $lte: now },
+      }, { $set: { status: "error", containerAbsentVerified: false }, $push: { activity: { at: now, action: "install", ok: false, detail: "Installation interrupted before confirmation; verify container state before retrying." } } });
+      const finished = await this.services.findOne({ installationQueuedAt: { $exists: true }, status: { $in: ["online", "error", "offline", "suspended"] } });
+      if (finished) await this.finishInstallationJob(finished);
+      const lease = new Date(Date.now() + 15 * 60_000);
+      const row = await this.services.findOneAndUpdate({
+        status: "installing", installationQueuedAt: { $exists: true }, installationLeaseUntil: null,
+        deletionPending: { $ne: true },
+      }, { $set: { installationLeaseUntil: lease } }, { new: true, sort: { installationQueuedAt: 1 } });
+      if (!row) return;
+      try {
+        if (row.subscriptionStatus !== "active" || (row.expiresAt && row.expiresAt <= now)) throw new BadRequestException("Service allocation has expired or is inactive.");
+        const node = await this.nodes.get(row.nodeId.toString());
+        if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - new Date(node.lastHeartbeatAt).getTime() > 60_000) throw new BadRequestException("Compute node is offline or in maintenance; reconnect and retry.");
+        const connection = await this.nodes.checkAgent(row.nodeId.toString());
+        if (!connection.reachable) throw new BadRequestException(connection.note);
+        await this.installExisting(row, node, row.versionProbe ?? "", row.expectedVersion ?? "");
+      } catch (error) {
+        row.status = "error";
+        row.activity.push({ at: new Date(), action: "install", ok: false, detail: installationFailure(error) });
+        await row.save();
+      }
+      await this.finishInstallationJob(row);
+    } catch {
+      console.error("Installation queue could not complete; persisted job retained for recovery.");
+    } finally { this.processingInstallation = false; }
+  }
+
+  private async finishInstallationJob(row: ServiceDocument) {
+    const job = row.installationOperation;
+    if (job) {
+      const success = row.status === "online" && !!row.containerId;
+      const completedAt = new Date();
+      const detail = [...(row.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail;
+      // Idempotent history write; a crash between this write and marker cleanup is safe.
+      await this.services.db.collection("software_operations").updateOne({ _id: job.id }, {
+        $setOnInsert: {
+          serviceId: row._id, requestedBy: job.requestedBy, softwareId: job.softwareId, versionId: job.versionId,
+          previousSoftware: "", previousVersion: "", requestedSoftware: row.software ?? "", requestedVersion: row.softwareVersion ?? "",
+          startedAt: row.installationLeaseUntil ? new Date(row.installationLeaseUntil.getTime() - 15 * 60_000) : row.installationQueuedAt,
+          createdAt: row.installationQueuedAt,
+        },
+        $set: {
+          status: success ? "completed" : "failed", progress: success ? 100 : 0,
+          error: success ? "" : detail ?? "Initial installation did not complete; service status: " + row.status,
+          warning: row.versionProbe ? "" : "Container/image verified without an application-specific version probe",
+          verification: { containerId: row.containerId ?? "", installedImage: row.dockerImage, containerRunning: success, versionProbe: row.versionProbe || null, versionVerified: row.versionProbe ? success : null },
+          completedAt, updatedAt: completedAt,
+        },
+      }, { upsert: true });
+    }
+    await this.services.updateOne({ _id: row._id, installationQueuedAt: row.installationQueuedAt, status: row.status }, {
+      $unset: { installationQueuedAt: "", installationLeaseUntil: "", installationOperation: "" },
+    });
   }
 
   /** Atomically lease a free Java TCP allocation. Keep the lease on failure for safe retries. */
@@ -239,10 +311,10 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Retry only failed first installations; never overwrite a confirmed workload. */
-  async retryInstall(id: string, actor: AuthUser) {
+  async retryInstall(id: string, actor: AuthUser, background = false) {
     if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can retry installation");
     const service = await this.get(id, actor);
-    if (service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
+    if (service.installationQueuedAt || service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
     const node = await this.nodes.get(service.nodeId.toString());
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
     const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
@@ -259,9 +331,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (presence?.absent !== true) throw new BadRequestException("Cannot verify the failed service has no container. Update the node agent or delete the service safely before retrying.");
     const [ram,disk] = await Promise.all([this.allocatedRam(service.nodeId.toString(), id),this.allocatedDisk(service.nodeId.toString(), id)]);
     if (ram + service.ramMb > node.ramTotalMb || disk + service.diskGb > node.diskTotalGb) throw new BadRequestException("Insufficient node RAM or disk capacity to retry installation");
-    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active", deletionPending: { $ne: true } }, { $set: { status: "installing", containerAbsentVerified: false, dockerImage: runtimeImage, envVars: environment, versionProbe, expectedVersion } }, { new: true });
+    const locked = await this.services.findOneAndUpdate({ _id: service._id, status: "error", containerId: null, subscriptionStatus: "active", deletionPending: { $ne: true }, installationQueuedAt: null }, { $set: { status: "installing", containerAbsentVerified: false, dockerImage: runtimeImage, envVars: environment, versionProbe, expectedVersion, ...(background ? { installationQueuedAt: new Date() } : {}) } }, { new: true });
     if (!locked) throw new BadRequestException("Service state changed; refresh before retrying");
-    await this.installExisting(locked, node, versionProbe, expectedVersion);
+    if (!background) await this.installExisting(locked, node, versionProbe, expectedVersion);
     await this.audit.log({ actorId: actor.id, action: "services.retryInstall", targetType: "service", targetId: id, sensitive: true });
     return locked;
   }
@@ -269,6 +341,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   /** Start / stop / restart / reinstall with state validation and real node confirmation. */
   async power(id: string, action: PowerAction, actor: AuthUser) {
     const service = await this.get(id, actor);
+    if (service.installationQueuedAt) throw new BadRequestException("Service installation is pending");
     if (service.expiresAt && service.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException("Service allocation has expired");
     }
@@ -343,7 +416,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async suspend(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
-    if (service.deletionPending || ["installing","updating","starting","stopping","restarting"].includes(service.status)) throw new BadRequestException("Service operation or deletion pending");
+    if (service.installationQueuedAt || service.deletionPending || ["installing","updating","starting","stopping","restarting"].includes(service.status)) throw new BadRequestException("Service operation or deletion pending");
     if (service.subscriptionStatus === "suspended") return service;
     if (service.subscriptionStatus === "expired") throw new BadRequestException("Extend the expiry before suspending or restoring the service");
     // Do not claim suspension until the node confirms the container stopped.
@@ -378,7 +451,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!service) return { deleted: true, dataRetained: true };
     const now = new Date();
     const busy: ServiceStatus[] = ["installing", "updating", "starting", "stopping", "restarting"];
-    if (busy.includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
+    if (service.installationQueuedAt || busy.includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
     // A duplicate click must not reset an active lease or its retry counter.
     const locked = await this.services.findOneAndUpdate({
       _id: service._id, status: { $nin: busy },
@@ -480,7 +553,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (actor.role !== "owner") throw new ForbiddenException("Only the owner can remove orphaned records");
     if (confirmedId !== id || verifiedAbsent !== true) throw new BadRequestException("Verify the container is absent on the host and confirm the exact service ID");
     const service = await this.get(id, actor);
-    if (!["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
+    if (service.installationQueuedAt || !["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
     const node = await this.nodes.get(service.nodeId.toString()).catch(error => { if (error instanceof NotFoundException) return null; throw error; });
     if (node && node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
     const recoveryLease = new Date(Date.now() + 180_000);
@@ -503,7 +576,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** Stop expired workloads before marking them expired; retry transient node failures. */
   async expireSweep(): Promise<number> {
-    const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active", deletionPending:{$ne:true},status:{$nin:["installing","updating","starting","stopping","restarting"]} }).limit(100);
+    const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active", installationQueuedAt:null, deletionPending:{$ne:true},status:{$nin:["installing","updating","starting","stopping","restarting"]} }).limit(100);
     let stopped = 0;
     for (const service of expired) {
       try {
