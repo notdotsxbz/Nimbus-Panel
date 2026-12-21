@@ -225,8 +225,7 @@ func uploadBinary(base, target string, reader io.Reader, size int64) error {
 // ── Console: logs + command execution ────────────────────────────────
 // GET /logs/<serviceId>?tail=300 → recent container output (polled).
 // POST /exec/<serviceId> {"command":"…"} → non-interactive execution inside
-// the customer's own container. Minecraft services pipe the command into the
-// server process console (works with containers that keep stdin open on PID1);
+// the customer's own container. Minecraft services use the image's RCON client;
 // everything else runs a plain sh -c. Neither exposes the host shell.
 
 func handleLogs(s *AgentServer) http.HandlerFunc {
@@ -282,9 +281,7 @@ func handleExec(s *AgentServer) http.HandlerFunc {
 		var out string
 		var err error
 		if req.Minecraft {
-			// Pipe the command into the server process console (PID1 stdin) —
-			// works with containers that keep stdin open; command travels via
-			// env var so no host-side quoting/interpretation happens.
+			// Use the Minecraft image RCON client (no host shell interpretation).
 			out, err = dockerWithTimeout(12*time.Second, "exec", container, "rcon-cli", req.Command)
 		} else {
 			out, err = docker("exec", container, "sh", "-c", req.Command)

@@ -74,3 +74,13 @@ test("unavailable detail provides a retry and return link", () => {
   assert.match(html, /Retry/);
   assert.match(html, /href="\/dashboard\/services"/);
 });
+
+test("private backup downloads and dashboard navigation bypass the service worker cache",()=>{
+ const handlers={};
+ const self={location:{origin:"https://panel.example"},addEventListener:(name,fn)=>{handlers[name]=fn}};
+ const source=readFileSync(new URL("../apps/web/public/sw.js",import.meta.url),"utf8");
+ new Function("self",source)(self);
+ for(const path of ["/api/v1/backups/abc/download","/dashboard/services/abc"]){
+   handlers.fetch({request:{method:"GET",url:self.location.origin+path,mode:"navigate"},respondWith:()=>assert.fail("private content intercepted")});
+ }
+});

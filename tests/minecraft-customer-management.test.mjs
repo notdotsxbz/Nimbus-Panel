@@ -28,3 +28,9 @@ test("download checks backup service ownership before streaming",async()=>{
  const service=new BackupsService(backups,nodes,{get:async()=>{throw Error("denied")}},{},{});
  await assert.rejects(service.download("6b28fee8670d33e45ff9aec4",{id:"other",role:"customer"}),/denied/);
 });
+
+test("Minecraft console surfaces node command failures instead of reporting success",async()=>{
+ const controller=new ConsoleFilesController({get:async()=>({_id:"service",nodeId:"node",type:"minecraft"})},{get:async()=>({}),agentCall:async()=>({error:true,lines:["RCON unavailable"]})},{log:async()=>assert.fail("failed command marked successful")});
+ await assert.rejects(controller.exec("service",{id:"owner"},{command:"list"}),/RCON unavailable/);
+ await assert.rejects(controller.exec("service",{id:"owner"},{command:"list\nstop"}),/Command must be/);
+});

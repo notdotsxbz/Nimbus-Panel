@@ -1,7 +1,7 @@
 /* NIMBUS service worker — app shell only.
  * NEVER caches API responses, tokens or private service data.
  * The panel must never claim service operations work while offline. */
-const SHELL = "nimbus-shell-v1";
+const SHELL = "nimbus-shell-v2";
 const SHELL_ASSETS = ["/", "/login", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -21,13 +21,13 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Network-first for everything; cache only same-origin GET navigations.
-  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Cache only explicitly public shell assets. Private API downloads and dashboard pages bypass the cache.
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.search || !SHELL_ASSETS.includes(url.pathname)) return;
 
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        if (event.request.mode === "navigate") {
+        if (res.ok && res.type === "basic" && !res.redirected) {
           const copy = res.clone();
           caches.open(SHELL).then((cache) => cache.put(event.request, copy));
         }
@@ -45,3 +45,4 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+

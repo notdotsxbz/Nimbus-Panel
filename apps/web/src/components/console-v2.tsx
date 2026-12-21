@@ -6,7 +6,7 @@ import { GlassCard } from "@/components/glass";
 
 /** Universal service console — live logs (polled through the authenticated
  *  panel API, relayed to the node agent) + command execution. Works for every
- *  service type; Minecraft commands are piped into the server console. */
+ *  service type; Minecraft commands use the image’s RCON client. */
 export function ConsoleV2({
   serviceId,
   type,
