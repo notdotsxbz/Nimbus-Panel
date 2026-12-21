@@ -26,13 +26,13 @@ export default function AdminDashboard() {
       try {
         const [services, nodesRaw, capacity] = await Promise.all([
           api.get<DashboardData["services"]>("/services/stats"),
-          api.get<{ items?: { online: boolean; ramTotalMb: number }[] } | { online: boolean; ramTotalMb: number }[]>("/nodes"),
+          api.get<{ items?: { connection?: { status: string }; ramTotalMb: number }[] } | { connection?: { status: string }; ramTotalMb: number }[]>("/nodes"),
           api.get<{ ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number }[]>("/nodes/capacity"),
         ]);
         const usersRes = await api.get<{ total: number }>("/users");
         // /nodes returns a plain array; tolerate both shapes defensively
         const nodeList = Array.isArray(nodesRaw) ? nodesRaw : nodesRaw.items ?? [];
-        const online = nodeList.filter((n) => n.online).length;
+        const online = nodeList.filter((n) => n.connection?.status === "online").length;
         if (!alive) return;
         setError(null);
         setData({
@@ -79,8 +79,8 @@ export default function AdminDashboard() {
         <Stat label="Active" value={data?.services.active ?? "—"} />
         <Stat label="Expired" value={data?.services.expired ?? "—"} />
         <Stat label="Suspended" value={data?.services.suspended ?? "—"} />
-        <Stat label="Nodes Online" value={data?.nodes.online ?? "—"} />
-        <Stat label="Nodes Offline" value={data?.nodes.offline ?? "—"} />
+        <Stat label="Verified Online" value={data?.nodes.online ?? "—"} hint="Fresh heartbeat + authenticated agent" />
+        <Stat label="Nodes Not Ready" value={data?.nodes.offline ?? "—"} hint="Offline, unreachable, enrolling or maintenance" />
         <Stat
           label="Total RAM"
           value={data ? `${(data.nodes.ramTotalMb / 1024).toFixed(1)} GB` : "—"}

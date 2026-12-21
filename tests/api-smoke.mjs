@@ -317,6 +317,7 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   
   const health = await call(`/nodes/${n2id}/refresh-health`, { method: "POST", token: ownerToken });
   check("refresh health returns staleness info", (health.status === 200 || health.status === 201) && typeof health.body?.heartbeatAgeSeconds !== "undefined");
+  check("fresh heartbeat with unreachable endpoint is not verified online", health.body?.connection?.heartbeatFresh === true && health.body?.connection?.status === "degraded" && health.body?.connection?.agentReachable === false);
 
   // workload blocking: assign the service to a different active customer so the custToken checks below genuinely test cross-customer access.
   const serviceOwner = await call("/users", { method: "POST", token: ownerToken, body: { email: `service-owner-${suffix}@example.com`, username: `svcowner${suffix}`, password: "smokepass123", role: "customer" } });

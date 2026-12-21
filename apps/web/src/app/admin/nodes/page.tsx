@@ -1,8 +1,22 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
+
+interface ConnectionInfo {
+  status: "online" | "degraded" | "offline" | "enrolling" | "maintenance";
+  heartbeatFresh: boolean;
+  agentReachable: boolean | null;
+  checkedAt: string | null;
+  note: string;
+}
+
+function NodeConnection({ connection }: { connection?: ConnectionInfo }) {
+  const labels = { online: "Verified online", degraded: "Command connection failed", offline: "Heartbeat offline", enrolling: "Awaiting enrollment", maintenance: "Maintenance" };
+  const colors = { online: "text-green-400", degraded: "text-red-400", offline: "text-red-400", enrolling: "text-amber-300", maintenance: "text-amber-300" };
+  return <span className={`text-xs font-medium ${connection ? colors[connection.status] : "text-muted"}`}>{connection ? labels[connection.status] : "Not verified"}</span>;
+}
 
 interface NodeRow {
   _id: string;
@@ -15,6 +29,7 @@ interface NodeRow {
   location?: string;
   os?: string;
   online: boolean;
+  connection?: ConnectionInfo;
   status: string;
   maintenanceMode: boolean;
   cpuCores: number;
@@ -52,6 +67,7 @@ interface AllocationRow {
 interface HealthInfo {
   online: boolean;
   heartbeatAgeSeconds: number | null;
+  connection?: ConnectionInfo;
   note: string;
   lastHeartbeat?: NodeRow["lastHeartbeat"];
 }
@@ -61,6 +77,7 @@ const GB = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 export default function AdminNodes() {
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [nodesLoadError, setNodesLoadError] = useState(false);
+  const loadSequence = useRef(0);
   const [open, setOpen] = useState(false);
   const [provider, setProvider] = useState<"aws" | "vps">("vps");
   const [enroll, setEnroll] = useState<{ name: string; token: string; forceReenroll?: boolean } | null>(null);
@@ -68,7 +85,6 @@ export default function AdminNodes() {
   const [workloads, setWorkloads] = useState<WorkloadRow[] | null>(null);
   const [allocs, setAllocs] = useState<AllocationRow[] | null>(null);
   const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [agentCheck, setAgentCheck] = useState<{ nodeId: string; reachable: boolean; note: string } | null>(null);
   const [checkingAgent, setCheckingAgent] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -86,11 +102,16 @@ export default function AdminNodes() {
   }, []);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     try {
       const res = await api.get<{ items?: NodeRow[] } | NodeRow[]>("/nodes");
-      setNodes(Array.isArray(res) ? res : res.items ?? []);
+      if (sequence !== loadSequence.current) return;
+      const rows = Array.isArray(res) ? res : res.items ?? [];
+      setNodes(rows);
+      setDetail(previous => previous ? rows.find(n => n._id === previous._id) ?? null : null);
       setNodesLoadError(false);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       setNodesLoadError(true);
       show(err instanceof Error ? err.message : "Failed to load nodes", "err");
     }
@@ -98,14 +119,15 @@ export default function AdminNodes() {
 
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(), 30_000);
-    return () => clearInterval(t);
+    const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 30_000);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(t); window.removeEventListener("focus", onFocus); };
   }, [load]);
 
   const openDetails = async (n: NodeRow) => {
     setDetail(n);
     setHealth(null);
-    setAgentCheck(null);
     setWorkloads(null);
     setAllocs(null);
     try {
@@ -129,10 +151,10 @@ export default function AdminNodes() {
   const checkAgent = async () => {
     if (!detail || checkingAgent) return;
     setCheckingAgent(true);
-    setAgentCheck(null);
     try {
       const result = await api.post<{ reachable: boolean; note: string }>(`/nodes/${detail._id}/check-agent`);
-      setAgentCheck({ ...result, nodeId: detail._id });
+      show(result.note, result.reachable ? "ok" : "err");
+      void load();
     } catch (err) {
       show(err instanceof Error ? err.message : "Agent connection check failed", "err");
     } finally {
@@ -251,8 +273,10 @@ export default function AdminNodes() {
         ramTotalMb: Number(f.get("ramTotalMb")),
         diskTotalGb: Number(f.get("diskTotalGb")),
       });
+      ++loadSequence.current;
       setDetail(updated);
-      setAgentCheck(null);
+      setNodes(rows => rows.map(n => n._id === updated._id ? updated : n));
+      setHealth(null);
       setEditOpen(false);
       show("Node updated", "ok");
       void load();
@@ -284,7 +308,7 @@ export default function AdminNodes() {
                 <p className="font-semibold">{n.name}</p>
                 <p className="tnum mt-0.5 text-xs text-muted">{n.ip} · {n.location ?? "unknown"}</p>
               </div>
-              <StatusBadge status={n.online ? "online" : "offline"} />
+              <NodeConnection connection={nodesLoadError ? undefined : n.connection} />
             </div>
             <dl className="tnum mt-4 grid grid-cols-3 gap-2 text-center text-xs">
               <div className="glass-soft py-2"><dt className="text-muted">CPU</dt><dd className="font-medium">{n.cpuCores} cores</dd></div>
@@ -294,6 +318,8 @@ export default function AdminNodes() {
             <p className="mt-3 text-[11px] text-muted">
               Last heartbeat: {n.lastHeartbeatAt ? new Date(n.lastHeartbeatAt).toLocaleString() : "never"}
             </p>
+            <p className="mt-1 text-xs text-muted break-all">Agent endpoint: {n.agentUrl ?? "Not configured"}</p>
+            <p className="mt-1 text-xs text-muted">Command check: {nodesLoadError ? "Unavailable" : n.connection?.checkedAt ? new Date(n.connection.checkedAt).toLocaleTimeString() : "Not verified"}{n.connection?.agentReachable === true && !nodesLoadError ? " · authenticated" : ""}</p>
             <div className="mt-4 flex gap-2">
               <button className="btn-ghost flex-1 text-xs" onClick={() => void openDetails(n)}>Details</button>
               <button className="btn-ghost flex-1 text-xs" onClick={() => void toggleMaintenance(n)}>
@@ -313,7 +339,7 @@ export default function AdminNodes() {
       {/* Add node */}
       <Modal open={open} title="Add Node" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="grid grid-cols-2 gap-4">
-          <p className="col-span-2 text-xs text-muted">1. Enter your VPS details below. 2. Copy the generated installation command. 3. Run it on your compute VPS and check that its heartbeat becomes online.</p>
+          <p className="col-span-2 text-xs text-muted">1. Enter your VPS details below. 2. Copy the generated installation command. 3. Run it on your compute VPS and check that both its heartbeat and command connection are verified.</p>
           <div className="col-span-2"><label className="label">Server provider</label><select className="input" value={provider} onChange={e => setProvider(e.target.value === "aws" ? "aws" : "vps")}><option value="vps">Normal VPS / dedicated server</option><option value="aws">AWS EC2</option></select><p className="mt-2 text-xs text-muted">{provider === "aws" ? "Use an existing Ubuntu or Debian EC2 instance. Enter its reachable IPv4 address. In its security group allow TCP 7443 from the panel server only, plus the required customer service ports. Connect using EC2 Instance Connect or your configured SSH access, then run the generated enrollment command. No AWS access keys are needed." : "Use an existing Ubuntu or Debian VPS. Allow TCP 7443 from the panel server and required customer service ports in the provider firewall. Connect over SSH and run the generated enrollment command."}</p></div>
           <div className="col-span-2"><label className="label" htmlFor="n-name">Node name</label><input id="n-name" name="name" required className="input" placeholder="minecraft-1" /></div>
           <div><label className="label" htmlFor="n-ip">Public / allocation IP</label><input id="n-ip" name="ip" required className="input" placeholder="103.45.67.89" autoComplete="off" /></div>
@@ -353,7 +379,7 @@ export default function AdminNodes() {
               <div className="glass-soft p-2.5"><dt className="text-muted">OS</dt><dd>{detail.os ?? "—"}</dd></div>
               <div className="glass-soft p-2.5"><dt className="text-muted">Location</dt><dd>{detail.location ?? "—"}</dd></div>
               <div className="glass-soft p-2.5"><dt className="text-muted">Capacity</dt><dd>{detail.cpuCores} cores · {GB(detail.ramTotalMb)} · {detail.diskTotalGb} GB</dd></div>
-              <div className="glass-soft p-2.5"><dt className="text-muted">Status</dt><dd><StatusBadge status={detail.online ? "online" : "offline"} /> {detail.maintenanceMode ? "· maintenance" : ""}</dd></div>
+              <div className="glass-soft p-2.5"><dt className="text-muted">Status</dt><dd><NodeConnection connection={nodesLoadError ? undefined : detail.connection} /> {detail.maintenanceMode ? "· maintenance" : ""}</dd></div>
             </dl>
 
             <div className="glass-soft p-3 text-xs">
@@ -361,17 +387,16 @@ export default function AdminNodes() {
                 <span className="text-muted">Agent → panel heartbeat</span>
                 <button className="btn-ghost !px-2 !py-0.5 text-[10px]" onClick={() => void refreshHealth()}>Refresh</button>
               </div>
+              <p className="mt-1 text-muted">Latest heartbeat: {nodesLoadError ? "Refresh failed" : detail.lastHeartbeatAt ? new Date(detail.lastHeartbeatAt).toLocaleString() : "never"}</p>
               {health ? (
                 <>
                   <p className="mt-1">{health.note}</p>
                   <p className="tnum mt-1 text-muted">
-                    Heartbeat age: {health.heartbeatAgeSeconds ?? "—"}s
+                    At last manual refresh — heartbeat age: {health.heartbeatAgeSeconds ?? "—"}s
                     {health.lastHeartbeat ? ` · CPU ${health.lastHeartbeat.cpuPercent?.toFixed(1) ?? "—"}% · RAM ${GB((health.lastHeartbeat.ramUsedBytes ?? 0) / 1024)} · ${health.lastHeartbeat.containersRunning ?? 0} containers · agent ${health.lastHeartbeat.agentVersion ?? "—"}` : ""}
                   </p>
                 </>
-              ) : (
-                <p className="mt-1 text-muted">Last heartbeat: {detail.lastHeartbeatAt ? new Date(detail.lastHeartbeatAt).toLocaleString() : "never"}</p>
-              )}
+              ) : null}
             </div>
 
             <div className="glass-soft p-3 text-xs">
@@ -379,9 +404,10 @@ export default function AdminNodes() {
                 <span className="font-medium">Panel → agent connection</span>
                 {(role === "owner" || role === "admin") && <button className="btn-ghost text-xs" disabled={checkingAgent} onClick={() => void checkAgent()}>{checkingAgent ? "Testing…" : "Test agent connection"}</button>}
               </div>
+              <p className="mt-1 text-muted">This verifies the management endpoint only, not the public game address.</p>
               <p className="mt-1 font-mono break-all">{detail.agentUrl ?? `https://${detail.agentPrivateIp || detail.ip}:7443`}</p>
-              <p className="mt-1 text-muted">A heartbeat alone does not verify this connection.</p>
-              {agentCheck?.nodeId === detail._id && <p className={agentCheck.reachable ? "mt-2 text-green-400" : "mt-2 text-red-400"}>{agentCheck.note}</p>}
+              <p className="mt-1 text-muted">{nodesLoadError ? "Status refresh failed; connection not verified." : detail.connection?.note ?? "Connection not yet verified."}</p>
+              <p className="mt-1 text-muted">Last check: {detail.connection?.checkedAt && !nodesLoadError ? new Date(detail.connection.checkedAt).toLocaleString() : "Not verified"}</p>
             </div>
 
             <div className="glass-soft p-3 text-xs">
