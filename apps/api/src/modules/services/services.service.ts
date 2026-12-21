@@ -335,7 +335,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     let runtimeImage = service.dockerImage;
     const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
     if (versionProbe === "minecraft-log" && isMinecraftImage(runtimeImage)) {
-      runtimeImage = await minecraftRuntime(expectedVersion, environment.TYPE ?? "VANILLA");
+      runtimeImage = await minecraftRuntime(expectedVersion, environment.TYPE ?? "VANILLA", environment);
       applyMinecraftMemory(environment, service.ramMb);
     }
     const presence = await this.nodes.agentCall(node, `/services/${service._id}/presence`, undefined, "GET").catch(() => null);

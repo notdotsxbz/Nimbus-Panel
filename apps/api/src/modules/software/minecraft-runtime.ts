@@ -3,7 +3,42 @@ import axios from "axios";
 
 const options = { timeout: 15000, maxRedirects: 0, headers: { Accept: "application/json", "User-Agent": "NIMBUS-Software-Manager/1.0" } };
 const manifest = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const cache = new Map<string, { major: number; expires: number }>();
+type ResolvedRuntime = { major: number; expires: number; paperDownloadUrl?: string };
+const cache = new Map<string, ResolvedRuntime>();
+
+/** Use the exact project's official content-addressed JAR rather than letting an
+ * older image helper parse newer Minecraft version names. Never accept URLs from users. */
+export function selectPaperDownload(builds: unknown, kind: "PAPER" | "FOLIA", version: string): string {
+  const valid = Array.isArray(builds) ? builds.flatMap(build => {
+    const artifact = build?.downloads?.["server:default"];
+    if (!artifact || typeof artifact.url !== "string") return [];
+    try {
+      const url = new URL(artifact.url);
+      const match = /^\/v1\/objects\/([a-f0-9]{64})\/([A-Za-z0-9._-]+[.]jar)$/.exec(url.pathname);
+      if (url.protocol !== "https:" || url.hostname !== "fill-data.papermc.io" || url.port || url.username || url.password || url.search || url.hash || !match) return [];
+      // Scoped endpoint + expected artifact name means no fallback to another game version.
+      const prefix = kind.toLowerCase()+"-"+version+"-";
+      if (!match[2].startsWith(prefix) || !/^\d+[.]jar$/.test(match[2].slice(prefix.length)) || (artifact.name && artifact.name !== match[2])) return [];
+      if (artifact.checksums?.sha256 && artifact.checksums.sha256.toLowerCase() !== match[1]) return [];
+      return [{url:url.href, stable:build.channel === "STABLE", id:Number(build.id)||0}];
+    } catch { return []; }
+  }) : [];
+  valid.sort((a,b)=>Number(b.stable)-Number(a.stable)||b.id-a.id);
+  if (!valid.length) throw new BadRequestException("No verified downloadable "+kind+" build exists for Minecraft "+version);
+  return valid[0].url;
+}
+
+function applyResolvedDownload(kind: string, version: string, resolved: ResolvedRuntime, environment?: Record<string,string>) {
+  if (!environment || !resolved.paperDownloadUrl) return;
+  // Explicit URL bypasses the helper's incompatible --version parser.
+  // Clear competing overrides so retrying cannot accidentally reuse an old JAR.
+  delete environment.PAPER_CUSTOM_JAR;
+  delete environment.PAPER_DOWNLOAD_URL;
+  delete environment.FOLIA_DOWNLOAD_URL;
+  environment.VERSION = version;
+  environment[kind === "FOLIA" ? "FOLIA_DOWNLOAD_URL" : "PAPER_DOWNLOAD_URL"] = resolved.paperDownloadUrl;
+}
+
 // Keep the API deadline longer than the agent's bounded image pull, health and version checks.
 export function installationRequestTimeout(image: string, versionProbe = ""): number {
   return versionProbe === "minecraft-log" || isMinecraftImage(image) ? 35 * 60_000 : 15 * 60_000;
@@ -11,12 +46,15 @@ export function installationRequestTimeout(image: string, versionProbe = ""): nu
 export function isMinecraftImage(image: string): boolean {
   return /^itzg[/]minecraft-server(?::|@|$)/.test(image);
 }
-export async function minecraftRuntime(version: string, type: string): Promise<string> {
+export async function minecraftRuntime(version: string, type: string, environment?: Record<string,string>): Promise<string> {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(version)) throw new BadRequestException("Select an exact Minecraft game version");
   const kind = type.toUpperCase();
   const key = kind + ":" + version;
   const cached = cache.get(key);
-  if (cached && cached.expires > Date.now()) return "itzg/minecraft-server:java" + cached.major;
+  if (cached && cached.expires > Date.now()) {
+    applyResolvedDownload(kind,version,cached,environment);
+    return "itzg/minecraft-server:java" + cached.major;
+  }
   try {
     const { data } = await axios.get(manifest, options);
     const row = Array.isArray(data?.versions) ? data.versions.find((v: any) => v.id === version) : undefined;
@@ -39,9 +77,10 @@ export async function minecraftRuntime(version: string, type: string): Promise<s
         major = Math.max(major, recommended);
       }
     }
+    let paperDownloadUrl: string | undefined;
     if (kind === "PAPER" || kind === "FOLIA") {
       const builds = (await axios.get("https://fill.papermc.io/v3/projects/" + kind.toLowerCase() + "/versions/" + encodeURIComponent(version) + "/builds", options)).data;
-      if (!Array.isArray(builds) || !builds.some((x: any) => typeof x?.downloads?.["server:default"]?.url === "string")) throw new BadRequestException("No downloadable " + kind + " build exists for this Minecraft version");
+      paperDownloadUrl = selectPaperDownload(builds,kind,version);
     } else if (kind === "PURPUR") {
       const builds = (await axios.get("https://api.purpurmc.org/v2/purpur/" + encodeURIComponent(version), options)).data;
       if (!Array.isArray(builds?.builds?.all) || !builds.builds.all.length) throw new BadRequestException("No Purpur build exists for this version");
@@ -59,7 +98,9 @@ export async function minecraftRuntime(version: string, type: string): Promise<s
     const imageRows = Array.isArray(tags) ? tags : Array.isArray(tags?.images) ? tags.images : [];
     if (!imageRows.some((item: any) => item?.tag === "java" + major)) throw new BadRequestException("No supported Minecraft Docker runtime exists for Java " + major);
     if (cache.size >= 500) cache.clear();
-    cache.set(key, { major, expires: Date.now() + 300000 });
+    const resolved = { major, paperDownloadUrl, expires: Date.now() + 300000 };
+    cache.set(key, resolved);
+    applyResolvedDownload(kind,version,resolved,environment);
     return "itzg/minecraft-server:java" + major;
   } catch (error) {
     if (error instanceof BadRequestException) throw error;

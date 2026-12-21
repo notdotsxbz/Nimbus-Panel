@@ -564,7 +564,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
     if (serviceType === "minecraft" && isMinecraftImage(dockerImage)) {
-      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA");
+      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA", resolvedEnvironment);
       applyMinecraftMemory(resolvedEnvironment, input.ramMb);
     }
     const versionProbe = typeof config.versionProbe === "string" ? config.versionProbe : "";
@@ -617,7 +617,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(configuredEnvironment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
     if (service.type === "minecraft" && isMinecraftImage(dockerImage)) {
-      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA");
+      dockerImage = await minecraftRuntime(safeVersion, resolvedEnvironment.TYPE ?? "VANILLA", resolvedEnvironment);
       applyMinecraftMemory(resolvedEnvironment, service.ramMb);
     }
     const versionProbe = typeof software.installationConfig?.versionProbe === "string" ? software.installationConfig.versionProbe : "";
