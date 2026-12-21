@@ -67,14 +67,16 @@ const j = async (p, o = {}) => {
   });
   check("agent heartbeat with forged credential rejected", bad.status === 400 || bad.status === 401 || bad.status === 403, "status=" + bad.status);
 
-  // node shows online with telemetry
+  // Enrollment authenticates the incoming heartbeat, not the reverse command route.
+  // 192.0.2.77 is a documentation-only address; no agent is listening there.
   const nodes = await j("/nodes", { headers: H });
   const n = (nodes.body?.items ?? nodes.body)?.find?.((x) => x._id === nodeId);
-  check("node online with telemetry stored", !!n && n.online === true && !!n.lastHeartbeat, n ? `cpu=${n.lastHeartbeat?.cpuPercent}%` : "");
+  check("node heartbeat and telemetry stored", nodes.status === 200 && !!n && n.online === true && !!n.lastHeartbeat, n ? `cpu=${n.lastHeartbeat?.cpuPercent}%` : "");
+  check("heartbeat-only node is not verified online", n?.connection?.status === "degraded" && n.connection.heartbeatFresh === true && n.connection.agentReachable === false && !!n.connection.checkedAt);
 
-  // capacity planner sees the node
+  // A node without an authenticated command connection cannot accept new services.
   const cap = await j("/nodes/capacity", { headers: H });
-  check("capacity planner lists node", cap.status === 200 && (cap.body ?? []).some?.((c) => c.nodeId === nodeId));
+  check("capacity planner excludes unreachable enrolled node", cap.status === 200 && Array.isArray(cap.body) && !cap.body.some(c => c.nodeId === nodeId));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
