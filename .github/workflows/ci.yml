@@ -67,7 +67,7 @@ jobs:
         run: npm run build --workspace @nimbus/api
 
       - name: Minecraft management regression tests
-        run: node --test tests/minecraft-customer-management.test.mjs tests/minecraft-software-selection.test.mjs
+        run: node --test tests/minecraft-customer-management.test.mjs tests/minecraft-software-selection.test.mjs tests/monthly-plans.test.mjs
 
   agent:
     runs-on: ubuntu-latest

@@ -12,6 +12,12 @@ import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
 import { User, UserDocument } from "../users/user.schema";
 
+export const PLAN_MONTH_MS = 31 * 86_400_000;
+export function monthlyExpiry(months: number, from = Date.now()): Date {
+  if (!Number.isInteger(months) || months < 1 || months > 120) throw new BadRequestException("Plan duration must be 1–120 months (31 days each)");
+  return new Date(from + months * PLAN_MONTH_MS);
+}
+
 const INSTALLATION_LEASE_MS = 40 * 60_000; // longer than the longest agent installation request
 
 const SERVICE_TYPES = ["minecraft", "discord", "website", "backend", "nodejs", "python", "vps", "vds", "mongodb", "database", "docker", "custom", "lavalink"] as const satisfies readonly ServiceType[];
@@ -35,6 +41,7 @@ export interface CreateServiceDto {
   softwareVersion?: string;
   subdomain?: string;
   expiresAt?: string;
+  durationMonths?: number;
   versionProbe?: string;
   expectedVersion?: string;
 }
@@ -123,6 +130,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async create(dto: CreateServiceDto, actor: AuthUser, operation?: Service["installationOperation"]) {
     if (dto.ramMb <= 0 || dto.diskGb <= 0) throw new BadRequestException("Invalid resource limits");
+    if (dto.durationMonths !== undefined && dto.expiresAt !== undefined) throw new BadRequestException("Choose months or an expiry date, not both");
+    const planEnd = dto.durationMonths === undefined ? undefined : monthlyExpiry(dto.durationMonths);
     if (dto.expiresAt !== undefined && (!Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())) throw new BadRequestException("Expiry must be a future date");
     if (["vps", "vds"].includes(String(dto.type ?? "").toLowerCase())) throw new BadRequestException("VPS/VDS provisioning is unavailable until a KVM/libvirt provider and virtualization Node Agent are installed and verified. This endpoint provisions Docker workloads only.");
     if (!isServiceType(dto.type)) throw new BadRequestException("Unsupported service type");
@@ -151,7 +160,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const service = await this.services.create({
       ...dto,
       type: dto.type,
-      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+      expiresAt: planEnd ?? (dto.expiresAt ? new Date(dto.expiresAt) : undefined),
       envVars: new Map(Object.entries(dto.envVars ?? {})),
       ownerId: new Types.ObjectId(dto.ownerId),
       nodeId: new Types.ObjectId(dto.nodeId),
@@ -405,15 +414,38 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (days !== null && (!Number.isInteger(days) || days === undefined || days < 1 || days > 3650)) {
       throw new BadRequestException("Duration must be 1–3650 days, or null for unlimited");
     }
+    return this.savePlanExpiry(id, actor, days === null ? null : new Date(Date.now() + days! * 86_400_000));
+  }
+
+  async setPlanMonths(id: string, months: number | null, actor: AuthUser) {
+    return this.savePlanExpiry(id, actor, months === null ? null : monthlyExpiry(months));
+  }
+
+  private async savePlanExpiry(id: string, actor: AuthUser, expiry: Date | null, extend = false) {
+    if (!["owner","admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can change service plans");
     const service = await this.get(id, actor);
-    service.expiresAt = days === null ? undefined : new Date(Date.now() + days! * 86_400_000);
-    // Extending an expired allocation does not automatically restart a stopped container.
-    if (service.subscriptionStatus === "expired" && (!service.expiresAt || service.expiresAt > new Date())) {
-      service.subscriptionStatus = "suspended";
+    if (service.deletionPending) throw new BadRequestException("Deletion has begun; this service cannot be renewed");
+    if (extend) {
+      if (!service.expiresAt) throw new BadRequestException("Unlimited plans do not need renewal");
+      expiry = new Date(Math.max(Date.now(), service.expiresAt.getTime()) + PLAN_MONTH_MS);
     }
-    await service.save();
-    await this.audit.log({ actorId: actor.id, action: "services.expiry", targetType: "service", targetId: id, sensitive: true });
-    return service;
+    // Compare-and-set prevents a renewal from reviving a service claimed for deletion
+    // or overwriting a concurrent renewal. Legacy expired, retained services may be renewed.
+    const update = { $set: {
+      ...(expiry ? { expiresAt: expiry } : {}),
+      ...(service.subscriptionStatus === "expired" ? { subscriptionStatus: "suspended" } : {}),
+    }, ...(expiry ? {} : { $unset: { expiresAt: "" } }) };
+    const updated = await this.services.findOneAndUpdate({
+      _id:service._id, deletionPending:{$ne:true}, expiresAt:service.expiresAt ?? null,
+      subscriptionStatus:service.subscriptionStatus,
+    }, update, {new:true});
+    if (!updated) throw new BadRequestException("The plan changed or deletion started. Refresh and try again.");
+    await this.audit.log({ actorId:actor.id, action:extend?"services.planExtended":"services.expiry", targetType:"service",targetId:id,sensitive:true,detail:expiry?.toISOString() ?? "Unlimited" });
+    return updated;
+  }
+
+  async extendPlan(id: string, actor: AuthUser) {
+    return this.savePlanExpiry(id, actor, null, true);
   }
 
   async suspend(id: string, actor: AuthUser) {
@@ -501,12 +533,12 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         if (!stillOwned) return;
         await this.services.db.collection("allocations").updateMany({ serviceId: row._id }, { $unset: { serviceId: "" } });
         const removed = await this.services.deleteOne(guard);
-        if (removed.deletedCount) await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.delete", targetType: "service", targetId: row._id.toString(), sensitive: true, detail: "Container absence verified; service data retained" });
+        if (removed.deletedCount) await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.delete", targetType: "service", targetId: row._id.toString(), sensitive: true, detail: row.deletionReason === "expiry" ? "Expired plan: container absence verified; service data retained on node" : "Container absence verified; service data retained" });
       } catch (error) {
         const message = error instanceof BadRequestException ? error.message : "Panel database cleanup failed; retry deletion.";
-        const retry = (row.deletionAttempts ?? 1) < 3;
+        const retry = row.deletionReason === "expiry" || (row.deletionAttempts ?? 1) < 3;
         await this.services.updateOne(guard, {
-          $set: { deletionError: message, ...(retry ? { deletionNextAttemptAt: new Date(Date.now() + 15_000 * (row.deletionAttempts ?? 1)) } : {}) },
+          $set: { deletionError: message, ...(retry ? { deletionNextAttemptAt: new Date(Date.now() + Math.min(15 * 60_000, 15_000 * (row.deletionAttempts ?? 1))) } : {}) },
           $unset: { deletionLeaseUntil: "", ...(!retry ? { deletionNextAttemptAt: "" } : {}) },
         });
         await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.deleteFailed", targetType: "service", targetId: row._id.toString(), detail: message, sensitive: true });
@@ -576,26 +608,27 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return { deleted: true, remoteCleanupVerified: false, dataRetained: true };
   }
 
-  /** Stop expired workloads before marking them expired; retry transient node failures. */
+  /** Claim expired plans atomically and use the same verified deletion queue as manual deletion.
+   * Legacy already-expired/suspended records from the old policy are not retroactively deleted. */
   async expireSweep(): Promise<number> {
-    const expired = await this.services.find({ expiresAt: { $lte: new Date() }, subscriptionStatus: "active", installationQueuedAt:null, deletionPending:{$ne:true},status:{$nin:["installing","updating","starting","stopping","restarting"]} }).limit(100);
-    let stopped = 0;
+    const now = new Date();
+    const filter = { expiresAt: { $lte: now }, subscriptionStatus: { $in: ["active","suspended"] as Service["subscriptionStatus"][] },
+      installationQueuedAt:null, deletionPending:{$ne:true},
+      status:{$nin:["installing","updating","starting","stopping","restarting"] as ServiceStatus[]} };
+    const expired = await this.services.find(filter).limit(100);
+    let queued = 0;
     for (const service of expired) {
-      try {
-        if (service.containerId && service.status !== "offline" && service.status !== "suspended") {
-          const node = await this.nodes.get(service.nodeId.toString());
-          await this.nodes.agentCall(node, `/services/${service._id}/stop`);
-        }
-        service.subscriptionStatus = "expired";
-        service.status = "suspended";
-        await service.save();
-        stopped++;
-      } catch (error) {
-        // Do not falsely report a workload as stopped when its node is unreachable.
-        console.error("Could not stop expired service", service._id.toString(), error);
-      }
+      const claim = await this.services.findOneAndUpdate({ ...filter, _id:service._id }, {
+        $set: { subscriptionStatus:"expired", deletionPending:true, deletionReason:"expiry",
+          deletionRequestedAt:now, deletionNextAttemptAt:now, deletionAttempts:0 },
+        $unset: { deletionLeaseUntil:"", deletionError:"", deletionVerifiedAt:"", deletionRequestedBy:"" },
+      }, {new:true});
+      if (!claim) continue; // renewed, deleted, or a lifecycle operation began
+      queued++;
+      await this.audit.log({action:"services.expiryDeletionRequested",targetType:"service",targetId:service._id.toString(),sensitive:true,detail:"Plan ended; verified deletion queued"});
     }
-    return stopped;
+    if (queued) void this.runDeletionQueue();
+    return queued;
   }
 
   async stats() {

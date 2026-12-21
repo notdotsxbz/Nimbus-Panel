@@ -41,8 +41,15 @@ export class ServicesController {
 
   @Patch(":id/expiry")
   @Roles("owner", "admin")
-  setExpiry(@Param("id") id: string, @Body() dto: { days?: number | null }, @CurrentUser() actor: AuthUser) {
+  setExpiry(@Param("id") id: string, @Body() dto: { days?: number | null; months?: number | null }, @CurrentUser() actor: AuthUser) {
+    if (dto.months !== undefined) return this.services.setPlanMonths(id, dto.months, actor);
     return this.services.setExpiry(id, dto.days, actor);
+  }
+
+  @Post(":id/extend-plan")
+  @Roles("owner", "admin")
+  extendPlan(@Param("id") id: string, @CurrentUser() actor: AuthUser) {
+    return this.services.extendPlan(id, actor);
   }
 
   @Post(":id/suspend")

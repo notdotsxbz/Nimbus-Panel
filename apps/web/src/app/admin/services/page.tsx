@@ -18,6 +18,7 @@ interface ServiceRow {
   installationQueuedAt?: string;
   installationLeaseUntil?: string;
   deletionPending?: boolean;
+  deletionReason?: "expiry" | "manual";
   deletionNextAttemptAt?: string;
   deletionLeaseUntil?: string;
   deletionError?: string;
@@ -77,7 +78,6 @@ export default function AdminServices() {
   useEffect(() => { void load(); }, []);
   const hasQueuedWork = services.some(s => s.status === "installing" || s.installationQueuedAt || (s.deletionPending && deletionScheduled(s)));
   useEffect(() => {
-    if (!hasQueuedWork) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -85,9 +85,9 @@ export default function AdminServices() {
         const res = await api.get<{items?:ServiceRow[]}|ServiceRow[]>("/services");
         if (active) setServices(Array.isArray(res) ? res : res.items ?? []);
       } catch { /* Retry the refresh on the next tick. */ }
-      finally { if (active) timer = setTimeout(tick, 4000); }
+      finally { if (active) timer = setTimeout(tick, hasQueuedWork ? 4000 : 30000); }
     };
-    timer = setTimeout(tick, 4000);
+    timer = setTimeout(tick, hasQueuedWork ? 4000 : 30000);
     return () => { active = false; clearTimeout(timer); };
   }, [hasQueuedWork]);
 
@@ -199,7 +199,7 @@ export default function AdminServices() {
         softwareId,
         versionId: chosenVersionId,
         backgroundInstall: true,
-        expiresAt: f.get("durationDays") ? new Date(Date.now() + Number(f.get("durationDays")) * 86_400_000).toISOString() : undefined,
+        durationMonths: f.get("durationMonths") ? Number(f.get("durationMonths")) : undefined,
       });
       setOpen(false);
       setServices(rows => rows.some(row => row._id === created._id) ? rows : [...rows, created]);
@@ -220,13 +220,24 @@ export default function AdminServices() {
   };
 
   const updateExpiry = async (service: ServiceRow) => {
-    const value = window.prompt("Service duration in days (1–3650). Leave blank for unlimited.", service.expiresAt ? String(Math.max(1, Math.ceil((new Date(service.expiresAt).getTime() - Date.now()) / 86_400_000))) : "");
+    const value = window.prompt("Set duration from today in months (1–120, each 31 days). Leave blank for unlimited. Finite plans are deleted at expiry.", service.expiresAt ? String(Math.max(1, Math.ceil((new Date(service.expiresAt).getTime() - Date.now()) / (31 * 86_400_000)))) : "");
     if (value === null) return;
-    const days = value.trim() === "" ? null : Number(value);
-    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) { show("Enter 1–3650 days or leave blank for unlimited", "err"); return; }
+    const months = value.trim() === "" ? null : Number(value);
+    if (months !== null && (!Number.isInteger(months) || months < 1 || months > 120)) { show("Enter 1–120 months or leave blank for unlimited", "err"); return; }
     setWorkingId(service._id);
-    try { await api.patch(`/services/${service._id}/expiry`, { days }); show("Service duration updated", "ok"); await load(); }
+    try { await api.patch(`/services/${service._id}/expiry`, { months }); show("Plan duration updated", "ok"); await loadServices(); }
     catch (err) { show(err instanceof Error ? err.message : "Duration update failed", "err"); }
+    finally { setWorkingId(null); }
+  };
+
+  const extendPlan = async (service: ServiceRow) => {
+    if (!confirm(`Extend ${service.name} by 31 days? Remaining time is preserved.`)) return;
+    setWorkingId(service._id);
+    try {
+      const updated = await api.post<ServiceRow>(`/services/${service._id}/extend-plan`);
+      setServices(rows => rows.map(row => row._id === updated._id ? {...row, expiresAt: updated.expiresAt, subscriptionStatus:updated.subscriptionStatus} : row));
+      show("Plan extended by 31 days", "ok");
+    } catch(err) { show(err instanceof Error ? err.message : "Renewal failed", "err"); }
     finally { setWorkingId(null); }
   };
 
@@ -319,9 +330,9 @@ export default function AdminServices() {
                 <td className="tnum px-5 py-3 text-xs text-muted">
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
-                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.status} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}/3</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
+                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.status} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}{s.deletionReason === "expiry" ? " · auto-retry" : "/3"}</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
                 <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Duration</button><button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Plan duration</button>{s.expiresAt && <button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void extendPlan(s)}>+1 month</button>}<button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (
@@ -391,7 +402,7 @@ export default function AdminServices() {
             <label className="label" htmlFor="s-cpu">CPU (%)</label>
             <input id="s-cpu" name="cpuPercent" type="number" min={10} max={400} defaultValue={100} required className="input" />
           </div>
-          <div className="col-span-2"><label className="label" htmlFor="s-duration">Duration (days, optional)</label><input id="s-duration" name="durationDays" type="number" min={1} max={3650} className="input" placeholder="Leave blank for unlimited" /></div>
+          <div className="col-span-2"><label className="label" htmlFor="s-duration">Plan duration (months, optional)</label><input id="s-duration" name="durationMonths" type="number" min={1} max={120} step={1} className="input" placeholder="Leave blank for unlimited" /><p className="mt-1 text-xs text-muted">Each month is exactly 31 days. Finite services are automatically deleted at expiry.</p></div>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced startup settings (optional)</summary><div className="mt-2">
             <label className="label" htmlFor="s-startup">Startup command (optional, one argument per line)</label>
             <textarea id="s-startup" name="startupCommand" rows={2} className="input" placeholder={"npm\nstart"} />

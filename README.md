@@ -411,3 +411,42 @@ The API checks project, loader, game version, download source, size and checksum
 before writing to the service's plugins folder. Restart the Minecraft server to
 load the plugin. Vanilla and mod-only loaders do not have a Bukkit plugin folder
 installation workflow; dependencies are not installed automatically.
+
+### Monthly service plans and retirement
+
+The service assignment wizard accepts 1–120 months, with each month exactly
+31 × 24 hours. Leave duration blank for an unlimited plan. The API calculates
+the deadline from server time. In All Services, **+1 month** adds 31 days to
+the current deadline (or from today for a legacy expired plan). Renewal
+does not change a suspended workload's power state. Plan edits and renewal
+are blocked once deletion is queued.
+
+Finite Docker services with active or suspended subscriptions enter the durable
+verified deletion queue when their deadline passes. The worker checks once per
+minute and waits for in-flight lifecycle operations. It removes the container
+and service record, releasing allocations only after authenticated confirmation
+of container absence. Transient node failures retry automatically with a
+bounded delay. As with normal deletion, service files are retained on the
+compute host for administrator recovery, not available through the customer's
+deleted service. Download backups to a separate device before expiry.
+Previously expired records that were already marked expired under the old
+suspension policy are not automatically removed; review them individually.
+Existing active or suspended finite plans are subject to automatic deletion,
+including overdue plans at deployment. Review deadlines before deploying.
+
+### Set up public Java Minecraft allocations
+
+1. In Admin → Nodes, verify the compute node is online and its public IP is
+   current. The private agent address is only for authenticated panel traffic.
+2. In Admin → Allocations, select the compute node, its public IP, an unused
+   port (for example 4001), and TCP. Click Allocate. Repeat for each server.
+3. In the compute node's cloud firewall/security group, permit inbound TCP
+   on only the allocated game ports from the intended players. Keep TCP 7443
+   restricted to the panel's private source; do not expose SSH or databases.
+4. Optional: create a DNS-only A record such as play.example.com pointing to
+   the node's public IPv4 and enter that hostname in the allocation. DNS
+   aliases are display names, not proxies or automatic DNS records.
+5. Assign a new supported Java Minecraft service on the same node. Nimbus
+   automatically leases an unused TCP allocation and publishes it to the
+   container. The customer uses hostname:port or public-IP:port in Minecraft.
+   Allocation creation alone does not reconfigure already installed containers.

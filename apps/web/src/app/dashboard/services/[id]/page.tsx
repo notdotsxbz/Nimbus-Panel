@@ -336,6 +336,7 @@ export default function ServicePage() {
       )}
       {tab === "Minecraft" && service.type !== "minecraft" ? null : null}
 
+      {tab === "Backups" && <div role="note" className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm"><strong className="text-amber-300">Download a backup before your plan ends</strong><p className="mt-1">When a finite plan expires, this service is permanently deleted from Nimbus and panel backup access is lost. Save a copy to your own device before expiry.</p>{service.expiresAt && <p className="mt-2 font-medium">Plan ends: {new Date(service.expiresAt).toLocaleString()}</p>}</div>}
       {tab === "Backups" && service.type === "minecraft" && <ServiceBackupDownload serviceId={service._id} />}
       {tab === "Backups" && (
         <GlassCard className="p-6">
