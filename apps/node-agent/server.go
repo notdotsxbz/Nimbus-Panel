@@ -163,7 +163,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 	if op == "capabilities" && r.Method == http.MethodGet { writeJSON(w, map[string]bool{"minecraftPortPublishing": true}); return }
 	if op == "metrics" && r.Method == http.MethodGet { s.serviceMetrics(w, r, serviceID); return }
 	// Serialize lifecycle operations, including a timed-out install still running.
-	if (op == "delete" || op == "presence") && !regexp.MustCompile("^[a-fA-F0-9]{24}$").MatchString(serviceID) {
+	if (op == "delete" || op == "presence" || op == "prepare-reinstall") && !regexp.MustCompile("^[a-fA-F0-9]{24}$").MatchString(serviceID) {
 		http.Error(w, "invalid service id", http.StatusBadRequest)
 		return
 	}
@@ -172,13 +172,15 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.serviceLocks.Delete(serviceID)
-	if op == "delete" || op == "presence" {
-		if (op == "delete" && r.Method != http.MethodPost) || (op == "presence" && r.Method != http.MethodGet) {
+	if op == "delete" || op == "presence" || op == "prepare-reinstall" {
+		if ((op == "delete" || op == "prepare-reinstall") && r.Method != http.MethodPost) || (op == "presence" && r.Method != http.MethodGet) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		// Bound Docker CLI calls even if the engine stops responding.
-		ctx, cancel := context.WithTimeout(r.Context(), 80*time.Second)
+		budget := 80*time.Second
+        if op == "prepare-reinstall" { budget = 160*time.Second }
+        ctx, cancel := context.WithTimeout(r.Context(), budget)
 		defer cancel()
 		names, err := serviceContainers(ctx, serviceID)
 		if err != nil {
@@ -189,6 +191,31 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"absent": len(names) == 0})
 			return
 		}
+        if op == "prepare-reinstall" {
+            // Do not discard an interrupted upgrade's recovery container.
+            if len(names) > 1 || (len(names) == 1 && names[0] != "nimbus-"+serviceID) {
+                http.Error(w, "pending upgrade recovery; refusing reinstall", http.StatusConflict)
+                return
+            }
+            if len(names) == 1 {
+                if _, err := dockerWithContext(ctx, "stop", "--time", "120", names[0]); err != nil {
+                    http.Error(w, "could not confirm graceful stop; reinstall not started", http.StatusBadGateway)
+                    return
+                }
+                if _, err := dockerWithContext(ctx, "rm", names[0]); err != nil {
+                    http.Error(w, "could not remove stopped container; reinstall not started", http.StatusBadGateway)
+                    return
+                }
+            }
+            remaining, err := serviceContainers(ctx, serviceID)
+            if err != nil || len(remaining) != 0 {
+                http.Error(w, "container absence not verified; reinstall not started", http.StatusBadGateway)
+                return
+            }
+            s.state.Delete(serviceID)
+            writeJSON(w, map[string]any{"absenceVerified": true, "dataRetained": true})
+            return
+        }
 		if len(names) > 0 {
 			// Use only previously verified exact names; no volume or data removal.
 			// Docker may return a nonzero exit if a container disappears concurrently.

@@ -79,3 +79,18 @@ test("sidebar marks only the most specific matching navigation destination",()=>
  assert.equal(mod.exports.activeNavHref("/admin",sections),"/admin");
  assert.equal(mod.exports.activeNavHref("/dashboard/services/id",sections),"/dashboard/services");
 });
+
+test("day durations are validated and calculated without changing legacy months", async()=>{
+ const {dailyExpiry}=require("../apps/api/dist/modules/services/services.service.js");
+ assert.equal(dailyExpiry(7,100).getTime(),100+7*day);
+ for(const bad of [0,-1,1.5,3651,"1",null,NaN])assert.throws(()=>dailyExpiry(bad),/1–3650 days/);
+ const node={_id:new Types.ObjectId(),online:true,lastHeartbeatAt:new Date(),ramTotalMb:8192,diskTotalGb:100};
+ const model={create:async row=>({...row,_id:new Types.ObjectId()})};
+ const svc=new ServicesService(model,{findById:async()=>({role:"customer"})},{get:async()=>node},{log:async()=>{}});
+ svc.allocatedRam=async()=>0;svc.allocatedDisk=async()=>0;
+ const dto={name:"daily",type:"docker",ownerId:new Types.ObjectId().toString(),nodeId:node._id.toString(),ramMb:1024,diskGb:10,cpuPercent:100,dockerImage:"nginx",durationDays:7};
+ const before=Date.now();
+ const row=await svc.create(dto,actor,{id:new Types.ObjectId()});
+ assert.ok(row.expiresAt.getTime()>=before+7*day&&row.expiresAt.getTime()<=Date.now()+7*day);
+ await assert.rejects(svc.create({...dto,durationMonths:1},actor),/Choose only one/);
+});

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { ServicesService } from "./services.service";
 
@@ -42,6 +42,7 @@ export class ServicesController {
   @Patch(":id/expiry")
   @Roles("owner", "admin")
   setExpiry(@Param("id") id: string, @Body() dto: { days?: number | null; months?: number | null }, @CurrentUser() actor: AuthUser) {
+    if (dto.months !== undefined && dto.days !== undefined) throw new BadRequestException("Choose days or months, not both");
     if (dto.months !== undefined) return this.services.setPlanMonths(id, dto.months, actor);
     return this.services.setExpiry(id, dto.days, actor);
   }

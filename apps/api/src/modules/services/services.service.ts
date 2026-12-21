@@ -12,7 +12,12 @@ import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
 import { User, UserDocument } from "../users/user.schema";
 
-export const PLAN_MONTH_MS = 31 * 86_400_000;
+export const PLAN_DAY_MS = 86_400_000;
+export const PLAN_MONTH_MS = 31 * PLAN_DAY_MS;
+export function dailyExpiry(days: number, from = Date.now()): Date {
+  if (!Number.isInteger(days) || days < 1 || days > 3650) throw new BadRequestException("Duration must be 1–3650 days");
+  return new Date(from + days * PLAN_DAY_MS);
+}
 export function monthlyExpiry(months: number, from = Date.now()): Date {
   if (!Number.isInteger(months) || months < 1 || months > 120) throw new BadRequestException("Plan duration must be 1–120 months (31 days each)");
   return new Date(from + months * PLAN_MONTH_MS);
@@ -41,7 +46,8 @@ export interface CreateServiceDto {
   softwareVersion?: string;
   subdomain?: string;
   expiresAt?: string;
-  durationMonths?: number;
+  durationDays?: number;
+  durationMonths?: number; // legacy API compatibility
   versionProbe?: string;
   expectedVersion?: string;
 }
@@ -130,8 +136,8 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async create(dto: CreateServiceDto, actor: AuthUser, operation?: Service["installationOperation"]) {
     if (dto.ramMb <= 0 || dto.diskGb <= 0) throw new BadRequestException("Invalid resource limits");
-    if (dto.durationMonths !== undefined && dto.expiresAt !== undefined) throw new BadRequestException("Choose months or an expiry date, not both");
-    const planEnd = dto.durationMonths === undefined ? undefined : monthlyExpiry(dto.durationMonths);
+    if ([dto.durationDays, dto.durationMonths, dto.expiresAt].filter(value => value !== undefined).length > 1) throw new BadRequestException("Choose only one duration or expiry date");
+    const planEnd = dto.durationDays !== undefined ? dailyExpiry(dto.durationDays) : dto.durationMonths !== undefined ? monthlyExpiry(dto.durationMonths) : undefined;
     if (dto.expiresAt !== undefined && (!Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())) throw new BadRequestException("Expiry must be a future date");
     if (["vps", "vds"].includes(String(dto.type ?? "").toLowerCase())) throw new BadRequestException("VPS/VDS provisioning is unavailable until a KVM/libvirt provider and virtualization Node Agent are installed and verified. This endpoint provisions Docker workloads only.");
     if (!isServiceType(dto.type)) throw new BadRequestException("Unsupported service type");
@@ -205,6 +211,23 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - new Date(node.lastHeartbeatAt).getTime() > 60_000) throw new BadRequestException("Compute node is offline or in maintenance; reconnect and retry.");
         const connection = await this.nodes.checkAgent(row.nodeId.toString());
         if (!connection.reachable) throw new BadRequestException(connection.note);
+        if (row.reinstallationRequested) {
+          // Resolve the runtime before stopping any existing container.
+          const version = row.expectedVersion || row.softwareVersion;
+          if (!version || !isMinecraftImage(row.dockerImage)) throw new BadRequestException("Verified Minecraft software/version required for reinstall");
+          const environment = Object.fromEntries(row.envVars ?? new Map<string, string>());
+          const runtimeImage = await minecraftRuntime(version, environment.TYPE ?? "VANILLA", environment);
+          applyMinecraftMemory(environment, row.ramMb);
+          const prepared = await this.nodes.agentCall(node, `/services/${row._id}/prepare-reinstall`, undefined, "POST", 180_000).catch(() => null);
+          if (prepared?.absenceVerified !== true || prepared?.dataRetained !== true) throw new BadRequestException("Node did not confirm safe reinstall preparation; update the node agent");
+          row.dockerImage = runtimeImage;
+          row.envVars = new Map(Object.entries(environment));
+          row.versionProbe = "minecraft-log";
+          row.expectedVersion = version;
+          row.containerId = undefined;
+          row.containerAbsentVerified = true;
+          await row.save();
+        }
         await this.installExisting(row, node, row.versionProbe ?? "", row.expectedVersion ?? "");
       } catch (error) {
         row.status = "error";
@@ -241,7 +264,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       }, { upsert: true });
     }
     await this.services.updateOne({ _id: row._id, installationQueuedAt: row.installationQueuedAt, status: row.status }, {
-      $unset: { installationQueuedAt: "", installationLeaseUntil: "", installationOperation: "" },
+      $unset: { installationQueuedAt: "", installationLeaseUntil: "", installationOperation: "", reinstallationRequested: "" },
     });
   }
 
@@ -375,6 +398,15 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     const node = await this.nodes.get((service.nodeId as Types.ObjectId).toString());
     const before = service.status;
+    if (action === "reinstall" && service.type === "minecraft") {
+      if (!isMinecraftImage(service.dockerImage)) throw new BadRequestException("Data-preserving reinstall requires a supported Minecraft image");
+      const queued = await this.services.findOneAndUpdate({
+        _id: service._id, status: before, subscriptionStatus: "active", deletionPending: {$ne:true}, installationQueuedAt:null,
+      }, {$set:{status:"installing",installationQueuedAt:new Date(),reinstallationRequested:true,containerAbsentVerified:false},$push:{activity:{at:new Date(),action:"reinstall.queued",ok:true}}}, {new:true});
+      if (!queued) throw new BadRequestException("Service state changed; refresh before retrying");
+      await this.audit.log({actorId:actor.id,action:"services.reinstall",targetType:"service",targetId:id,sensitive:true});
+      return queued;
+    }
     const nextStatus =
       action === "start" ? "starting" : action === "stop" ? "stopping" : action === "restart" ? "restarting" : "installing";
     const locked = await this.services.updateOne({_id:service._id,status:before,deletionPending:{$ne:true}},{$set:{status:nextStatus,containerAbsentVerified:false}});
@@ -422,7 +454,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (days !== null && (!Number.isInteger(days) || days === undefined || days < 1 || days > 3650)) {
       throw new BadRequestException("Duration must be 1–3650 days, or null for unlimited");
     }
-    return this.savePlanExpiry(id, actor, days === null ? null : new Date(Date.now() + days! * 86_400_000));
+    return this.savePlanExpiry(id, actor, days === null ? null : dailyExpiry(days!));
   }
 
   async setPlanMonths(id: string, months: number | null, actor: AuthUser) {
