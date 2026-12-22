@@ -81,9 +81,15 @@ export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
           <button className="btn-danger text-xs" disabled={busy} onClick={() => void remove(row.id)}>Remove</button>
         </div>
       </div>)}
+      {defaultAddress && <details className="rounded-lg border border-white/10 p-3 text-sm">
+        <summary className="cursor-pointer">Use your own domain</summary>
+        <p className="mt-2 text-xs text-muted">If you own a domain, create a DNS-only CNAME for your chosen subdomain pointing to the default game hostname, and use the same port. Alternatively add a Minecraft Java SRV record with the default hostname as target and the allocated port. Manage those records at your domain provider; Nimbus does not claim or modify domains outside the configured hosting zone.</p>
+        <CopyField label="Default endpoint" value={defaultAddress}/>
+      </details>}
       {primary && <CopyField label="Direct address (if SRV is unavailable)" value={primary.hostname + ":" + primary.port} />}
       {primary && <button className="btn-ghost text-xs" disabled={busy} onClick={() => void select(null)}>Use default address</button>}
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
     </div>}
   </div>;
 }
+

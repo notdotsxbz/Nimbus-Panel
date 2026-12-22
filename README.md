@@ -520,3 +520,27 @@ A DNS record being created does not guarantee propagation or public game reachab
 - Minecraft Overview → Optimize server requires the service to be stopped and confirmed by its agent. It backs up `server.properties` in the service directory and reduces view/simulation distance based on assigned RAM, preserving smaller existing values and other settings. Start the service again to apply. It does not remove plugins/worlds, change JVM allocation, or guarantee lag-free performance. To undo, restore the saved properties file while stopped.
 - The Minecraft software tab uses official version discovery (plus exact version verification); publication approval remains available for other catalog entries and intentionally disabled/incompatible versions remain blocked.
 
+
+
+
+### Automated Minecraft allocations
+Configure the Minecraft DNS zone and scoped token under Admin → Settings, then
+open Admin → Allocations → Automated Minecraft port pool. Select a verified
+IPv4 node and a TCP range (for example 4001–4050). Nimbus creates a DNS-only
+node hostname and new free port records without replacing existing allocations.
+New Java Minecraft installations lease an available port automatically.
+Cloud firewall and host firewall rules must still permit the chosen ports.
+Nimbus periodically reconciles its own DNS record, following verified configured
+IP changes; opted-in AWS nodes using a private agent endpoint can also follow
+authenticated IMDSv2 public IPv4 observations. NAT egress observations do not
+automatically replace a configured address. Existing manually managed allocations
+are not modified. If a historical database contains duplicate node/port/protocol
+records, resolve the duplicate leases safely before creating a new pool.
+Customers can use existing custom aliases (two per account), or point their own
+domain's DNS-only CNAME and Java SRV at the displayed node hostname and port.
+DNS-only records are not volumetric DDoS protection; configure a compatible
+game proxy or provider-level filtering separately.
+The plugin catalog also supports server-side mods for Fabric, Forge, NeoForge
+and Quilt, verifying the exact selected Minecraft version and artifact checksum.
+GeyserMC and Floodgate official downloads are linked separately; Bedrock
+connectivity requires a separately published UDP allocation.

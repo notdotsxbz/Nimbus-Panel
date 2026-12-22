@@ -1,17 +1,35 @@
-import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { isIP } from "node:net";
 import type { Protocol } from "@nimbus/shared";
 import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
+import { IntegrationsService } from "../integrations/integrations.service";
 import { Allocation, AllocationDocument } from "./allocation.schema";
 
 @Injectable()
-export class AllocationsService {
+export class AllocationsService implements OnModuleInit, OnModuleDestroy {
+  private timer?: ReturnType<typeof setInterval>;
+  private syncing = false;
+  private readonly logger = new Logger(AllocationsService.name);
+  private indexReady?: Promise<void>;
+  private indexes() {
+    return this.indexReady ??= this.allocations.createIndexes().then(() => undefined).catch(error => {
+      this.indexReady = undefined;
+      throw error;
+    });
+  }
+  onModuleInit() {
+    this.timer = setInterval(() => void this.syncManagedDns(), 60_000);
+    this.timer.unref?.();
+  }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
   constructor(
     @InjectModel(Allocation.name) private readonly allocations: Model<AllocationDocument>,
     private readonly audit: AuditService,
+    private readonly integrations: IntegrationsService,
   ) {}
 
   private normalizeHostname(value?: string): string | undefined {
@@ -33,7 +51,85 @@ export class AllocationsService {
   }
 
   async list(filter: Record<string, unknown> = {}) {
-    return this.allocations.find(filter).populate("serviceId", "name type").populate("nodeId", "name ip").limit(200);
+    return this.allocations.find(filter).populate("serviceId", "name type").populate("nodeId", "name ip").limit(2000);
+  }
+
+  private async ensureNodeDns(config: {domain:string; zoneId:string; token:string}, nodeId:string, ip:string) {
+    const hostname = this.normalizeHostname("node-" + nodeId + "." + config.domain)!;
+    const comment = "nimbus-node:" + nodeId;
+    const base = "https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(config.zoneId) + "/dns_records";
+    const request = async (path:string, method = "GET", body?:unknown) => {
+      const response = await fetch(base + path, { method, headers: {authorization: "Bearer " + config.token, "content-type":"application/json"}, ...(body ? {body:JSON.stringify(body)} : {}), signal:AbortSignal.timeout(10000) });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new BadRequestException("Cloudflare DNS operation failed; verify scoped DNS permissions");
+      return data.result;
+    };
+    const rows = await request("?name.exact=" + encodeURIComponent(hostname) + "&per_page=100");
+    if (!Array.isArray(rows) || rows.length > 1 || rows.some(r => r.name !== hostname || r.type !== "A" || r.comment !== comment)) throw new ConflictException("Managed node DNS name is already in use");
+    const record = rows[0];
+    if (record?.content === ip && record.proxied === false) return hostname;
+    const saved = await request(record ? "/" + encodeURIComponent(record.id) : "", record ? "PATCH" : "POST", {type:"A",name:hostname,content:ip,proxied:false,ttl:60,comment});
+    if (saved?.name !== hostname || saved?.type !== "A" || saved?.content !== ip || saved?.comment !== comment || saved?.proxied !== false) throw new BadRequestException("Cloudflare DNS change could not be confirmed");
+    return hostname;
+  }
+
+  /** Opt-in pool setup. Never steal existing ports or overwrite manually configured DNS. */
+  async bulk(nodeId:string, start:number, end:number, managedDns:boolean, actorId:string) {
+    if (!/^[a-f0-9]{24}$/i.test(nodeId ?? "") || !Number.isInteger(start) || !Number.isInteger(end) || start < 1024 || end > 65535 || end < start || end-start >= 500) throw new BadRequestException("Choose a node and a range of up to 500 ports");
+    const node = await this.allocations.db.collection("nodes").findOne({_id:new Types.ObjectId(nodeId),status:"active"});
+    if (!node || isIP(node.ip) !== 4) throw new BadRequestException("Active IPv4 compute node required");
+    await this.indexes();
+    let hostname: string | undefined;
+    if (managedDns === true) {
+      const config = await this.integrations.minecraftDnsCredentials();
+      if (!config) throw new BadRequestException("Configure Minecraft DNS in Admin Settings first");
+      if (!node.online || !node.lastHeartbeatAt || Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000 || node.lastHeartbeat?.publicIpv4 !== node.ip || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat?.publicIpSource)) throw new BadRequestException("Verify the node's public IP before enabling managed DNS");
+      hostname = await this.ensureNodeDns(config,nodeId,node.ip);
+    }
+    let created=0, skipped=0;
+    for (let port=start;port<=end;port++) {
+      try {
+        const result = await this.allocations.updateOne({nodeId:node._id,port,protocol:"tcp"}, {$setOnInsert:{ip:node.ip,hostname,managedDns:!!hostname,reserved:false,history:[{at:new Date(),action:"bulk",byUserId:actorId}]}}, {upsert:true});
+        if(result.upsertedCount) created++; else skipped++;
+      } catch(error) { if ((error as {code?:number}).code===11000) skipped++;else throw error; }
+    }
+    await this.audit.log({actorId,action:"allocations.bulk",targetId:nodeId,detail:created+" ports created",sensitive:true});
+    return {created,skipped,hostname:hostname??null};
+  }
+
+  /** Follow verified configured IPv4 changes. For an opt-in AWS pool, the
+   * authenticated IMDS observation may update the public IP automatically.
+   * Never rewrite the private command endpoint or infer an ingress IP from NAT egress. */
+  async syncManagedDns() {
+    if(this.syncing)return;
+    this.syncing=true;
+    try {
+      const config=await this.integrations.minecraftDnsCredentials();
+      if(!config)return;
+      const nodeIds=await this.allocations.distinct("nodeId",{managedDns:true});
+      for(const nodeId of nodeIds) {
+        try {
+          const node=await this.allocations.db.collection("nodes").findOne({_id:nodeId,status:"active",online:true,lastHeartbeatAt:{$gte:new Date(Date.now()-60000)}});
+          if(!node || isIP(node.ip)!==4 || isIP(node.lastHeartbeat?.publicIpv4 ?? "")!==4 || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat?.publicIpSource))continue;
+          const observed = node.lastHeartbeat.publicIpv4 as string;
+          if(observed !== node.ip) {
+            // Do not automatically change a manually configured public address
+            // unless this is an AWS instance's own public IPv4 metadata.
+            if(node.lastHeartbeat.publicIpSource !== "aws-imdsv2")continue;
+            // Only auto-update when command access uses a separate private IP.
+            let agentHost:string;
+            try {agentHost=new URL(node.agentUrl).hostname;} catch {continue;}
+            if(!/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(agentHost) || isIP(agentHost)!==4)continue;
+            const changed=await this.allocations.db.collection("nodes").updateOne({_id:nodeId,ip:node.ip,status:"active",lastHeartbeatAt:node.lastHeartbeatAt},{$set:{ip:observed}});
+            if(!changed.modifiedCount)continue;
+            node.ip=observed;
+          }
+          const hostname=await this.ensureNodeDns(config,String(nodeId),node.ip);
+          await this.allocations.updateMany({nodeId,managedDns:true,hostname},{$set:{ip:node.ip}});
+        } catch {this.logger.warn("Managed DNS reconciliation failed for node "+String(nodeId));}
+      }
+    } catch {this.logger.warn("Managed DNS reconciliation unavailable");}
+    finally {this.syncing=false;}
   }
 
   /** Automatic allocation inside the configured range with conflict checking. */
@@ -53,6 +149,7 @@ export class AllocationsService {
   /** Manual allocation with full uniqueness check on (node, ip, port, protocol). */
   async allocate(nodeId: string, ip: string, port: number, protocol: Protocol, actorId: string, hostname?: string) {
     await this.validateNode(nodeId, ip, protocol);
+    await this.indexes();
     ip = ip.trim();
     const alias = this.normalizeHostname(hostname);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new BadRequestException("Port out of range");
@@ -90,7 +187,7 @@ export class AllocationsService {
     if (await this.allocations.exists({ _id: { $ne: current._id }, nodeId: current.nodeId, port: current.port, protocol: current.protocol }))
       throw new ConflictException("Another allocation already uses this node port");
     const allocation = await this.allocations.findOneAndUpdate({ _id: current._id, ip: current.ip, hostname: current.hostname ?? null }, {
-      $set: { ip, ...(hostname ? { hostname } : {}) },
+      $set: { ip, ...(hostname ? { hostname } : {}), ...(current.managedDns && (ip !== current.ip || hostname !== current.hostname) ? {managedDns:false} : {}) },
       ...(!hostname ? { $unset: { hostname: "" } } : {}),
       $push: { history: { at: new Date(), action: "edit", byUserId: actorId } },
     }, { new: true }).catch((error: { code?: number }) => { if (error.code === 11000) throw new ConflictException("Port already allocated"); throw error; });
@@ -119,3 +216,4 @@ export class AllocationsService {
     return this.allocations.findByIdAndUpdate(id, { serviceId }, { new: true });
   }
 }
+

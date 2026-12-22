@@ -7,6 +7,7 @@ import { GlassCard, useToast } from "@/components/glass";
 type Values = Record<string, string>;
 
 const FIELDS: { key: string; label: string; kind?: "number" | "select"; options?: string[]; help?: string }[] = [
+  { key: "level-seed", label: "World seed", help: "Applies only when a new world is generated. Existing worlds are never changed by saving a seed." },
   { key: "motd", label: "Server message", help: "Shown in the multiplayer server list." },
   { key: "max-players", label: "Maximum players", kind: "number" },
   { key: "difficulty", label: "Difficulty", kind: "select", options: ["peaceful", "easy", "normal", "hard"] },
@@ -18,6 +19,8 @@ const FIELDS: { key: string; label: string; kind?: "number" | "select"; options?
 
 const TOGGLES = [
   ["online-mode", "Online mode", "Verify players with Minecraft account services."],
+  ["generate-structures", "Generate structures", "Applies to newly generated terrain."],
+  ["hardcore", "Hardcore mode", "Permanent death rules; enable only intentionally."],
   ["pvp", "Player versus player", "Allow players to damage one another."],
   ["white-list", "Whitelist", "Only allow players on the whitelist to join."],
   ["allow-flight", "Allow flight", "Do not kick players for flying."],
@@ -124,7 +127,7 @@ export function MinecraftProperties({ serviceId }: { serviceId: string }) {
         <div className="grid gap-3 sm:grid-cols-2">
           {TOGGLES.map(([key, label, help]) => (
             <label key={key} className="flex items-start gap-3 rounded-lg border border-white/10 p-3">
-              <input type="checkbox" className="mt-1" checked={(values[key] ?? "true") === "true"} onChange={(e) => set(key, String(e.target.checked))} />
+              <input type="checkbox" className="mt-1" checked={(values[key] ?? (["hardcore","white-list","allow-flight","enable-command-block"].includes(key) ? "false" : "true")) === "true"} onChange={(e) => set(key, String(e.target.checked))} />
               <span><span className="block text-sm font-medium">{label}</span><span className="mt-0.5 block text-[11px] text-muted">{help}</span></span>
             </label>
           ))}
@@ -138,3 +141,4 @@ export function MinecraftProperties({ serviceId }: { serviceId: string }) {
     </GlassCard>
   );
 }
+
