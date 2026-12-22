@@ -99,6 +99,8 @@ export interface NodeHeartbeat {
   os?: string;
   osVersion?: string;
   architecture?: string;
+  publicIpv4?: string;
+  publicIpSource?: "aws-imdsv2" | "https-egress";
   at: string;
 }
 

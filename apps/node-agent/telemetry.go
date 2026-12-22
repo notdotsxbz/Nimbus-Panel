@@ -49,6 +49,8 @@ type heartbeat struct {
 	OS                string  `json:"os,omitempty"`
 	OSVersion         string  `json:"osVersion,omitempty"`
 	Architecture      string  `json:"architecture,omitempty"`
+	PublicIPv4        string  `json:"publicIpv4,omitempty"`
+	PublicIPSource    string  `json:"publicIpSource,omitempty"`
 }
 
 const agentVersion = "1.0.0"

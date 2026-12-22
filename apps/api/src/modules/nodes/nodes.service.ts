@@ -73,7 +73,10 @@ export class NodesService {
   async list() {
     await this.nodes.updateMany({ online: true, status: { $ne: "retired" }, lastHeartbeatAt: { $not: { $gte: new Date(Date.now() - 60_000) } } }, { $set: { online: false } });
     const rows = await this.nodes.find({ status: { $ne: "retired" } }).sort({ name: 1 });
-    return Promise.all(rows.map(async node => ({ ...node.toObject(), connection: await this.connectionStatus(node) })));
+    return Promise.all(rows.map(async node => {
+      const connection = await this.connectionStatus(node);
+      return { ...node.toObject(), online: connection.status === "online", connection };
+    }));
   }
 
   async get(id: string) {
@@ -82,18 +85,29 @@ export class NodesService {
     return node;
   }
 
-  /** A heartbeat alone never establishes readiness for control-plane commands. */
+  /** IP identity is separate from authenticated command access. Neither
+   * implies that Internet clients can reach a game port. */
   async connectionStatus(node: NodeDocument) {
     const heartbeatFresh = node.online === true && !!node.lastHeartbeatAt && Date.now() - new Date(node.lastHeartbeatAt).getTime() <= 60_000;
-    if (node.status === "enrolling") return { status: "enrolling", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Waiting for node enrollment." };
-    if (node.status === "retired" || !heartbeatFresh) return { status: "offline", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Heartbeat missing or stale; command connection not verified." };
+    const observed = node.lastHeartbeat?.publicIpv4;
+    const source = node.lastHeartbeat?.publicIpSource;
+    const validObservation = heartbeatFresh && typeof observed === "string" && isIP(observed) === 4 && (source === "aws-imdsv2" || source === "https-egress");
+    const publicIpStatus = !validObservation ? "unverified" : observed === node.ip ? "matched" : "mismatch";
+    const address = { publicIpStatus, observedPublicIp: validObservation ? observed : null, publicIpSource: validObservation ? source : null };
+    const addressNote = publicIpStatus === "mismatch"
+      ? "Configured public IP differs from the node-reported IPv4. Check the node public IP, allocations and DNS."
+      : publicIpStatus === "unverified" ? "Public IPv4 not verified. Upgrade the agent or check its address discovery connectivity."
+      : "Configured public IP matches the node observation; public game-port reachability is not verified.";
+    if (node.status === "enrolling") return { status: "enrolling", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Waiting for node enrollment.", ...address, addressNote };
+    if (node.status === "retired" || !heartbeatFresh) return { status: "offline", heartbeatFresh: false, agentReachable: null, checkedAt: null, note: "Heartbeat missing or stale; command connection not verified.", ...address, addressNote };
     const probe = await this.probeAgent(node);
     return {
-      status: !probe.reachable ? "degraded" : node.maintenanceMode || node.status === "maintenance" ? "maintenance" : "online",
+      status: !probe.reachable || publicIpStatus !== "matched" ? "degraded" : node.maintenanceMode || node.status === "maintenance" ? "maintenance" : "online",
       heartbeatFresh: true,
       agentReachable: probe.reachable,
       checkedAt: new Date().toISOString(),
       note: probe.note,
+      ...address, addressNote,
     };
   }
 
@@ -114,7 +128,8 @@ export class NodesService {
     }
     await node.save();
     await this.audit.log({ actorId, action: "nodes.update", targetType: "node", targetId: id, sensitive: true });
-    return node;
+    const connection = await this.connectionStatus(node);
+    return { ...node.toObject(), online: connection.status === "online", connection };
   }
 
   /**
@@ -129,14 +144,15 @@ export class NodesService {
       node.online = false;
       await node.save();
     }
+    const connection = await this.connectionStatus(node);
     return {
       nodeId: id,
-      online: node.online,
+      online: connection.status === "online",
       maintenanceMode: node.maintenanceMode,
       lastHeartbeat: node.lastHeartbeat ?? null,
       lastHeartbeatAt: node.lastHeartbeatAt ?? null,
       heartbeatAgeSeconds: Number.isFinite(staleMs) ? Math.round(staleMs / 1000) : null,
-      connection: await this.connectionStatus(node),
+      connection,
       note: !Number.isFinite(staleMs) ? "No heartbeat received." : staleMs > 60_000 || !node.online
         ? "Heartbeat is stale or unavailable."
         : "Heartbeat is fresh; see the separate command connection result.",
@@ -322,6 +338,8 @@ export class NodesService {
       os?: string;
       osVersion?: string;
       architecture?: string;
+      publicIpv4?: string;
+      publicIpSource?: "aws-imdsv2" | "https-egress";
     },
   ) {
     if (!hb || typeof hb !== "object") throw new BadRequestException("Heartbeat payload is required");
@@ -472,4 +490,3 @@ export class NodesService {
     await this.nodes.updateOne({ _id: id }, { online: false });
   }
 }
-
