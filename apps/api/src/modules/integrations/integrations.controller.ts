@@ -68,9 +68,21 @@ export class IntegrationsController {
 
   @Post("minecraft-dns")
   @Roles("owner")
-  saveMinecraftDns(@Body() dto: { domain: string; zoneId: string; apiToken: string }, @CurrentUser() user: AuthUser) {
+  saveMinecraftDns(@Body() dto: { domain: string; zoneId: string; apiToken: string; preserveExisting?:boolean }, @CurrentUser() user: AuthUser) {
     return this.integrations.saveMinecraftDns(dto, user.id);
   }
+
+  @Post("minecraft-dns/validate")
+  @Roles("owner")
+  validateMinecraftDns(@Body() dto: {domain:string;zoneId:string;apiToken:string}) { return this.integrations.validateMinecraftDns(dto); }
+
+  @Post("minecraft-dns/legacy-token")
+  @Roles("owner")
+  rotateLegacyMinecraftDns(@Body() dto: {domain:string;zoneId:string;apiToken:string}, @CurrentUser() user:AuthUser) {return this.integrations.rotateLegacyMinecraftDns(dto,user.id);}
+
+  @Delete("minecraft-dns")
+  @Roles("owner")
+  resetMinecraftDns(@CurrentUser() user:AuthUser) {return this.integrations.resetMinecraftDns(user.id);}
 
   @Get("google-drive")
   googleDriveStatus() {
@@ -101,4 +113,5 @@ export class IntegrationsController {
     return this.integrations.disconnectFirebase(user.id);
   }
 }
+
 

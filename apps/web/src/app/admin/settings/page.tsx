@@ -8,6 +8,7 @@ import { CaptchaSettings } from "@/components/captcha-settings";
 import { MaintenanceSettings } from "@/components/maintenance-settings";
 
 type FirebaseStatus = { connected: boolean; projectId: string | null; webConfigured?: boolean; connectedAt: string | null };
+type MinecraftDnsStatus = {configured:boolean;domain:string|null;zoneId:string|null;legacy:{domain:string;zoneId:string}[];customAddresses:number;managedAllocations:number};
 type ConnectionStatus = { connected: boolean; zoneId?: string | null; connectedAt: string | null; reconnectRequired?: boolean };
 
 export default function AdminSettings() {
@@ -26,8 +27,13 @@ export default function AdminSettings() {
   const [firebaseWeb, setFirebaseWeb] = useState({ apiKey: "", authDomain: "", projectId: "", appId: "", storageBucket: "", messagingSenderId: "", googleClientId: "" });
   const [cfToken, setCfToken] = useState("");
   const [cfZone, setCfZone] = useState("");
-  const [minecraftDns, setMinecraftDns] = useState<{configured:boolean;domain:string|null;zoneId:string|null}>({configured:false,domain:null,zoneId:null});
+  const [minecraftDns, setMinecraftDns] = useState<MinecraftDnsStatus>({configured:false,domain:null,zoneId:null,legacy:[],customAddresses:0,managedAllocations:0});
   const [minecraftDnsForm, setMinecraftDnsForm] = useState({ domain:"", zoneId:"", apiToken:"" });
+  const [legacyDnsChoice,setLegacyDnsChoice] = useState("");
+  const [legacyDnsToken,setLegacyDnsToken] = useState("");
+  const [dnsValidation,setDnsValidation] = useState(false);
+  const dnsChanging = minecraftDns.configured && (minecraftDnsForm.domain.trim().toLowerCase().replace(/\.$/,"")!==minecraftDns.domain || minecraftDnsForm.zoneId.trim().toLowerCase()!==minecraftDns.zoneId);
+  const dnsReady = !!(minecraftDnsForm.domain && minecraftDnsForm.zoneId && minecraftDnsForm.apiToken);
   const [googleClientId, setGoogleClientId] = useState("");
   const [googleClientSecret, setGoogleClientSecret] = useState("");
   const [firebaseOpen, setFirebaseOpen] = useState(false);
@@ -60,7 +66,7 @@ export default function AdminSettings() {
     }
   };
 
-  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); void api.get<{configured:boolean}>("/integrations/modrinth").then(s=>setModrinthConfigured(s.configured)).catch(()=>{}); void api.get<{configured:boolean;domain:string|null;zoneId:string|null}>("/integrations/minecraft-dns").then(s=>{setMinecraftDns(s);setMinecraftDnsForm(f=>({...f,domain:s.domain??"",zoneId:s.zoneId??""}));}).catch(()=>{}); }, []);
+  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); void api.get<{configured:boolean}>("/integrations/modrinth").then(s=>setModrinthConfigured(s.configured)).catch(()=>{}); void api.get<MinecraftDnsStatus>("/integrations/minecraft-dns").then(s=>{setMinecraftDns(s);setMinecraftDnsForm(f=>({...f,domain:s.domain??"",zoneId:s.zoneId??""}));}).catch(()=>{}); }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -190,23 +196,47 @@ export default function AdminSettings() {
             <h2 className="font-semibold">Minecraft custom addresses</h2>
             <span className="text-xs text-muted">{minecraftDns.configured ? `Configured · .${minecraftDns.domain}` : "Not configured"}</span>
           </div>
-          <p className="mt-2 text-sm text-muted">Choose a domain you manage, such as play.cyou. Each customer can create two custom addresses across all their servers. The Minecraft DNS token is stored independently of the website Cloudflare connection.</p>
-          {discordOwner && <form className="mt-4 space-y-3" onSubmit={async e=>{
-            e.preventDefault(); setBusy(true);
-            try {
-              const result = await api.post<{configured:boolean;domain:string|null;zoneId:string|null}>("/integrations/minecraft-dns",minecraftDnsForm);
-              setMinecraftDns(result);setMinecraftDnsForm(f=>({...f,domain:result.domain??"",zoneId:result.zoneId??"",apiToken:""}));show("Minecraft DNS configured","ok");
-            } catch(error) {show(error instanceof Error?error.message:"Minecraft DNS configuration failed","err");} finally {setBusy(false);}
-          }}>
-            <label className="label">Address suffix</label>
-            <input className="input w-full" required placeholder="play.cyou" disabled={minecraftDns.configured} value={minecraftDnsForm.domain} onChange={e=>setMinecraftDnsForm(f=>({...f,domain:e.target.value}))} />
-            <label className="label">Cloudflare Zone ID</label>
-            <input className="input w-full" required disabled={minecraftDns.configured} value={minecraftDnsForm.zoneId} onChange={e=>setMinecraftDnsForm(f=>({...f,zoneId:e.target.value}))} />
-            <label className="label">Cloudflare scoped DNS API token</label>
-            <input className="input w-full" type="password" autoComplete="off" required value={minecraftDnsForm.apiToken} onChange={e=>setMinecraftDnsForm(f=>({...f,apiToken:e.target.value}))} />
-            <p className="text-xs text-muted">Requires access to the selected zone and DNS write permission. Choose the suffix carefully: the zone and suffix stay fixed after setup to protect existing addresses. You can rotate the token.</p>
-            <button className="btn-primary" disabled={busy||!minecraftDnsForm.domain||!minecraftDnsForm.zoneId||!minecraftDnsForm.apiToken}>{minecraftDns.configured?"Rotate DNS token":"Validate & configure"}</button>
-          </form>}
+          <p className="mt-2 text-sm text-muted">Choose a domain you manage. Customers can create two custom addresses across all their servers. This DNS connection is separate from the website Cloudflare integration.</p>
+          {discordOwner && <div className="mt-4 space-y-4">
+            <form className="space-y-3" onSubmit={async e=>{
+              e.preventDefault();
+              if(dnsChanging && !window.confirm("Switch the suffix for NEW addresses? Existing addresses and port pools will remain on their original domain and will continue to be managed. Keep ownership of the old domain and its token."))return;
+              setBusy(true);
+              try {
+                const result = await api.post<MinecraftDnsStatus>("/integrations/minecraft-dns",{...minecraftDnsForm,preserveExisting:dnsChanging});
+                setMinecraftDns(result);setMinecraftDnsForm({domain:result.domain??"",zoneId:result.zoneId??"",apiToken:""});setDnsValidation(false);show("Minecraft DNS configured","ok");
+              } catch(error) {show(error instanceof Error?error.message:"Minecraft DNS configuration failed","err");} finally {setBusy(false);}
+            }}>
+              <label className="label">Address suffix</label>
+              <input className="input w-full" required placeholder="play.cyou" value={minecraftDnsForm.domain} onChange={e=>{setDnsValidation(false);setMinecraftDnsForm(f=>({...f,domain:e.target.value}));}} />
+              <label className="label">Cloudflare Zone ID</label>
+              <input className="input w-full" required value={minecraftDnsForm.zoneId} onChange={e=>{setDnsValidation(false);setMinecraftDnsForm(f=>({...f,zoneId:e.target.value}));}} />
+              <label className="label">Cloudflare scoped DNS API token</label>
+              <input className="input w-full" type="password" autoComplete="off" required value={minecraftDnsForm.apiToken} onChange={e=>{setDnsValidation(false);setMinecraftDnsForm(f=>({...f,apiToken:e.target.value}));}} />
+              <p className="text-xs text-muted">Validation creates and removes a unique temporary TXT record to confirm DNS write access. The new settings are validated again before saving.</p>
+              {dnsChanging && <p className="rounded-lg border border-amber-300/20 p-3 text-xs text-amber-200">Staged migration: new customer addresses use the new suffix. Existing addresses and allocations continue using their original domain. Do not remove old zones or revoke old tokens while they are in use.</p>}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-ghost" disabled={busy||!dnsReady} onClick={async()=>{setBusy(true);setDnsValidation(false);try{await api.post("/integrations/minecraft-dns/validate",minecraftDnsForm);setDnsValidation(true);show("DNS read and write verified","ok");}catch(error){show(error instanceof Error?error.message:"DNS validation failed","err");}finally{setBusy(false);}}}>Validate credentials</button>
+                <button className="btn-primary" disabled={busy||!dnsReady}>{dnsChanging?"Switch domain safely":minecraftDns.configured?"Rotate DNS token":"Validate & configure"}</button>
+              </div>
+              {dnsValidation && <p className="text-sm text-emerald-400" role="status">DNS read and write permissions verified. Settings are not saved until you submit.</p>}
+            </form>
+            {!!minecraftDns.legacy?.length && <div className="space-y-3 border-t border-white/10 pt-4">
+              <h3 className="font-medium">Previous DNS zones</h3>
+              <p className="text-xs text-muted">Old addresses stay managed with their original credentials. Rotate an expiring token without changing the current suffix.</p>
+              <select className="input w-full" value={legacyDnsChoice} onChange={e=>{setLegacyDnsChoice(e.target.value);setLegacyDnsToken("");}}>
+                <option value="">Select previous DNS configuration</option>
+                {minecraftDns.legacy.map(c=><option key={c.domain+"|"+c.zoneId} value={c.domain+"|"+c.zoneId}>{c.domain} · {c.zoneId}</option>)}
+              </select>
+              <input type="password" autoComplete="off" className="input w-full" placeholder="New scoped API token" value={legacyDnsToken} onChange={e=>setLegacyDnsToken(e.target.value)}/>
+              <button className="btn-ghost" disabled={busy||!legacyDnsChoice||!legacyDnsToken} onClick={async()=>{setBusy(true);try{const [domain,zoneId]=legacyDnsChoice.split("|");setMinecraftDns(await api.post<MinecraftDnsStatus>("/integrations/minecraft-dns/legacy-token",{domain,zoneId,apiToken:legacyDnsToken}));setLegacyDnsToken("");show("Previous DNS token rotated","ok");}catch(error){show(error instanceof Error?error.message:"Token rotation failed","err");}finally{setBusy(false);}}}>Rotate previous token</button>
+            </div>}
+            {minecraftDns.configured && <div className="space-y-2 border-t border-white/10 pt-4">
+              <p className="text-xs text-muted">{minecraftDns.customAddresses??0} custom addresses · {minecraftDns.managedAllocations??0} managed allocations</p>
+              <button className="btn-danger" disabled={busy||!!minecraftDns.customAddresses||!!minecraftDns.managedAllocations} onClick={async()=>{if(!window.confirm("Reset the active Minecraft DNS configuration? Existing Cloudflare records will not be deleted."))return;setBusy(true);try{setMinecraftDns(await api.del<MinecraftDnsStatus>("/integrations/minecraft-dns"));setMinecraftDnsForm({domain:"",zoneId:"",apiToken:""});setDnsValidation(false);show("Active DNS configuration reset","ok");}catch(error){show(error instanceof Error?error.message:"Reset failed","err");}finally{setBusy(false);}}}>Reset DNS configuration</button>
+              <p className="text-xs text-muted">Reset is available only when no custom addresses or managed port allocations remain. Prior credentials are archived securely for cleanup; DNS records are not deleted.</p>
+            </div>}
+          </div>}
         </GlassCard>
 
         <GlassCard className="p-6">
@@ -321,4 +351,5 @@ export default function AdminSettings() {
     </div>
   );
 }
+
 

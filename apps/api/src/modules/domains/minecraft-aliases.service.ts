@@ -164,8 +164,8 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cleanup(row: MinecraftAliasDocument) {
-    const config = await this.config();
-    if (config.zoneId !== row.zoneId) throw new BadRequestException("Restore the original DNS zone before removing this address");
+    const config = await this.integrations.minecraftDnsCredentialsFor(row.hostname,row.zoneId);
+    if (!config || config.zoneId !== row.zoneId) throw new BadRequestException("Restore the original DNS zone before removing this address");
     for (const [name, type] of [[row.hostname, "CNAME"], ["_minecraft._tcp." + row.hostname, "SRV"]]) {
       for (const record of await this.records(config, name)) {
         // Never delete unrelated DNS records, even if an administrator recreated the name.
@@ -206,4 +206,5 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     } finally { this.sweeping = false; }
   }
 }
+
 

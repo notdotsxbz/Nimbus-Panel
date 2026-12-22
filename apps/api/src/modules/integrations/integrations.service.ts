@@ -6,6 +6,9 @@ import { environmentCaptcha, verifyCaptcha, type CaptchaCredentials } from "../a
 import { env } from "../../config/env";
 import { IntegrationSetting, IntegrationSettingDocument } from "./integration.schema";
 
+type MinecraftDnsConfig = { domain: string; token: string; zoneId: string };
+type MinecraftDnsState = { active: MinecraftDnsConfig | null; legacy: MinecraftDnsConfig[] };
+
 type ServiceAccount = { type?: string; project_id?: string; client_email?: string; private_key?: string };
 type FirebaseWebConfig = { apiKey: string; authDomain: string; projectId: string; appId: string; storageBucket?: string; messagingSenderId?: string; googleClientId?: string };
 
@@ -276,53 +279,137 @@ export class IntegrationsService implements OnModuleInit {
     return JSON.parse(this.decrypt(saved.encryptedValue)) as { token: string; zoneId: string };
   }
 
-  /** Separate managed Minecraft DNS zone; existing website DNS credentials are untouched. */
-  async minecraftDnsCredentials(): Promise<{ domain: string; token: string; zoneId: string } | null> {
-    const saved = await this.settings.findOne({ key: "minecraft-dns" });
-    return saved ? JSON.parse(this.decrypt(saved.encryptedValue)) : null;
+  /** The encrypted record retains former zones so live addresses remain managed. */
+  private async minecraftDnsState() {
+    const row = await this.settings.findOne({ key: "minecraft-dns" }).lean();
+    const value = row ? JSON.parse(this.decrypt(row.encryptedValue)) : null;
+    const state: MinecraftDnsState = value && "active" in value ? value : { active: value, legacy: [] };
+    return { row, state };
+  }
+
+  async minecraftDnsCredentials(): Promise<MinecraftDnsConfig | null> {
+    return (await this.minecraftDnsState()).state.active;
+  }
+
+  /** Resolve the original zone by the exact managed address suffix and, for aliases, zone ID. */
+  async minecraftDnsCredentialsFor(hostname: string, zoneId?: string): Promise<MinecraftDnsConfig | null> {
+    const { state } = await this.minecraftDnsState();
+    const suffix = hostname.toLowerCase().slice(hostname.indexOf(".") + 1);
+    return [state.active, ...state.legacy].find(c => c && c.domain === suffix && (!zoneId || zoneId === c.zoneId)) ?? null;
+  }
+
+  private async dnsReferences() {
+    const db = this.settings.db;
+    const [customAddresses, managedAllocations] = await Promise.all([
+      db.collection("minecraft_aliases").countDocuments({}),
+      db.collection("allocations").countDocuments({managedDns:true}),
+    ]);
+    return {customAddresses, managedAllocations};
   }
 
   async minecraftDnsStatus() {
-    const config = await this.minecraftDnsCredentials();
-    return { configured: !!config, domain: config?.domain ?? null, zoneId: config?.zoneId ?? null };
+    const { state } = await this.minecraftDnsState();
+    const config = state.active;
+    return { configured: !!config, domain: config?.domain ?? null, zoneId: config?.zoneId ?? null,
+      legacy: state.legacy.map(({domain,zoneId})=>({domain,zoneId})), ...await this.dnsReferences() };
   }
 
-  async saveMinecraftDns(dto: { domain: string; zoneId: string; apiToken: string }, actorId: string) {
-    const domain = typeof dto.domain === "string" ? dto.domain.toLowerCase().trim().replace(/\.$/, "") : "";
-    const zoneId = typeof dto.zoneId === "string" ? dto.zoneId.trim() : "";
-    const token = typeof dto.apiToken === "string" ? dto.apiToken.trim() : "";
-    if (domain.length > 253 || !domain.includes(".") || !domain.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || !/^[a-f0-9]{32}$/i.test(zoneId) || !token || token.length > 4096)
+  private async verifyMinecraftDns(dto: { domain: string; zoneId: string; apiToken: string }): Promise<MinecraftDnsConfig> {
+    const domain = typeof dto?.domain === "string" ? dto.domain.toLowerCase().trim().replace(/\.$/, "") : "";
+    const zoneId = typeof dto?.zoneId === "string" ? dto.zoneId.trim().toLowerCase() : "";
+    const token = typeof dto?.apiToken === "string" ? dto.apiToken.trim() : "";
+    // Leave space for generated node labels and Minecraft SRV prefixes.
+    if (domain.length > 210 || !domain.includes(".") || !domain.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || !/^[a-f0-9]{32}$/i.test(zoneId) || !token || token.length > 4096)
       throw new BadRequestException("Enter your managed DNS domain, Cloudflare Zone ID and scoped API token");
-    const old = await this.settings.findOne({ key: "minecraft-dns" }).lean();
-    if (old) {
-      const previous = JSON.parse(this.decrypt(old.encryptedValue));
-      if (previous.domain !== domain || previous.zoneId !== zoneId) throw new ConflictException("Managed DNS domain and zone are fixed; contact the administrator for a managed migration");
-    }
-    const response = await fetch("https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId), {
-      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(10_000),
-    });
-    const result = await response.json() as { success?: boolean; result?: { id?: string; name?: string } };
-    const zoneName = result.result?.name?.toLowerCase();
-    if (!response.ok || !result.success || result.result?.id !== zoneId || !zoneName || !(domain === zoneName || domain.endsWith("." + zoneName)))
+    const base = "https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId);
+    const call = async (path:string, method="GET", body?:unknown) => {
+      try {
+        const response = await fetch(base+path,{method,headers:{authorization:"Bearer "+token,"content-type":"application/json"},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw Error("rejected");
+        return result.result;
+      } catch { throw new BadRequestException("Cloudflare rejected the DNS validation. Confirm Zone Read and DNS Read/Edit permissions and retry."); }
+    };
+    const zone = await call("");
+    const zoneName = zone?.name?.toLowerCase();
+    if (zone?.id !== zoneId || !zoneName || !(domain === zoneName || domain.endsWith("." + zoneName)))
       throw new BadRequestException("The Cloudflare token/zone does not manage the selected suffix");
-    // Confirm read access without touching any DNS records.
-    const dns = await fetch("https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId) + "/dns_records?per_page=1", {
-      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(10_000),
-    });
-    const check = await dns.json() as { success?: boolean };
-    if (!dns.ok || !check.success) throw new BadRequestException("The Cloudflare token cannot read DNS records");
+    // A unique temporary TXT validates actual write permission, not just DNS read.
+    const nonce = randomBytes(12).toString("hex");
+    const name = "_nimbus-check-"+nonce+"."+domain;
+    const comment = "nimbus-validation:"+nonce;
+    const query = "?name.exact="+encodeURIComponent(name)+"&per_page=100";
+    const existing = await call("/dns_records"+query);
+    if (!Array.isArray(existing) || existing.length) throw new ConflictException("DNS validation name already exists; retry");
+    let writeError:unknown;
     try {
-      const saved = await this.settings.updateOne(
-        { key: "minecraft-dns", ...(old ? { encryptedValue: old.encryptedValue } : { encryptedValue: { $exists: false } }) },
-        { $set: { encryptedValue: this.encrypt(JSON.stringify({ domain, zoneId, token })), projectId: zoneId, connectedAt: new Date(), updatedBy: actorId } },
-        { upsert: !old },
+      const record = await call("/dns_records","POST",{type:"TXT",name,content:nonce,ttl:60,comment});
+      if (!record?.id || record.name!==name || record.type!=="TXT" || record.comment!==comment) throw new BadRequestException("DNS write could not be verified");
+    } catch(error) { writeError=error; }
+    // Recover from an ambiguous POST, and never delete an unrelated record.
+    const records = await call("/dns_records"+query);
+    if(!Array.isArray(records))throw new BadRequestException("DNS validation cleanup could not be confirmed");
+    const owned = records.filter(r=>r.name===name && r.type==="TXT" && r.comment===comment && typeof r.id==="string");
+    for(const record of owned) await call("/dns_records/"+encodeURIComponent(record.id),"DELETE");
+    if(writeError)throw writeError;
+    if(owned.length!==1)throw new BadRequestException("DNS write verification failed; retry");
+    return { domain, zoneId, token };
+  }
+
+  async validateMinecraftDns(dto: { domain: string; zoneId: string; apiToken: string }) {
+    const {domain,zoneId}=await this.verifyMinecraftDns(dto);
+    return {valid:true,domain,zoneId};
+  }
+
+  private async storeMinecraftDns(row: Awaited<ReturnType<IntegrationsService["minecraftDnsState"]>>["row"], state: MinecraftDnsState, actorId:string) {
+    try {
+      const result = await this.settings.updateOne(
+        {key:"minecraft-dns",...(row?{encryptedValue:row.encryptedValue}:{encryptedValue:{$exists:false}})},
+        {$set:{encryptedValue:this.encrypt(JSON.stringify(state)),projectId:state.active?.zoneId??"",connectedAt:new Date(),updatedBy:actorId}},
+        {upsert:!row},
       );
-      if (!saved.modifiedCount && !saved.upsertedCount) throw new ConflictException("Managed DNS settings changed; reload and retry");
-    } catch (error) {
-      if ((error as {code?: number}).code === 11000) throw new ConflictException("Managed DNS settings changed; reload and retry");
-      throw error;
+      if(!result.modifiedCount && !result.upsertedCount)throw new ConflictException("Managed DNS settings changed; reload and retry");
+    }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Managed DNS settings changed; reload and retry");throw error;}
+  }
+
+  async saveMinecraftDns(dto: { domain: string; zoneId: string; apiToken: string; preserveExisting?:boolean }, actorId: string) {
+    const {row,state}=await this.minecraftDnsState();
+    const next=await this.verifyMinecraftDns(dto);
+    const configs=[...(state.active?[state.active]:[]),...state.legacy];
+    const changing=!!state.active && (state.active.domain!==next.domain || state.active.zoneId!==next.zoneId);
+    if(changing && dto.preserveExisting!==true)throw new ConflictException("Confirm the migration: existing addresses stay on their original DNS zone");
+    // An identical suffix moved to a different Cloudflare zone is ambiguous for old allocation rows.
+    // Block it while resources exist; a different suffix may migrate immediately.
+    if(configs.some(c=>c.domain===next.domain && c.zoneId!==next.zoneId)){
+      const refs=await this.dnsReferences();
+      if(refs.customAddresses || refs.managedAllocations)throw new ConflictException("This suffix belongs to a previous zone. Remove all managed addresses and allocations first, or choose a different suffix.");
     }
-    return { configured: true, domain, zoneId };
+    // All credentials for the same zone can use its newly validated token.
+    const legacy=configs.filter(c=>!(c.domain===next.domain && c.zoneId===next.zoneId))
+      .map(c=>c.zoneId===next.zoneId?{...c,token:next.token}:c);
+    if(legacy.length>30)throw new ConflictException("Too many previous DNS configurations; contact the administrator");
+    await this.storeMinecraftDns(row,{active:next,legacy},actorId);
+    return this.minecraftDnsStatus();
+  }
+
+  async rotateLegacyMinecraftDns(dto:{domain:string;zoneId:string;apiToken:string}, actorId:string) {
+    const {row,state}=await this.minecraftDnsState();
+    const next=await this.verifyMinecraftDns(dto);
+    if(!state.legacy.some(c=>c.domain===next.domain && c.zoneId===next.zoneId))throw new BadRequestException("Previous DNS configuration not found");
+    const update=(c:MinecraftDnsConfig)=>c.zoneId===next.zoneId?{...c,token:next.token}:c;
+    await this.storeMinecraftDns(row,{active:state.active?update(state.active):null,legacy:state.legacy.map(update)},actorId);
+    return this.minecraftDnsStatus();
+  }
+
+  async resetMinecraftDns(actorId:string) {
+    const {row,state}=await this.minecraftDnsState();
+    const refs=await this.dnsReferences();
+    if(refs.customAddresses || refs.managedAllocations)throw new ConflictException("Remove custom addresses and managed allocations before resetting DNS");
+    if(row && state.active){
+      // Keep encrypted prior credentials to recover in-flight DNS work safely.
+      await this.storeMinecraftDns(row,{active:null,legacy:[state.active,...state.legacy]},actorId);
+    }
+    return this.minecraftDnsStatus();
   }
 
   async googleDriveStatus() {
@@ -558,4 +645,5 @@ export class IntegrationsService implements OnModuleInit {
     return { connected: false };
   }
 }
+
 

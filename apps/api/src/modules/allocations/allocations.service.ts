@@ -104,8 +104,6 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     if(this.syncing)return;
     this.syncing=true;
     try {
-      const config=await this.integrations.minecraftDnsCredentials();
-      if(!config)return;
       const nodeIds=await this.allocations.distinct("nodeId",{managedDns:true});
       for(const nodeId of nodeIds) {
         try {
@@ -124,8 +122,16 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
             if(!changed.modifiedCount)continue;
             node.ip=observed;
           }
-          const hostname=await this.ensureNodeDns(config,String(nodeId),node.ip);
-          await this.allocations.updateMany({nodeId,managedDns:true,hostname},{$set:{ip:node.ip}});
+          const hostnames=await this.allocations.distinct("hostname",{nodeId,managedDns:true});
+          for(const hostname of hostnames){
+            if(typeof hostname!=="string")continue;
+            try{
+              const config=await this.integrations.minecraftDnsCredentialsFor(hostname);
+              if(!config || hostname!=="node-"+String(nodeId)+"."+config.domain)continue;
+              await this.ensureNodeDns(config,String(nodeId),node.ip);
+              await this.allocations.updateMany({nodeId,managedDns:true,hostname},{$set:{ip:node.ip}});
+            }catch{this.logger.warn("Managed DNS reconciliation failed for "+hostname);}
+          }
         } catch {this.logger.warn("Managed DNS reconciliation failed for node "+String(nodeId));}
       }
     } catch {this.logger.warn("Managed DNS reconciliation unavailable");}
@@ -216,4 +222,5 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     return this.allocations.findByIdAndUpdate(id, { serviceId }, { new: true });
   }
 }
+
 
