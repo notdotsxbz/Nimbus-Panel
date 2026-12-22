@@ -17,6 +17,6 @@ import { DomainsService } from "./domains.service";
   ],
   controllers: [DomainsController, MinecraftAliasesController],
   providers: [DomainsService, MinecraftAliasesService],
-  exports: [DomainsService],
+  exports: [DomainsService, MinecraftAliasesService],
 })
 export class DomainsModule {}

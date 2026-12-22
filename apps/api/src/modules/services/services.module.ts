@@ -1,3 +1,4 @@
+import { DomainsModule } from "../domains/domains.module";
 import { Module } from "@nestjs/common";
 import { MongooseModule } from "@nestjs/mongoose";
 import { AuditModule } from "../audit/audit.module";
@@ -12,6 +13,7 @@ import { ServicesService } from "./services.service";
     MongooseModule.forFeature([{ name: Service.name, schema: ServiceSchema }, { name: User.name, schema: UserSchema }]),
     NodesModule,
     AuditModule,
+    DomainsModule,
   ],
   controllers: [ServicesController],
   providers: [ServicesService],

@@ -46,7 +46,7 @@ export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
     finally { setBusy(false); }
   };
   const remove = async (id: string) => {
-    if (!window.confirm("Remove this custom Minecraft address? The default address and server files are unchanged.")) return;
+    if (!window.confirm("Remove this custom Minecraft address and its managed Cloudflare CNAME and SRV records? The default address and server files are unchanged.")) return;
     setBusy(true); setError(null);
     try { setData(await api.del<AddressData>(endpoint + "/" + id)); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not remove address"); }
@@ -74,7 +74,7 @@ export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
       {data?.items.map(row => <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
         <div className="min-w-0 break-all">
           <p className="font-mono text-sm">{row.hostname}</p>
-          <p className="text-xs text-muted">{row.serviceId !== serviceId ? "Another server · " : ""}{row.state === "active" ? row.id === data.primaryId ? "Primary address" : "DNS created" : row.state === "inactive" ? "Service inactive" : "DNS cleanup pending"}</p>
+          <p className="text-xs text-muted">{row.serviceId !== serviceId ? "Another server · " : ""}{row.state === "active" ? row.id === data.primaryId ? "Primary address" : "DNS created" : row.state === "inactive" ? "Service inactive" : "DNS cleanup pending (automatic retry)"}</p>
         </div>
         <div className="flex gap-2">
           {row.state === "active" && row.serviceId === serviceId && data.primaryId !== row.id && <button className="btn-ghost text-xs" disabled={busy} onClick={() => void select(row.id)}>Use address</button>}
