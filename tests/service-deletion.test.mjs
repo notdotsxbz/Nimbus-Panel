@@ -341,7 +341,7 @@ test("Minecraft alias removal deletes only CNAME and SRV records carrying its ow
  const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
  const row={_id:new Types.ObjectId(),hostname:"oakmc.play.cyou",zoneId:"zone",serviceId:new Types.ObjectId()};
  const calls=[];
- const svc=new MinecraftAliasesService({db:{collection:()=>({updateOne:async()=>{}})},deleteOne:async()=>calls.push("release")},{minecraftDnsCredentials:async()=>({zoneId:"zone",domain:"play.cyou",token:"secret"})});
+ const svc=new MinecraftAliasesService({db:{collection:()=>({updateOne:async()=>{}})},deleteOne:async()=>calls.push("release")},{minecraftDnsCredentialsFor:async(hostname,zoneId)=>{assert.equal(hostname,row.hostname);assert.equal(zoneId,row.zoneId);return {zoneId:"zone",domain:"play.cyou",token:"secret"};}});
  svc.records=async (_cfg,name)=>[
   {id:"owned-"+name,type:name.startsWith("_")?"SRV":"CNAME",comment:"nimbus-minecraft:"+row._id},
   {id:"unrelated",type:"CNAME",comment:"different"},
@@ -411,3 +411,4 @@ test("verified port swap claims new allocation before releasing old TCP leases",
   assert.equal(row.primaryAllocationId,String(target));
   assert.equal(row.replacementAllocationId,undefined);
 });
+

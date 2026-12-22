@@ -544,3 +544,20 @@ The plugin catalog also supports server-side mods for Fabric, Forge, NeoForge
 and Quilt, verifying the exact selected Minecraft version and artifact checksum.
 GeyserMC and Floodgate official downloads are linked separately; Bedrock
 connectivity requires a separately published UDP allocation.
+
+
+#### Changing Minecraft DNS settings
+In Admin → Settings → Minecraft custom addresses, enter the new suffix, zone
+ID and token. Validate credentials to test DNS read/write access using a unique
+temporary TXT record, then save. Changing the active suffix is a staged
+migration: all new customer aliases use the new suffix, while existing aliases
+and managed allocation hostnames keep their original domain and credentials.
+No live addresses are renamed or deleted automatically. Customers can create
+a new alias on the new suffix and select it, subject to their existing two
+address quota. Existing port pools continue to reconcile their original DNS
+records. Keep the old domain active and use the previous-zone token rotation
+control before its token expires. Changing zone IDs for the same suffix is
+blocked while managed resources exist, as old allocation rows lack zone IDs.
+Reset is allowed only when no custom alias records or managed allocation
+records remain. It disables the current configuration without deleting Cloudflare
+records; encrypted previous configurations remain available for recovery.

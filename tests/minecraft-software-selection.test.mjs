@@ -218,3 +218,85 @@ test("managed allocation DNS never overwrites an unowned existing record",async(
   assert.equal(requests,2);
  }finally{global.fetch=previous;}
 });
+
+
+test("DNS migration keeps legacy credentials encrypted and routes old addresses to their original zone",async()=>{
+ const {IntegrationsService}=require("../apps/api/dist/modules/integrations/integrations.service.js");
+ let row=null, refs={minecraft_aliases:0,allocations:0};
+ const model={findOne:()=>({lean:async()=>row}),db:{collection:name=>({countDocuments:async()=>refs[name]})},
+  updateOne:async(filter,update)=>{assert.equal(filter.key,"minecraft-dns");row={...update.$set};return {modifiedCount:1};}};
+ const service=new IntegrationsService(model);
+ service.verifyMinecraftDns=async dto=>({domain:dto.domain,zoneId:dto.zoneId,token:dto.apiToken});
+ const old={domain:"play.example.com",zoneId:"old",apiToken:"old-secret"};
+ const fresh={domain:"mc.example.net",zoneId:"new",apiToken:"new-secret"};
+ await service.saveMinecraftDns(old,"owner");
+ refs.minecraft_aliases=1;refs.allocations=50;
+ await assert.rejects(service.saveMinecraftDns(fresh,"owner"),/Confirm the migration/);
+ const saved=await service.saveMinecraftDns({...fresh,preserveExisting:true},"owner");
+ assert.equal(saved.domain,fresh.domain);
+ assert.deepEqual(saved.legacy,[{domain:old.domain,zoneId:old.zoneId}]);
+ assert.doesNotMatch(JSON.stringify(saved),/secret/);
+ assert.doesNotMatch(JSON.stringify(row),/secret/);
+ assert.equal((await service.minecraftDnsCredentialsFor("oakmc.play.example.com","old")).token,"old-secret");
+ assert.equal((await service.minecraftDnsCredentialsFor("node-id.mc.example.net")).token,"new-secret");
+ assert.equal(await service.minecraftDnsCredentialsFor("other.play.example.com","new"),null);
+ assert.equal(await service.minecraftDnsCredentialsFor("different.oakmc.play.example.com"),null);
+ await assert.rejects(service.resetMinecraftDns("owner"),/Remove custom addresses/);
+ await assert.rejects(service.saveMinecraftDns({...old,zoneId:"different",preserveExisting:true},"owner"),/previous zone/);
+ await service.rotateLegacyMinecraftDns({...old,apiToken:"rotated"},"owner");
+ assert.equal((await service.minecraftDnsCredentialsFor("oakmc.play.example.com","old")).token,"rotated");
+ assert.equal((await service.minecraftDnsCredentials()).domain,fresh.domain);
+ refs.minecraft_aliases=refs.allocations=0;
+ assert.equal((await service.resetMinecraftDns("owner")).configured,false);
+ assert.equal(await service.minecraftDnsCredentials(),null);
+ assert.equal((await service.minecraftDnsCredentialsFor("oakmc.play.example.com","old")).token,"rotated");
+});
+
+test("DNS validation tests real write permissions and deletes only the owned temporary record",async()=>{
+ const {IntegrationsService}=require("../apps/api/dist/modules/integrations/integrations.service.js");
+ const service=new IntegrationsService({});
+ const zoneId="a".repeat(32), dto={domain:"play.example.com",zoneId,apiToken:"secret"};
+ let probe=null,deleted=[],failWrite=false;
+ const previous=global.fetch;
+ const reply=result=>({ok:true,json:async()=>({success:true,result})});
+ try{
+  global.fetch=async(url,opts)=>{
+   if(!url.includes("/dns_records"))return reply({id:zoneId,name:"example.com"});
+   if(opts.method==="POST"){
+    if(failWrite)return {ok:false,json:async()=>({success:false})};
+    probe={id:"owned",...JSON.parse(opts.body)};
+    assert.equal(probe.type,"TXT");
+    return reply(probe);
+   }
+   if(opts.method==="DELETE"){deleted.push(url.split("/").at(-1));probe=null;return reply({id:"owned"});}
+   return reply(probe?[probe,{id:"unrelated",name:probe.name,type:"TXT",comment:"other"}]:[]);
+  };
+  assert.deepEqual(await service.validateMinecraftDns(dto),{valid:true,domain:dto.domain,zoneId});
+  assert.deepEqual(deleted,["owned"]);
+  failWrite=true;
+  await assert.rejects(service.validateMinecraftDns(dto),/Cloudflare rejected/);
+  assert.deepEqual(deleted,["owned"]);
+ }finally{global.fetch=previous;}
+});
+
+test("DNS changes, validation, previous token rotation and reset are owner-only",()=>{
+ const {IntegrationsController}=require("../apps/api/dist/modules/integrations/integrations.controller.js");
+ const {ROLES_KEY}=require("../apps/api/dist/common/auth.decorators.js");
+ for(const key of ["saveMinecraftDns","validateMinecraftDns","rotateLegacyMinecraftDns","resetMinecraftDns"])
+  assert.deepEqual(Reflect.getMetadata(ROLES_KEY,IntegrationsController.prototype[key]),["owner"]);
+});
+
+test("DNS reconciliation keeps both previous and current managed pool hostnames updated",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const nodeId="6b2672a881518bb28f1df9ca";
+ const hostnames=["node-"+nodeId+".old.example.com","node-"+nodeId+".new.example.com"];
+ const calls=[];
+ const allocations={distinct:async key=>key==="nodeId"?[nodeId]:hostnames,
+  db:{collection:()=>({findOne:async()=>({ip:"1.2.3.4",lastHeartbeat:{publicIpv4:"1.2.3.4",publicIpSource:"aws-imdsv2"}})})},
+  updateMany:async(filter,update)=>calls.push([filter.hostname,update.$set.ip])};
+ const integrations={minecraftDnsCredentialsFor:async name=>({domain:name.slice(name.indexOf(".")+1),zoneId:name,token:"secret"})};
+ const service=new AllocationsService(allocations,{},integrations);
+ service.ensureNodeDns=async(config,id,ip)=>{assert.equal(id,nodeId);assert.equal(ip,"1.2.3.4");return "node-"+id+"."+config.domain;};
+ await service.syncManagedDns();
+ assert.deepEqual(calls,hostnames.map(h=>[h,"1.2.3.4"]));
+});
