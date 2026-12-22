@@ -30,6 +30,12 @@ export class AllocationsController {
     return this.allocations.allocate(dto.nodeId, dto.ip, dto.port, dto.protocol, actor.id, dto.hostname);
   }
 
+  @Patch(":id")
+  @Roles("owner", "admin")
+  edit(@Param("id") id: string, @Body() dto: { ip: string; hostname: string }, @CurrentUser() actor: AuthUser) {
+    return this.allocations.edit(id, dto, actor.id);
+  }
+
   @Patch(":id/hostname")
   @Roles("owner", "admin")
   setHostname(@Param("id") id: string, @Body() dto: { hostname: string }, @CurrentUser() actor: AuthUser) {
@@ -42,3 +48,4 @@ export class AllocationsController {
     return this.allocations.release(id, actor.id);
   }
 }
+

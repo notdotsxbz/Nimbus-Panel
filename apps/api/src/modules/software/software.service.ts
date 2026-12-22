@@ -596,7 +596,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   async changeServiceSoftware(serviceId: string, softwareId: string, versionId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) throw new BadRequestException("VPS/VDS operating systems can only be changed by an authorized administrator through the OS management workflow");
-    if (service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
+    if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
     if (["installing", "updating", "starting", "stopping", "restarting"].includes(service.status)) throw new BadRequestException("Wait for the current service operation to finish first");
     if (!Types.ObjectId.isValid(softwareId) || !Types.ObjectId.isValid(versionId)) throw new BadRequestException("Invalid software or version");
     const [software, version] = await Promise.all([this.catalog.findById(softwareId), this.versions.findById(versionId)]);

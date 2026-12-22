@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
@@ -320,7 +321,7 @@ export default function AdminServices() {
           <tbody>
             {visibleServices.map((s) => (
               <tr key={s._id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-                <td className="px-5 py-3 font-medium">{s.name}</td>
+                <td className="px-5 py-3 font-medium"><Link className="hover:underline" href={`/dashboard/services/${s._id}`}>{s.name}</Link></td>
                 <td className="px-5 py-3 text-xs uppercase tracking-wider text-muted">{s.type}</td>
                 <td className="px-5 py-3 text-muted">
                   <select className="input min-w-36 !py-1 text-xs" aria-label={`Assign ${s.name} to customer`} value={typeof s.ownerId === "object" ? s.ownerId?._id ?? "" : s.ownerId} onChange={(e) => void assignOwner(s._id, e.target.value)}>

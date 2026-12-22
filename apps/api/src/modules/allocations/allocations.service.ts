@@ -29,6 +29,7 @@ export class AllocationsService {
     if (protocol !== "tcp" && protocol !== "udp") throw new BadRequestException("Invalid protocol");
     const node = await this.allocations.db.collection("nodes").findOne({ _id: new Types.ObjectId(nodeId), status: { $ne: "retired" } });
     if (!node) throw new BadRequestException("Unknown or retired node");
+    return node;
   }
 
   async list(filter: Record<string, unknown> = {}) {
@@ -76,19 +77,39 @@ export class AllocationsService {
     return allocation;
   }
 
+  async edit(id: string, dto: { ip: string; hostname: string }, actorId: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid allocation ID");
+    const current = await this.allocations.findById(id);
+    if (!current) throw new BadRequestException("Unknown allocation");
+    const node = await this.validateNode(String(current.nodeId), dto.ip, current.protocol);
+    const ip = dto.ip.trim();
+    if (current.serviceId && ip !== node.ip) throw new BadRequestException("Assigned allocation IP must match the compute node public IP");
+    const hostname = this.normalizeHostname(dto.hostname);
+    if (current.serviceId && await this.allocations.db.collection("minecraft_aliases").findOne({ allocationId: current._id }) && hostname !== current.hostname)
+      throw new ConflictException("Remove customer custom addresses before changing the default domain");
+    if (await this.allocations.exists({ _id: { $ne: current._id }, nodeId: current.nodeId, port: current.port, protocol: current.protocol }))
+      throw new ConflictException("Another allocation already uses this node port");
+    const allocation = await this.allocations.findOneAndUpdate({ _id: current._id, ip: current.ip, hostname: current.hostname ?? null }, {
+      $set: { ip, ...(hostname ? { hostname } : {}) },
+      ...(!hostname ? { $unset: { hostname: "" } } : {}),
+      $push: { history: { at: new Date(), action: "edit", byUserId: actorId } },
+    }, { new: true }).catch((error: { code?: number }) => { if (error.code === 11000) throw new ConflictException("Port already allocated"); throw error; });
+    if (!allocation) throw new ConflictException("Allocation changed; refresh and retry");
+    await this.audit.log({ actorId, action: "allocations.edit", targetType: "allocation", targetId: id, sensitive: true });
+    return allocation;
+  }
+
   async setHostname(id: string, hostname: string, actorId: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid allocation ID");
-    const alias = this.normalizeHostname(hostname);
-    const allocation = await this.allocations.findByIdAndUpdate(id, alias ? { $set: { hostname: alias } } : { $unset: { hostname: "" } }, { new: true });
-    if (!allocation) throw new BadRequestException("Unknown allocation");
-    await this.audit.log({ actorId, action: "allocations.hostname", targetId: id, detail: alias ?? "removed", sensitive: true });
-    return allocation;
+    const current = await this.allocations.findById(id);
+    if (!current) throw new BadRequestException("Unknown allocation");
+    return this.edit(id, { ip: current.ip, hostname }, actorId);
   }
 
   async release(id: string, actorId: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid allocation ID");
     if (await this.allocations.db.collection("minecraft_aliases").findOne({ allocationId: new Types.ObjectId(id) })) throw new ConflictException("Custom DNS cleanup is pending for this allocation");
-    const allocation = await this.allocations.findOneAndDelete({ _id: id, serviceId: null });
+    const allocation = await this.allocations.findOneAndDelete({ _id: id, serviceId: null, reserved: { $ne: true } });
     if (!allocation) throw new BadRequestException("Unknown allocation or allocation is in use");
     await this.audit.log({ actorId, action: "allocations.release", targetId: id, sensitive: true });
     return { ok: true };
