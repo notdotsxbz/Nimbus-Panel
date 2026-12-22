@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, Post } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { Roles, CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { IntegrationsService } from "./integrations.service";
 
@@ -6,6 +7,16 @@ import { IntegrationsService } from "./integrations.service";
 @Roles("owner", "admin")
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}
+
+  @Get("captcha")
+  captchaStatus() { return this.integrations.captchaStatus(); }
+
+  @Post("captcha")
+  @Roles("owner")
+  @Throttle({default:{ttl:60000,limit:10}})
+  captchaSave(@Body() dto: {enabled: boolean; siteKey?: string; secretKey?: string; testToken?: string}, @CurrentUser() actor: AuthUser) {
+    return this.integrations.saveCaptcha(dto, actor.id);
+  }
 
   @Get("modrinth")
   modrinthStatus() { return this.integrations.modrinthStatus(); }
@@ -90,3 +101,4 @@ export class IntegrationsController {
     return this.integrations.disconnectFirebase(user.id);
   }
 }
+

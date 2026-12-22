@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { BadRequestException, ConflictException, Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
+import { environmentCaptcha, verifyCaptcha, type CaptchaCredentials } from "../auth/captcha";
 import { env } from "../../config/env";
 import { IntegrationSetting, IntegrationSettingDocument } from "./integration.schema";
 
@@ -53,6 +54,54 @@ export class IntegrationsService implements OnModuleInit {
       );
       if (!result.modifiedCount && !result.upsertedCount) throw new ConflictException("Provider settings changed; reload and retry");
     } catch (e) { if ((e as {code?:number}).code === 11000) throw new ConflictException("Provider settings changed; reload and retry"); throw e; }
+  }
+
+  // Saved settings override the legacy environment values, including an explicit disable.
+  private async storedCaptcha() {
+    const row = await this.settings.findOne({key:"turnstile-captcha"}).lean();
+    const credentials = row ? JSON.parse(this.decrypt(row.encryptedValue)) as CaptchaCredentials : environmentCaptcha();
+    return { row, credentials };
+  }
+
+  async captchaCredentials(): Promise<CaptchaCredentials> {
+    const { credentials } = await this.storedCaptcha();
+    return process.env.TURNSTILE_EMERGENCY_DISABLE === "true" ? {...credentials, enabled:false} : credentials;
+  }
+
+  async captchaStatus() {
+    const { row, credentials } = await this.storedCaptcha();
+    const emergencyDisabled = process.env.TURNSTILE_EMERGENCY_DISABLE === "true";
+    return { enabled: credentials.enabled && !emergencyDisabled, configured: !!(credentials.siteKey && credentials.secret), siteKey: credentials.siteKey, source: row ? "settings" : credentials.siteKey || credentials.secret ? "environment" : "none", emergencyDisabled };
+  }
+
+  async saveCaptcha(dto: { enabled?: boolean; siteKey?: string; secretKey?: string; testToken?: string }, actorId: string) {
+    if (typeof dto?.enabled !== "boolean") throw new BadRequestException("Choose whether CAPTCHA is enabled");
+    const { row, credentials: previous } = await this.storedCaptcha();
+    // Blank fields retain the stored values; keys are never returned by the status API.
+    const readKey = (value: unknown, fallback: string) => {
+      if (value === undefined || value === "") return fallback;
+      if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(value.trim())) throw new BadRequestException("Invalid Turnstile key format");
+      return value.trim();
+    };
+    const siteKey = readKey(dto.siteKey, previous.siteKey);
+    const secret = readKey(dto.secretKey, previous.secret);
+    if (dto.enabled) {
+      if (process.env.TURNSTILE_EMERGENCY_DISABLE === "true") throw new BadRequestException("Remove the server emergency-disable flag before enabling CAPTCHA");
+      if (!siteKey || !secret) throw new BadRequestException("Enter both the Turnstile site key and secret key");
+      // Test the actual widget on the panel hostname before activating it for every login.
+      await verifyCaptcha(dto.testToken, "captcha-settings", fetch, { enabled:true, siteKey, secret });
+    } else if ((dto.siteKey || dto.secretKey) && (!siteKey || !secret)) {
+      throw new BadRequestException("Enter both the Turnstile site key and secret key");
+    }
+    try {
+      const result = await this.settings.updateOne(
+        { key:"turnstile-captcha", ...(row ? {encryptedValue:row.encryptedValue} : {encryptedValue:{$exists:false}}) },
+        {$set:{encryptedValue:this.encrypt(JSON.stringify({enabled:dto.enabled,siteKey,secret})),updatedBy:actorId,connectedAt:new Date()}},
+        {upsert:!row},
+      );
+      if (!result.modifiedCount && !result.upsertedCount) throw new ConflictException("CAPTCHA settings changed; reload and retry");
+    } catch(e) { if ((e as {code?:number}).code === 11000) throw new ConflictException("CAPTCHA settings changed; reload and retry"); throw e; }
+    return this.captchaStatus();
   }
 
   async modrinthToken() {
@@ -509,3 +558,4 @@ export class IntegrationsService implements OnModuleInit {
     return { connected: false };
   }
 }
+
