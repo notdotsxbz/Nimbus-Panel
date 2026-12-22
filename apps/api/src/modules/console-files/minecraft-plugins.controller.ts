@@ -44,7 +44,7 @@ export class MinecraftPluginsController {
   constructor(private readonly services: ServicesService, private readonly nodes: NodesService,
     private readonly integrations: IntegrationsService, private readonly audit: AuditService) {}
   private async context(id:string, actor:AuthUser) {
-    const service = await this.services.get(id,actor);
+    const service = await this.services.get(id,actor,"plugins");
     const loader = pluginLoader(service.software ?? "");
     if(service.type !== "minecraft" || !loader || !service.softwareVersion) throw new BadRequestException("Select a supported plugin or mod server in Software first");
     return {service, loader, game:service.softwareVersion};
@@ -97,4 +97,5 @@ export class MinecraftPluginsController {
     return {filename:file.filename,versionNumber:version.version_number,gameVersion:game,loader,restartRequired:true};
   }
 }
+
 

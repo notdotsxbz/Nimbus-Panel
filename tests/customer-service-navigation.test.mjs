@@ -28,6 +28,7 @@ function renderPage(path, state, overrides = {}) {
       EmptyState: ({ title }) => React.createElement("p", null, title), CopyField: Box, Modal: () => null,
       Toast: () => null, useToast: () => ({ show: () => {}, node: null }) },
     "@/components/minecraft-addresses": { MinecraftAddresses: ({defaultAddress}) => React.createElement("p",null, "Server address: " + defaultAddress) },
+    "@/components/service-access": { ServiceAccess: Box, SharedLogs: Box },
     "@/components/console-v2": { ConsoleV2: () => React.createElement("p", null, "console component") },
     "@/components/file-manager": { FileManager: ({ initialPath }) => React.createElement("p", null, "file path: " + initialPath) },
     "@/components/minecraft-players": { MinecraftPlayers: Box },
@@ -187,3 +188,12 @@ test("console filters only routine RCON connection lifecycle messages", () => {
   assert.equal(filter("[09:08:07 INFO]: TPS from last 1m, 5m, 15m: 20, 20, 20"),false);
 });
 
+
+
+test("delegated overview does not show ungranted tabs or access management",()=>{
+ const service={...row,access:{delegated:true,permissions:["overview","logs"]}};
+ const html=renderPage("[id]/page.tsx",[null,null,service,"Console"]);
+ assert.match(html,/>Logs<\/button>/);
+ assert.doesNotMatch(html,/>Console<\/button>|>Users<\/button>|>Files<\/button>/);
+ assert.doesNotMatch(html,/console component/);
+});

@@ -7,7 +7,7 @@ import { IntegrationsService } from "../integrations/integrations.service";
 import { MinecraftAlias, MinecraftAliasDocument } from "./minecraft-alias.schema";
 import { env } from "../../config/env";
 
-export const CUSTOM_ADDRESS_LIMIT = 2;
+export const CUSTOM_ADDRESS_LIMIT = 1;
 export const validDnsHost = (host: unknown): host is string => typeof host === "string" && host.length <= 253 && !isIP(host) && host.includes(".") && host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 export function customMinecraftHostname(label: unknown, base: string) {
   const clean = typeof label === "string" ? label.trim().toLowerCase() : "";
@@ -17,7 +17,7 @@ export function customMinecraftHostname(label: unknown, base: string) {
   if (!validDnsHost(host) || host.length + "_minecraft._tcp.".length > 253 || host === env.panelDomain.toLowerCase()) throw new BadRequestException("That address is reserved");
   return host;
 }
-type ServiceRow = { _id: Types.ObjectId; ownerId: Types.ObjectId; nodeId: Types.ObjectId; subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean; minecraftAliasId?: string; replacementAllocationId?: string };
+type ServiceRow = { _id: Types.ObjectId; ownerId: Types.ObjectId; nodeId: Types.ObjectId; subscriptionStatus?: string; expiresAt?: Date|null; deletionPending?: boolean; minecraftAliasId?: string; replacementAllocationId?: string|null; subdomain?:string; minecraftAddressPending?:boolean; minecraftAddressError?:string; minecraftAddressCheckedAt?:Date|null };
 type DnsConfig = { domain: string; zoneId: string; token: string };
 type DnsRecord = { id: string; name: string; type: string; content?: string; comment?: string };
 const objectId = (id: string) => {
@@ -35,7 +35,11 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
   private sweeping = false;
   constructor(@InjectModel(MinecraftAlias.name) private readonly aliases: Model<MinecraftAliasDocument>, private readonly integrations: IntegrationsService) {}
   private indexes() {
-    return this.indexReady ??= this.aliases.createIndexes().then(() => undefined).catch(err => { this.indexReady = undefined; throw err; });
+    return this.indexReady ??= this.aliases.createIndexes().then(async () => {
+      const indexes=await this.aliases.collection.indexes();
+      const legacy=indexes.find(i=>i.name==="ownerId_1_slot_1"&&i.unique===true);
+      if(legacy) await this.aliases.collection.dropIndex(legacy.name!).catch(error=>{if(error?.code!==27)throw error;});
+    }).catch(err => { this.indexReady = undefined; throw err; });
   }
   onModuleInit() {
     this.sweepTimer = setInterval(() => { void this.sweep().catch(() => {}); }, 60_000);
@@ -45,11 +49,11 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
 
   private async ownedService(serviceId: string, ownerId: string) {
     const row = await this.aliases.db.collection<ServiceRow>("services").findOne({ _id: objectId(serviceId), ownerId: objectId(ownerId), type: "minecraft" },
-      { projection: { _id: 1, ownerId: 1, nodeId: 1, subscriptionStatus: 1, expiresAt: 1, deletionPending: 1, minecraftAliasId: 1, replacementAllocationId: 1 } });
+      { projection: { _id: 1, ownerId: 1, nodeId: 1, subscriptionStatus: 1, expiresAt: 1, deletionPending: 1, minecraftAliasId: 1, replacementAllocationId: 1, minecraftAddressPending:1,minecraftAddressError:1 } });
     if (!row) throw new NotFoundException("Minecraft service not found");
     return row;
   }
-  private usable(service: { subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean; replacementAllocationId?: string }) {
+  private usable(service: { subscriptionStatus?: string; expiresAt?: Date|null; deletionPending?: boolean; replacementAllocationId?: string|null }) {
     return service.subscriptionStatus === "active" && !service.deletionPending && !service.replacementAllocationId && (!service.expiresAt || new Date(service.expiresAt).getTime() > Date.now());
   }
   private async allocation(service: Awaited<ReturnType<MinecraftAliasesService["ownedService"]>>) {
@@ -77,23 +81,22 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     return config;
   }
 
-  /** Reserve one of two slots atomically using the unique owner+slot index. */
+  /** New addresses have one atomically enforced slot per service. Legacy
+   * addresses are preserved and block additional creation until removed. */
   private async reserve(data: Omit<MinecraftAlias, "slot" | "createdAt" | "lastCheckedAt">) {
     await this.indexes();
-    for (const slot of [0, 1]) {
-      try { return await this.aliases.create({ ...data, slot }); }
-      catch (error) {
-        if (!duplicate(error)) throw error;
-        if (await this.aliases.exists({ hostname: data.hostname })) throw new ConflictException("That address is already allocated");
-      }
+    if(await this.aliases.exists({serviceId:data.serviceId})) throw new ConflictException("This service already has a custom Minecraft address");
+    try { return await this.aliases.create({...data,slot:0,singlePerService:true}); }
+    catch(error) {
+      if(!duplicate(error)) throw error;
+      throw new ConflictException("This service already has an address or that address is allocated");
     }
-    throw new ConflictException("You can have only two custom Minecraft addresses per account");
   }
 
   async list(serviceId: string, ownerId: string) {
     const service = await this.ownedService(serviceId, ownerId);
     const [config, rows, allocation] = await Promise.all([
-      this.integrations.minecraftDnsCredentials(), this.aliases.find({ ownerId: objectId(ownerId) }).sort({ createdAt: 1 }), this.allocation(service)
+      this.integrations.minecraftDnsCredentials(), this.aliases.find({ ownerId: objectId(ownerId),serviceId:service._id }).sort({ createdAt: 1 }), this.allocation(service)
     ]);
     const items = rows.map(row => ({
       id: String(row._id), hostname: row.hostname, port: row.port, serviceId: String(row.serviceId),
@@ -102,7 +105,7 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
         ? "removing" : row.state === "active" && String(row.serviceId) === serviceId && !this.usable(service) ? "inactive" : row.state,
     }));
     const primaryId = items.some(row => row.id === service.minecraftAliasId && row.serviceId === serviceId && row.state === "active") ? service.minecraftAliasId : null;
-    return { configured: !!config, domain: config?.domain ?? null, limit: CUSTOM_ADDRESS_LIMIT, used: rows.length, items, primaryId };
+    return { configured: !!config, domain: config?.domain ?? null, limit: CUSTOM_ADDRESS_LIMIT, used: rows.length, items, primaryId, pending:service.minecraftAddressPending===true, error:service.minecraftAddressError??null };
   }
 
   async create(serviceId: string, ownerId: string, label: string) {
@@ -116,9 +119,9 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException("Ask your administrator to configure a valid game allocation hostname first");
     // Use the current node public IP, not an obsolete allocation IP. CNAME follows
     // future updates to the admin-managed default hostname without exposing an IP in the API.
-    const node = await this.aliases.db.collection("nodes").findOne({ _id: service.nodeId, status: { $ne: "retired" } }, { projection: { ip: 1 } });
+    const node = await this.aliases.db.collection("nodes").findOne({ _id: service.nodeId, status: { $ne: "retired" } }, { projection: { ip: 1, gameIngressHostname:1 } });
     const resolved = await this.resolveTarget(target);
-    if (!node || !resolved.length || resolved.some(ip => ip !== node.ip)) throw new BadRequestException("Default game hostname does not resolve to the configured compute node");
+    if (!node || !resolved.length || (target!==node.gameIngressHostname && resolved.some(ip => ip !== node.ip))) throw new BadRequestException("Default game hostname does not resolve to the configured compute node");
     const row = await this.reserve({
       ownerId: objectId(ownerId), serviceId: objectId(serviceId), allocationId: allocation._id,
       hostname, target, port: allocation.port, zoneId: config.zoneId, state: "creating", leaseUntil: busyLease(),
@@ -141,7 +144,7 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
       if (!this.usable(current) || String(appAllocation?._id) !== String(row.allocationId) || appAllocation?.hostname !== target || appAllocation?.port !== row.port) throw new ConflictException("Allocation changed while creating the address");
       const confirmed = await this.aliases.updateOne({ _id: row._id, state: "creating", leaseUntil: { $gt: new Date() } }, { $set: { state: "active" }, $unset: { leaseUntil: "" } });
       if (!confirmed.modifiedCount) throw new ConflictException("Address creation lease expired; DNS cleanup pending");
-      await this.aliases.db.collection("services").updateOne({ _id: current._id, ownerId: current.ownerId, deletionPending: { $ne: true } }, { $set: { minecraftAliasId: String(row._id) } });
+      await this.aliases.db.collection("services").updateOne({ _id: current._id, ownerId: current.ownerId, deletionPending: { $ne: true } }, { $set: { minecraftAliasId: String(row._id),minecraftAddressPending:false },$unset:{minecraftAddressError:""} });
       return this.list(serviceId, ownerId);
     } catch (error) {
       // An ambiguous DNS write can have succeeded. Keep the slot reserved and
@@ -192,7 +195,7 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
 
   async remove(serviceId: string, ownerId: string, aliasId: string) {
     await this.ownedService(serviceId, ownerId);
-    if (!await this.aliases.exists({ _id: objectId(aliasId), ownerId: objectId(ownerId) })) throw new NotFoundException("Address not found");
+    if (!await this.aliases.exists({ _id: objectId(aliasId), ownerId: objectId(ownerId),serviceId:objectId(serviceId) })) throw new NotFoundException("Address not found");
     if (!await this.removeClaim(objectId(aliasId), objectId(ownerId))) throw new ConflictException("DNS removal is pending; the slot will be released after cleanup");
     return this.list(serviceId, ownerId);
   }
@@ -207,6 +210,22 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     return !(await this.aliases.exists(filter));
   }
 
+  private async provisionPending() {
+    const collection=this.aliases.db.collection<ServiceRow>("services");
+    const row=await collection.findOneAndUpdate({type:"minecraft",minecraftAddressPending:true,status:{$in:["online","offline"]},subscriptionStatus:"active",deletionPending:{$ne:true},replacementAllocationId:null,$and:[{$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]},{$or:[{minecraftAddressCheckedAt:null},{minecraftAddressCheckedAt:{$lte:new Date(Date.now()-60_000)}}]}]},{$set:{minecraftAddressCheckedAt:new Date()}},{sort:{minecraftAddressCheckedAt:1},returnDocument:"after"});
+    if(!row)return;
+    try {
+      const existing=await this.aliases.findOne({serviceId:row._id,state:"active",ownerId:row.ownerId});
+      if(existing) {
+        await collection.updateOne({_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true,deletionPending:{$ne:true}},{$set:{minecraftAddressPending:false,minecraftAliasId:String(existing._id)},$unset:{minecraftAddressError:""}});
+        return;
+      }
+      await this.create(String(row._id),String(row.ownerId),row.subdomain||"mc-"+row._id);
+    } catch(error) {
+      await collection.updateOne({_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true},{$set:{minecraftAddressError:error instanceof BadRequestException||error instanceof ConflictException?error.message:"DNS provisioning could not be confirmed; retry scheduled"}});
+    }
+  }
+
   private async sweep() {
     if (this.sweeping) return;
     this.sweeping = true;
@@ -219,6 +238,7 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
         const allocation = service && await this.allocation(service);
         if (!service || service.deletionPending || !allocation || String(allocation._id) !== String(row.allocationId) || allocation.hostname !== row.target || allocation.port !== row.port) await this.removeClaim(row._id);
       }
+      await this.provisionPending();
     } finally { this.sweeping = false; }
   }
 }

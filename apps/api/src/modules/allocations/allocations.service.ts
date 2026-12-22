@@ -79,8 +79,8 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     const node = await this.allocations.db.collection("nodes").findOne({_id:new Types.ObjectId(nodeId),status:"active"});
     if (!node || isIP(node.ip) !== 4) throw new BadRequestException("Active IPv4 compute node required");
     await this.indexes();
-    let hostname: string | undefined;
-    if (managedDns === true) {
+    let hostname: string | undefined = node.gameIngressHostname ? this.normalizeHostname(node.gameIngressHostname) : undefined;
+    if (managedDns === true && !hostname) {
       const config = domain ? await this.integrations.minecraftDnsCredentialsFor("node-"+nodeId+"."+this.normalizeHostname(domain)) : await this.integrations.minecraftDnsCredentials();
       if (!config) throw new BadRequestException("Configure Minecraft DNS in Admin Settings first");
       if (!node.online || !node.lastHeartbeatAt || Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000 || node.lastHeartbeat?.publicIpv4 !== node.ip || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat?.publicIpSource)) throw new BadRequestException("Verify the node's public IP before enabling managed DNS");
@@ -89,7 +89,7 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     let created=0, skipped=0;
     for (let port=start;port<=end;port++) {
       try {
-        const result = await this.allocations.updateOne({nodeId:node._id,port,protocol:"tcp"}, {$setOnInsert:{ip:node.ip,hostname,managedDns:!!hostname,reserved:false,history:[{at:new Date(),action:"bulk",byUserId:actorId}]}}, {upsert:true});
+        const result = await this.allocations.updateOne({nodeId:node._id,port,protocol:"tcp"}, {$setOnInsert:{ip:node.ip,hostname,managedDns:!!hostname&&!node.gameIngressHostname,reserved:false,history:[{at:new Date(),action:"bulk",byUserId:actorId}]}}, {upsert:true});
         if(result.upsertedCount) created++; else skipped++;
       } catch(error) { if ((error as {code?:number}).code===11000) skipped++;else throw error; }
     }

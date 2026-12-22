@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { CopyField } from "@/components/glass";
 
 interface AddressRow { id: string; hostname: string; port: number; serviceId: string; state: string }
-interface AddressData { configured: boolean; domain: string | null; limit: number; used: number; items: AddressRow[]; primaryId: string | null }
+interface AddressData { configured: boolean; domain: string | null; limit: number; used: number; items: AddressRow[]; primaryId: string | null; pending?:boolean; error?:string|null }
 type Props = { serviceId: string; defaultAddress: string | null; };
 
 export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
@@ -56,9 +56,10 @@ export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
   return <div className="space-y-3">
     {primary ? <CopyField label="Server address" value={primary.hostname} /> :
       defaultAddress ? <CopyField label="Server address" value={defaultAddress} /> : null}
+    {data?.pending && <p className="text-xs text-amber-300">Automatic address pending: {data.error || "waiting for DNS and installation verification"}</p>}
     <button type="button" className="btn-ghost text-sm" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>Change server address {data ? `(${data.used}/${data.limit} custom addresses)` : ""}</button>
     {expanded && <div className="glass-soft space-y-3 rounded-xl p-4">
-      <p className="text-xs text-muted">Two custom addresses are available across your entire account. Your default address stays available. SRV DNS records allow joining without typing a port. DNS changes may take a few minutes.</p>
+      <p className="text-xs text-muted">One managed custom address is available per Minecraft service. Existing legacy addresses can be removed without affecting server files. Your default address stays available. SRV DNS records allow joining without typing a port. DNS changes may take a few minutes.</p>
       {!data ? <p className="text-sm text-muted">Checking custom address availability…</p> : !data.configured ? <p className="text-sm text-amber-300">Your administrator has not configured custom Minecraft DNS yet.</p> : <>
         <form className="space-y-2" onSubmit={submit}>
           <label className="label" htmlFor="minecraft-alias-name">Choose your custom address</label>

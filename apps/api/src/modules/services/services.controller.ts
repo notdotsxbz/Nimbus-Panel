@@ -22,6 +22,13 @@ export class ServicesController {
     return this.services.getLive(id, user);
   }
 
+  @Get(":id/access")
+  access(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.listAccess(id,actor);}
+  @Post(":id/access")
+  grant(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() dto:{email?:string;permissions?:string[]}){return this.services.grantAccess(id,actor,dto.email,dto.permissions);}
+  @Delete(":id/access/:userId")
+  revoke(@Param("id") id:string,@Param("userId") userId:string,@CurrentUser() actor:AuthUser){return this.services.revokeAccess(id,actor,userId);}
+
   @Get(":id/telemetry")
   telemetry(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     return this.services.telemetry(id, user);
@@ -92,11 +99,11 @@ export class ServicesController {
 
   /** start | stop | restart | reinstall */
   @Post(":id/power/:action")
-  power(
+  async power(
     @Param("id") id: string,
     @Param("action") action: "start" | "stop" | "restart" | "reinstall",
     @CurrentUser() actor: AuthUser,
   ) {
-    return this.services.power(id, action, actor);
+    const result=await this.services.power(id, action, actor); return {status:result.status};
   }
 }
