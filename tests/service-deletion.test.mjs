@@ -278,3 +278,37 @@ test("Minecraft creation rejects mismatched public IP even with live private age
  },{});
  await assert.rejects(svc.create({name:"bad-address",type:"minecraft",ownerId:new Types.ObjectId().toString(),nodeId:node._id.toString(),ramMb:1024,diskGb:5,cpuPercent:100,dockerImage:"itzg/minecraft-server:java21"},{id:"admin",role:"admin"}),/Configured public IP differs/);
 });
+
+test("service runtime never trusts stored online state after node goes offline", async()=>{
+ const {serviceRuntimeStatus}=await import("../apps/api/dist/modules/services/services.service.js");
+ const id="6b28fee8670d33e45ff9aec4";
+ const service={_id:id,type:"minecraft",status:"online"};
+ const now=Date.now();
+ const node={status:"active",online:true,lastHeartbeatAt:new Date(now),ip:"192.0.2.10",lastHeartbeat:{publicIpv4:"192.0.2.10",publicIpSource:"aws-imdsv2",serviceRuntimeComplete:true,serviceRuntime:{[id]:"healthy"}}};
+ assert.equal(serviceRuntimeStatus(service,node,now),"healthy");
+ assert.equal(serviceRuntimeStatus(service,{...node,online:false},now),"node-offline");
+ assert.equal(serviceRuntimeStatus(service,node,now+60001),"node-offline");
+ assert.equal(serviceRuntimeStatus(service,null,now),"node-offline");
+ assert.equal(serviceRuntimeStatus(service,{...node,ip:"192.0.2.9"},now),"ip-mismatch");
+ assert.equal(serviceRuntimeStatus(service,{...node,lastHeartbeat:{}},now),"unverified");
+ for (const [observed, expected] of [["stopped","offline"],["running","running-unverified"],["unhealthy","unhealthy"],["starting","starting"]]) {
+  assert.equal(serviceRuntimeStatus(service,{...node,lastHeartbeat:{...node.lastHeartbeat,serviceRuntime:{[id]:observed}}},now),expected);
+ }
+ assert.equal(serviceRuntimeStatus(service,{...node,lastHeartbeat:{...node.lastHeartbeat,serviceRuntime:{}}},now),"offline");
+ assert.equal(serviceRuntimeStatus(service,{...node,lastHeartbeat:{serviceRuntimeComplete:true}},now),"offline");
+ assert.equal(serviceRuntimeStatus(service,{...node,lastHeartbeat:{...node.lastHeartbeat,serviceRuntimeComplete:false}},now),"unverified");
+ assert.equal(serviceRuntimeStatus({...service,status:"installing"},null,now),"installing");
+ assert.equal(service.status,"online","runtime read must not mutate lifecycle state");
+});
+
+test("live service list and detail preserve stored status and expose node-offline",async()=>{
+ const id=new Types.ObjectId("6b28fee8670d33e45ff9aec4"), nodeId=new Types.ObjectId(), ownerId=new Types.ObjectId();
+ const row={_id:id,nodeId,ownerId,status:"online",type:"minecraft",toObject(){return {...this};}};
+ const svc=new ServicesService({find:()=>({populate:()=>({limit:async()=>[row]})}),findById:async()=>row},{},{get:async()=>({online:false,status:"active"})},{});
+ const actor={id:String(ownerId),role:"customer"};
+ const [listed]=await svc.listLive(actor);
+ const detail=await svc.getLive(String(id),actor);
+ assert.equal(listed.runtimeStatus,"node-offline");
+ assert.equal(detail.runtimeStatus,"node-offline");
+ assert.equal(row.status,"online");
+});

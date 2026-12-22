@@ -487,3 +487,7 @@ Existing service management remains available over the authenticated private
 agent endpoint. This does not open ports, modify DNS, or verify a game port
 from the public Internet; separately verify allocations and firewall rules.
 Update both the panel and all compute agents.
+
+
+### Live service status
+The agent (1.1.0+) sends a bounded Docker container inventory in each authenticated heartbeat, separate from the service's saved lifecycle state. A stale heartbeat (over 60 seconds), retired node, or missing node is displayed as **Node offline**. Older agents and failed Docker checks show **Status unverified**. A successful empty inventory indicates a stopped or absent container. Minecraft shows **Healthy on node** only when Docker confirms health and the node's public IPv4 observation matches its configured address. This is not a public Minecraft connection test. The admin and customer lists refresh automatically; no service records or files are deleted because a node disconnects. Upgrade both panel and node agent after deployment.

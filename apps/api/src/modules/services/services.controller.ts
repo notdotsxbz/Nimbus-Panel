@@ -8,7 +8,7 @@ export class ServicesController {
 
   @Get()
   list(@CurrentUser() user: AuthUser) {
-    return this.services.listFor(user);
+    return this.services.listLive(user);
   }
 
   @Get("stats")
@@ -19,7 +19,7 @@ export class ServicesController {
 
   @Get(":id")
   get(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.services.get(id, user);
+    return this.services.getLive(id, user);
   }
 
   @Get(":id/telemetry")

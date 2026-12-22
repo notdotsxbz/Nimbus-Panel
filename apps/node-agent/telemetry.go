@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -51,9 +53,11 @@ type heartbeat struct {
 	Architecture      string  `json:"architecture,omitempty"`
 	PublicIPv4        string  `json:"publicIpv4,omitempty"`
 	PublicIPSource    string  `json:"publicIpSource,omitempty"`
+	ServiceRuntime *map[string]string `json:"serviceRuntime,omitempty"`
+	ServiceRuntimeComplete bool `json:"serviceRuntimeComplete,omitempty"`
 }
 
-const agentVersion = "1.0.0"
+const agentVersion = "1.1.0"
 
 func parseOSRelease(raw []byte) (string, string) {
 	var id, version string
@@ -114,9 +118,17 @@ func collectHeartbeat() (*heartbeat, error) {
 		hb.CPUPercent = l1 / float64(runtime.NumCPU()) * 100
 	}
 
-	// Containers
-	if out, err := execCommand("docker", "ps", "-q", "--filter", "name=nimbus-"); err == nil {
-		hb.ContainersRunning = len(nonEmptyLines(out))
+	// A successful Docker listing is authoritative, including an empty list.
+	// An unavailable engine produces no inventory, never a false "stopped".
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := dockerWithContext(ctx, "ps", "-a", "--filter", "name=nimbus-", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"); err == nil {
+		states := parseServiceRuntime(out)
+		hb.ServiceRuntime = &states
+		hb.ServiceRuntimeComplete = true
+		for _, state := range states {
+			if state == "healthy" || state == "running" || state == "unhealthy" || state == "starting" { hb.ContainersRunning++ }
+		}
 	}
 	return hb, nil
 }
@@ -143,3 +155,31 @@ func execCommand(name string, args ...string) (string, error) {
 }
 
 var _ io.Writer = io.Discard // keep io import for potential streaming use
+
+var serviceRuntimeName = regexp.MustCompile("^nimbus-([a-fA-F0-9]{24})$")
+
+// Ignore recovery/rollback containers and unrelated workloads.
+func parseServiceRuntime(output string) map[string]string {
+	result := make(map[string]string)
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 { continue }
+		match := serviceRuntimeName.FindStringSubmatch(parts[0])
+		if match == nil { continue }
+		state := "unknown"
+		switch parts[1] {
+		case "running":
+			state = "running"
+			switch {
+			case strings.Contains(parts[2], "(unhealthy)"): state = "unhealthy"
+			case strings.Contains(parts[2], "(health: starting)"): state = "starting"
+			case strings.Contains(parts[2], "(healthy)"): state = "healthy"
+			}
+		case "exited", "dead", "created": state = "stopped"
+		case "restarting": state = "starting"
+		case "paused": state = "paused"
+		}
+		result[strings.ToLower(match[1])] = state
+	}
+	return result
+}
