@@ -9,6 +9,10 @@ import { AllocationControls, type AllocationRow } from "@/components/allocation-
 export default function AdminNetwork() {
   const [rows, setRows] = useState<AllocationRow[]>([]);
   const [nodes, setNodes] = useState<{ _id: string; name: string; ip: string }[]>([]);
+  const [selected,setSelected]=useState<string[]>([]);
+  const [domains,setDomains]=useState<string[]>([]);
+  const [deleteBusy,setDeleteBusy]=useState(false);
+  const canManage=["owner","admin"].includes(currentUser()?.role??"");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [ip, setIp] = useState("");
   const { show, node } = useToast();
@@ -31,6 +35,7 @@ export default function AdminNetwork() {
 
   useEffect(() => {
     void load();
+    void api.get<{domain:string|null;legacy?:{domain:string}[]}>("/integrations/minecraft-dns").then(d=>setDomains(Array.from(new Set([d.domain,...(d.legacy??[]).map(x=>x.domain)].filter((v):v is string=>!!v))))).catch(()=>{});
     void api.get<{ _id: string; name: string; ip: string }[]>("/nodes").then(setNodes).catch(() => show("Could not load nodes", "err"));
   }, []);
 
@@ -40,11 +45,24 @@ export default function AdminNetwork() {
     setBulkBusy(true);
     const f=new FormData(e.currentTarget);
     try {
-      const result=await api.post<{created:number;skipped:number;hostname:string|null}>("/allocations/bulk",{nodeId:f.get("nodeId"), start:Number(f.get("start")),end:Number(f.get("end")),managedDns:f.get("managedDns")==="on"});
+      const result=await api.post<{created:number;skipped:number;hostname:string|null}>("/allocations/bulk",{nodeId:f.get("nodeId"), start:Number(f.get("start")),end:Number(f.get("end")),managedDns:f.get("managedDns")==="on",domain:f.get("domain")||undefined});
       show(`${result.created} ports created, ${result.skipped} existing ports kept`,"ok");
       void load();
     } catch(err){show(err instanceof Error?err.message:"Bulk allocation failed","err");}
     finally{setBulkBusy(false);}
+  };
+
+  const selectable=rows.filter(r=>!r.serviceId&&!r.reserved).map(r=>r._id);
+  const selectedFree=selected.filter(id=>selectable.includes(id));
+  const deleteSelected=async()=>{
+    if(!selectedFree.length||deleteBusy||!window.confirm("Delete "+selectedFree.length+" unused allocations? Assigned ports and DNS claims will be preserved."))return;
+    setDeleteBusy(true);
+    try{
+      const result=await api.post<{deleted:string[];skipped:{id:string;reason:string}[]}>("/allocations/bulk-delete",{ids:selectedFree});
+      setSelected(result.skipped.map(x=>x.id));
+      show(result.deleted.length+" deleted; "+result.skipped.length+" skipped"+(result.skipped[0]?" · "+result.skipped[0].reason:""),result.skipped.length?"err":"ok");
+      await load();
+    }catch(e){show(e instanceof Error?e.message:"Bulk deletion failed","err");}finally{setDeleteBusy(false);}
   };
 
   const allocate = async (e: FormEvent<HTMLFormElement>) => {
@@ -81,6 +99,7 @@ export default function AdminNetwork() {
           <label className="text-sm">Node<select name="nodeId" required className="input mt-1 w-full"><option value="">Select node</option>{nodes.map(n=><option key={n._id} value={n._id}>{n.name}</option>)}</select></label>
           <label className="text-sm">First port<input name="start" type="number" min={1024} max={65535} defaultValue={4001} required className="input mt-1 w-full"/></label>
           <label className="text-sm">Last port<input name="end" type="number" min={1024} max={65535} defaultValue={4050} required className="input mt-1 w-full"/></label>
+          <label className="text-sm sm:col-span-3">Managed DNS suffix<select name="domain" className="input mt-1 w-full"><option value="">Current default</option>{domains.map(d=><option key={d} value={d}>{d}</option>)}</select><span className="text-xs text-muted">Add or switch a validated domain in Admin Settings first.</span></label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2"><input name="managedDns" type="checkbox" defaultChecked/> Create and maintain node DNS automatically</label>
           <button disabled={bulkBusy} className="btn-primary">{bulkBusy?"Creating…":"Create port pool"}</button>
         </form>
@@ -125,9 +144,11 @@ export default function AdminNetwork() {
       </GlassCard>
 
       <GlassCard className="overflow-x-auto">
+        {canManage&&<div className="flex flex-wrap items-center gap-3 p-4"><span className="text-sm text-muted">{selectedFree.length} selected</span><button className="btn-ghost" disabled={deleteBusy} onClick={()=>setSelected(selectable.slice(0,500))}>Select free ports (up to 500)</button><button className="btn-ghost" onClick={()=>setSelected([])}>Clear</button><button className="btn-danger" disabled={!selectedFree.length||deleteBusy} onClick={()=>void deleteSelected()}>{deleteBusy?"Deleting…":"Delete selected"}</button></div>}
         <table className="w-full min-w-[560px] text-sm">
           <thead>
             <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wider text-muted">
+              {canManage&&<th className="px-4 py-3">Select</th>}
               <th className="px-5 py-3 font-medium">Address</th>
               <th className="px-5 py-3 font-medium">Node</th>
               <th className="px-5 py-3 font-medium">Protocol</th>
@@ -138,6 +159,7 @@ export default function AdminNetwork() {
           <tbody>
             {rows.map((r) => (
               <tr key={r._id} className="border-b border-white/5 last:border-0">
+                {canManage&&<td className="px-4 py-3"><input type="checkbox" aria-label={"Select port "+r.port} disabled={!!r.serviceId||r.reserved||deleteBusy} checked={selectedFree.includes(r._id)} onChange={e=>setSelected(v=>e.target.checked&&v.length<500?[...v,r._id]:v.filter(id=>id!==r._id))}/></td>}
                 <td className="tnum px-5 py-3 font-mono">{r.hostname ?? r.ip}:{r.port}{r.hostname && <div className="text-xs text-muted">{r.ip}</div>}</td>
                 <td className="px-5 py-3 text-muted">{typeof r.nodeId === "object" ? r.nodeId?.name : "—"}</td>
                 <td className="px-5 py-3 uppercase text-xs">{r.protocol}</td>
@@ -148,7 +170,7 @@ export default function AdminNetwork() {
               </tr>
             ))}
             {rows.length === 0 ? (
-              <tr><td colSpan={5} className="px-5 py-10 text-center text-muted">No allocations yet</td></tr>
+              <tr><td colSpan={canManage?6:5} className="px-5 py-10 text-center text-muted">No allocations yet</td></tr>
             ) : null}
           </tbody>
         </table>
@@ -158,4 +180,5 @@ export default function AdminNetwork() {
     </div>
   );
 }
+
 

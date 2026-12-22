@@ -30,6 +30,8 @@ function renderPage(path, state, overrides = {}) {
     "@/components/minecraft-addresses": { MinecraftAddresses: ({defaultAddress}) => React.createElement("p",null, "Server address: " + defaultAddress) },
     "@/components/console-v2": { ConsoleV2: () => React.createElement("p", null, "console component") },
     "@/components/file-manager": { FileManager: ({ initialPath }) => React.createElement("p", null, "file path: " + initialPath) },
+    "@/components/minecraft-players": { MinecraftPlayers: Box },
+    "@/components/minecraft-worlds": { MinecraftWorlds: Box },
     "@/components/minecraft-properties": { MinecraftProperties: Box },
     "@/components/minecraft-optimize": { MinecraftOptimize: () => React.createElement("p",null,"Optimize server") },
     "@/components/software-manager": { SoftwareManager: Box },
@@ -61,7 +63,7 @@ test("Minecraft detail page exposes management tabs and Modrinth browser and log
   const service = { ...row, ramMb: 1024, diskGb: 10, cpuPercent: 100 };
   const render = (tab) => renderPage("[id]/page.tsx", [null, null, service, tab]);
   const html = render("Overview");
-  for (const tab of ["Console", "Files", "Plugins", "Logs", "Properties", "Software", "Backups"]) {
+  for (const tab of ["Console", "Files", "Plugins", "Mods", "Worlds", "Players", "Logs", "Properties", "Software", "Backups"]) {
     assert.match(html, new RegExp(">" + tab + "</button>"));
   }
   assert.match(render("Plugins"), /Modrinth plugin browser/);
@@ -184,3 +186,4 @@ test("console filters only routine RCON connection lifecycle messages", () => {
   assert.equal(filter("[09:08:07 WARN]: Thread RCON Client /127.0.0.1 started"),false);
   assert.equal(filter("[09:08:07 INFO]: TPS from last 1m, 5m, 15m: 20, 20, 20"),false);
 });
+

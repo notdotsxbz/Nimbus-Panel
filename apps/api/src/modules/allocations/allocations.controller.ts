@@ -14,9 +14,13 @@ export class AllocationsController {
 
   @Post("bulk")
   @Roles("owner", "admin")
-  bulk(@Body() dto: { nodeId:string; start:number; end:number; managedDns:boolean }, @CurrentUser() actor:AuthUser) {
-    return this.allocations.bulk(dto.nodeId,dto.start,dto.end,dto.managedDns,actor.id);
+  bulk(@Body() dto: { nodeId:string; start:number; end:number; managedDns:boolean;domain?:string }, @CurrentUser() actor:AuthUser) {
+    return this.allocations.bulk(dto.nodeId,dto.start,dto.end,dto.managedDns,actor.id,dto.domain);
   }
+
+  @Post("bulk-delete")
+  @Roles("owner","admin")
+  bulkDelete(@Body() dto:{ids:unknown},@CurrentUser() actor:AuthUser){return this.allocations.bulkRelease(dto?.ids,actor.id);}
 
   @Post("auto")
   @Roles("owner", "admin")
@@ -54,5 +58,6 @@ export class AllocationsController {
     return this.allocations.release(id, actor.id);
   }
 }
+
 
 

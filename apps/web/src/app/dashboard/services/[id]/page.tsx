@@ -10,6 +10,8 @@ import { FileManager } from "@/components/file-manager";
 import { MinecraftAddresses } from "@/components/minecraft-addresses";
 import { MinecraftOptimize } from "@/components/minecraft-optimize";
 import { MinecraftProperties } from "@/components/minecraft-properties";
+import { MinecraftPlayers } from "@/components/minecraft-players";
+import { MinecraftWorlds } from "@/components/minecraft-worlds";
 import { PluginBrowser } from "@/components/plugin-browser";
 import { ServiceBackupDownload } from "@/components/service-backup-download";
 import { ServiceResourceGraphs } from "@/components/service-resource-graphs";
@@ -43,7 +45,7 @@ interface Telemetry {
 
 const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
 
-const TABS = ["Overview", "Console", "Files", "Minecraft", "Plugins", "Logs", "Properties", "Software", "Backups", "Network", "Settings"] as const;
+const TABS = ["Overview", "Console", "Files", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs", "Properties", "Software", "Backups", "Network", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ServicePage() {
@@ -174,7 +176,7 @@ export default function ServicePage() {
       {["unverified","running-unverified","ip-mismatch","unhealthy","paused"].includes(liveStatus) && <p role="status" className="text-sm text-amber-300">Server availability is not verified. Check the node and server health before attempting to join.</p>}
       {/* Tabs */}
       <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
-        {TABS.filter((t) => !["Properties", "Minecraft", "Plugins", "Logs"].includes(t) || service.type === "minecraft").map((t) => (
+        {TABS.filter((t) => (!["Properties", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs"].includes(t) || service.type === "minecraft") && !(t === "Settings" && service.type === "minecraft")).map((t) => (
           <button
             key={t}
             role="tab"
@@ -253,11 +255,14 @@ export default function ServicePage() {
       {tab === "Files" && <FileManager key="files" serviceId={service._id} initialPath={mcFile ?? undefined} onPathConsumed={() => setMcFile(null)} />}
 
       {tab === "Plugins" && service.type === "minecraft" && <div className="space-y-3">
-        <PluginBrowser serviceId={service._id} software={service.software} game={service.softwareVersion}/>
+        <PluginBrowser mode="plugins" serviceId={service._id} software={service.software} game={service.softwareVersion}/>
         <button className="btn-ghost" onClick={()=>{setMcFile("/plugins");setTab("Files");}}>Manage installed plugin files</button>
-        <button className="btn-ghost ml-2" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Open mods folder</button>
+        
       </div>}
 
+      {tab === "Players" && service.type === "minecraft" && <MinecraftPlayers serviceId={service._id} />}
+      {tab === "Worlds" && service.type === "minecraft" && <MinecraftWorlds serviceId={service._id} stopped={service.status === "offline"} browse={(path)=>{setMcFile(path);setTab("Files");}} />}
+      {tab === "Mods" && service.type === "minecraft" && <div className="space-y-3"><PluginBrowser mode="mods" serviceId={service._id} software={service.software} game={service.softwareVersion}/><button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Manage installed mods</button></div>}
       {tab === "Logs" && service.type === "minecraft" && <FileManager key="logs" serviceId={service._id} initialPath="/logs" />}
 
       {tab === "Properties" && service.type === "minecraft" && <div className="space-y-4">
@@ -266,10 +271,10 @@ export default function ServicePage() {
           <h2 className="font-semibold">Worlds, mods & players</h2>
           <p className="text-sm text-muted">Manage world files, install compatible mods and run player administration commands without changing your existing world.</p>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-ghost" onClick={()=>{setMcFile("/");setTab("Files");}}>World files</button>
+            <button className="btn-ghost" onClick={()=>setTab("Worlds")}>World files</button>
             <button className="btn-ghost" onClick={()=>setTab("Plugins")}>Browse plugins & mods</button>
             <button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Installed mods</button>
-            <button className="btn-ghost" onClick={()=>setTab("Minecraft")}>Player manager</button>
+            <button className="btn-ghost" onClick={()=>setTab("Players")}>Player manager</button>
           </div>
         </GlassCard>
       </div>}
@@ -432,5 +437,6 @@ export default function ServicePage() {
     </div>
   );
 }
+
 
 

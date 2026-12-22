@@ -56,3 +56,19 @@ test("ticket issuance requires backup ownership and redemption rechecks session 
  await assert.rejects(c.redeemDownloadTicket("id",{ticket},res),/Session revoked/);
  await assert.rejects(c.redeemDownloadTicket("id",{ticket},res),/Invalid or expired/);
 });
+
+test("player list and SNBT data reflect actual game state without fabricating missing fields",()=>{
+ const {parsePlayerList,parsePlayerData,playerName}=require("../apps/api/dist/modules/console-files/minecraft-players.js");
+ assert.deepEqual(parsePlayerList("There are 2 of a max of 20 players online: Alex, Steve"),{online:2,max:20,players:["Alex","Steve"]});
+ assert.throws(()=>parsePlayerList("Server unavailable"));
+ assert.equal(playerName.test("@a"),false);
+ const row=value=>"Alex has the following entity data: "+value;
+ const result=parsePlayerData({Health:row("18.5f"),foodLevel:row("14"),Dimension:row('"minecraft:the_nether"'),Pos:row("[1.0d, 64.0d, -3.25d]"),playerGameType:row("1"),Inventory:row('[{Slot: 0b, id: "minecraft:stone", count: 3, components: {"foo": [1, 2]}}]')});
+ assert.equal(result.health,18.5);
+ assert.equal(result.hunger,14);
+ assert.equal(result.gameMode,"Creative");
+ assert.deepEqual(result.position,[1,64,-3.25]);
+ assert.deepEqual(result.inventory,[{slot:0,id:"minecraft:stone",count:3}]);
+ assert.equal(parsePlayerData({}).health,null);
+ assert.equal(parsePlayerData({}).inventory,null);
+});

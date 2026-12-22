@@ -74,14 +74,14 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Opt-in pool setup. Never steal existing ports or overwrite manually configured DNS. */
-  async bulk(nodeId:string, start:number, end:number, managedDns:boolean, actorId:string) {
+  async bulk(nodeId:string, start:number, end:number, managedDns:boolean, actorId:string, domain?:string) {
     if (!/^[a-f0-9]{24}$/i.test(nodeId ?? "") || !Number.isInteger(start) || !Number.isInteger(end) || start < 1024 || end > 65535 || end < start || end-start >= 500) throw new BadRequestException("Choose a node and a range of up to 500 ports");
     const node = await this.allocations.db.collection("nodes").findOne({_id:new Types.ObjectId(nodeId),status:"active"});
     if (!node || isIP(node.ip) !== 4) throw new BadRequestException("Active IPv4 compute node required");
     await this.indexes();
     let hostname: string | undefined;
     if (managedDns === true) {
-      const config = await this.integrations.minecraftDnsCredentials();
+      const config = domain ? await this.integrations.minecraftDnsCredentialsFor("node-"+nodeId+"."+this.normalizeHostname(domain)) : await this.integrations.minecraftDnsCredentials();
       if (!config) throw new BadRequestException("Configure Minecraft DNS in Admin Settings first");
       if (!node.online || !node.lastHeartbeatAt || Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000 || node.lastHeartbeat?.publicIpv4 !== node.ip || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat?.publicIpSource)) throw new BadRequestException("Verify the node's public IP before enabling managed DNS");
       hostname = await this.ensureNodeDns(config,nodeId,node.ip);
@@ -218,9 +218,20 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
+  async bulkRelease(ids:unknown,actorId:string) {
+    if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=="string"||!/^[a-f0-9]{24}$/i.test(id)))throw new BadRequestException("Select 1–500 valid allocation IDs");
+    const deleted:string[]=[], skipped:{id:string;reason:string}[]=[];
+    for(const id of new Set<string>(ids)){
+      try{await this.release(id,actorId);deleted.push(id);}
+      catch(error){skipped.push({id,reason:error instanceof BadRequestException||error instanceof ConflictException?error.message:"Could not delete allocation"});}
+    }
+    return {deleted,skipped};
+  }
+
   async assignToService(id: string, serviceId: string) {
     return this.allocations.findByIdAndUpdate(id, { serviceId }, { new: true });
   }
 }
+
 
 

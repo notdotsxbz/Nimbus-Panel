@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
+import { parsePlayerList, parsePlayerData, playerName } from "./minecraft-players";
 import { optimizeProperties } from "./minecraft-optimization";
 import { ServicesService } from "../services/services.service";
 
@@ -66,6 +68,33 @@ export class ConsoleFilesController {
     return out;
   }
 
+  private async playerCommand(service:any,node:any,command:string) {
+    const out=await this.nodes.agentCall(node,`/exec/${service._id}`,{command,minecraft:true});
+    if(out?.error||!Array.isArray(out?.lines))throw new BadRequestException("Minecraft console is not available");
+    return out.lines.join("\n").replace(/\x1b\[[0-9;]*m/g,"").replace(/§[0-9a-fk-or]/gi,"");
+  }
+
+  @Get("services/:id/players")
+  async players(@Param("id") id:string,@CurrentUser() user:AuthUser){
+    const {service,node}=await this.agentTarget(id,user);
+    if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
+    const text=await this.playerCommand(service,node,"list");
+    try{return parsePlayerList(text);}catch{throw new BadRequestException("Player list is unavailable for this Minecraft software or server language");}
+  }
+
+  @Get("services/:id/players/:name")
+  async player(@Param("id") id:string,@Param("name") name:string,@CurrentUser() user:AuthUser){
+    if(!playerName.test(name))throw new BadRequestException("Invalid Minecraft player name");
+    const {service,node}=await this.agentTarget(id,user);
+    if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
+    let list;
+    try{list=parsePlayerList(await this.playerCommand(service,node,"list"));}catch{throw new BadRequestException("Player list unavailable");}
+    if(!list.players.some(p=>p.toLowerCase()===name.toLowerCase()))throw new BadRequestException("Player is not online");
+    const fields=["Health","foodLevel","Dimension","Pos","playerGameType","Inventory"];
+    const rows=await Promise.all(fields.map(async field=>[field,await this.playerCommand(service,node,"data get entity "+name+" "+field).catch(()=>"")]));
+    return {name,...parsePlayerData(Object.fromEntries(rows))};
+  }
+
   @Post("services/:id/optimize")
   async optimize(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     const { service, node } = await this.agentTarget(id, user);
@@ -85,6 +114,78 @@ export class ConsoleFilesController {
     if (written?.ok !== true) throw new BadRequestException("Could not confirm optimization. Original settings are saved at " + backup);
     await this.audit.log({ actorId: user.id, action: "minecraft.optimize", targetId: id, detail: JSON.stringify(optimized.changes) });
     return { changes: optimized.changes, backup };
+  }
+
+
+  private async worldState(id: string, user: AuthUser) {
+    const {service,node}=await this.agentTarget(id,user);
+    if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
+    const base="/files/"+service._id;
+    const original=await this.nodes.agentCall(node,base+"/read?path=%2Fserver.properties",undefined,"GET");
+    if(typeof original?.content!=="string"||!original.content.trim())throw new BadRequestException("Server properties unavailable");
+    const content:string=original.content;
+    const read=(key:string)=>content.split(/\r?\n/).filter(line=>line.startsWith(key+"=")).at(-1)?.slice(key.length+1)??"";
+    const name=read("level-name")||"world";
+    if(!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/.test(name)||["plugins","mods","logs","config","libraries","versions","cache"].includes(name.toLowerCase()))throw new BadRequestException("Custom world path is not supported by world manager; use Files");
+    const entries=await this.nodes.agentCall(node,base+"/list?path=%2F",undefined,"GET");
+    if(!Array.isArray(entries?.entries))throw new BadRequestException("World directory list unavailable");
+    // Require level.dat inside the primary directory; avoid unrelated folders.
+    const candidates=[name,name+"_nether",name+"_the_end"];
+    const folders:string[]=[];
+    for(const candidate of candidates){
+      if(!entries.entries.some((e:any)=>e.name===candidate&&e.type==="dir"))continue;
+      const dir=await this.nodes.agentCall(node,base+"/list?path="+encodeURIComponent("/"+candidate),undefined,"GET");
+      if(Array.isArray(dir?.entries)&&dir.entries.some((e:any)=>e.name==="level.dat"&&e.type==="file"))folders.push(candidate);
+    }
+    const metrics=await this.nodes.agentCall(node,"/services/"+service._id+"/metrics",undefined,"GET").catch(()=>null);
+    return {service,node,base,content,name,seed:read("level-seed"),folders,stopped:service.status==="offline"&&metrics?.running===false};
+  }
+
+  @Get("services/:id/worlds")
+  async worlds(@Param("id") id:string,@CurrentUser() user:AuthUser){
+    const {name,seed,folders,stopped}=await this.worldState(id,user);
+    return {name,seed,folders,stopped};
+  }
+  @Post("services/:id/worlds/seed")
+  async worldSeed(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{seed?:string}){
+    if(typeof dto.seed!=="string"||dto.seed.length>128||/[\x00-\x1f\\]/.test(dto.seed))throw new BadRequestException("Invalid seed (up to 128 characters, no control characters or backslashes)");
+    const {node,base,content,stopped}=await this.worldState(id,user);
+    if(!stopped)throw new BadRequestException("Stop the server first and verify its status");
+    const next=content.split(/\r?\n/).filter(line=>!line.startsWith("level-seed=")).join("\n").trimEnd()+"\nlevel-seed="+dto.seed+"\n";
+    const result=await this.nodes.agentCall(node,base+"/write?path=%2Fserver.properties",{content:next});
+    if(result?.ok!==true)throw new BadRequestException("Could not confirm seed change");
+    await this.audit.log({actorId:user.id,action:"minecraft.world.seed",targetId:id});
+    return {message:"Seed saved. Existing worlds are unchanged."};
+  }
+  private async archiveWorlds(id:string,user:AuthUser,requested?:string){
+    const {service,node,base,folders,stopped}=await this.worldState(id,user);
+    if(!stopped)throw new BadRequestException("Stop the server first and verify its status");
+    const targets=requested===undefined?folders:folders.filter(name=>name===requested);
+    if(!targets.length)throw new BadRequestException("No matching active world folders");
+    const moved:string[]=[];
+    const suffix=randomUUID();
+    for(const name of targets){
+      try{
+        const current=await this.services.get(id,user);
+        const metrics=await this.nodes.agentCall(node,"/services/"+service._id+"/metrics",undefined,"GET");
+        if(current.status!=="offline"||metrics?.running!==false)throw new Error("Server no longer confirmed stopped");
+        const to="/"+name+".archive-"+suffix;
+        const result=await this.nodes.agentCall(node,base+"/rename?path="+encodeURIComponent("/"+name),{to});
+        if(result?.ok!==true)throw new Error("Rename unconfirmed");
+        moved.push(to);
+        await this.audit.log({actorId:user.id,action:"minecraft.world.archive",targetId:id,detail:name+" → "+to,sensitive:true});
+      }catch{throw new BadRequestException("Archive interrupted. Archived before interruption: "+(moved.join(", ")||"none")+". Inspect Files before starting.");}
+    }
+    return {message:"Archived "+moved.join(", ")+". Start the server to generate missing worlds."};
+  }
+  @Post("services/:id/worlds/archive")
+  async archiveWorld(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{name?:string}){
+    if(typeof dto.name!=="string"||!dto.name)throw new BadRequestException("World name required");
+    return this.archiveWorlds(id,user,dto.name);
+  }
+  @Post("services/:id/worlds/regenerate")
+  async regenerateWorld(@Param("id") id:string,@CurrentUser() user:AuthUser){
+    return this.archiveWorlds(id,user);
   }
 
   // ── File manager ─────────────────────────────────────────────────
@@ -166,4 +267,5 @@ export class ConsoleFilesController {
     return this.nodes.agentCall(node, `/files/${service._id}/rename?path=${encodeURIComponent(dto.path ?? "/")}`, { to: dto.to });
   }
 }
+
 

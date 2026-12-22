@@ -12,29 +12,34 @@ function PluginIcon({ hit }: { hit: Hit }) {
  {src&&!failed?<img src={src} alt="" width={56} height={56} loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={()=>setFailed(true)}/>:hit.title.slice(0,2).toUpperCase()}
  </div>;
 }
-export function PluginBrowser({serviceId,software,game}:{serviceId:string;software?:string;game?:string}) {
+export function PluginBrowser({serviceId,software,game,mode}:{serviceId:string;software?:string;game?:string;mode?:"plugins"|"mods"}) {
+ const modLoader=/^minecraft-(fabric|quilt|forge|neoforge)$/.test(software??"");
+ const pluginLoader=/^minecraft-(paper|purpur|spigot|folia)$/.test(software??"");
+ const compatible=!mode||(mode==="mods"?modLoader:pluginLoader);
+ const label=mode??"plugins & mods";
  const [q,setQ]=useState(""),[query,setQuery]=useState(""),[offset,setOffset]=useState(0);
  const [hits,setHits]=useState<Hit[]>([]),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState("");
  const [selected,setSelected]=useState<Hit|null>(null),[versions,setVersions]=useState<Version[]>([]),[version,setVersion]=useState(""),[versionLoading,setVersionLoading]=useState(false);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
- useEffect(()=>{let active=true;setLoading(true);setError("");setSelected(null);
+ useEffect(()=>{if(!compatible)return;let active=true;setLoading(true);setError("");setSelected(null);
  api.get<{hits:Hit[];total:number}>(`/services/${serviceId}/plugins?q=${encodeURIComponent(query)}&offset=${offset}`).then(r=>{if(active){setHits(r.hits);setTotal(r.total);}}).catch(e=>{if(active){setHits([]);setError(e.message);}}).finally(()=>{if(active)setLoading(false);});
- return()=>{active=false};},[serviceId,software,game,query,offset]);
+ return()=>{active=false};},[serviceId,software,game,query,offset,compatible]);
  useEffect(()=>{if(!selected)return;let active=true;setVersionLoading(true);setVersions([]);setVersion("");setMessage("");
  api.get<Version[]>(`/services/${serviceId}/plugins/${selected.project_id}/versions`).then(v=>{if(active){setVersions(v);setVersion(v[0]?.id??"");}}).catch(e=>{if(active)setMessage(e.message);}).finally(()=>{if(active)setVersionLoading(false);});
  return()=>{active=false};},[serviceId,selected,game,software]);
  const install=async(hit:Hit,versionId?:string)=>{if(busy)return;setBusy(true);setMessage("");
  try {const response=await api.raw(`/services/${serviceId}/plugins/install`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({projectId:hit.project_id,...(versionId?{versionId}:{})})});const data=await response.json();if(!response.ok)throw new Error(data.message||"Install failed");setMessage(`Installed ${data.filename} for Minecraft ${data.gameVersion} (${data.loader}). Restart your server to load it.`);}
  catch(e){setMessage(e instanceof Error?e.message:"Install failed");}finally{setBusy(false);}};
+ if(!compatible)return <GlassCard className="p-5"><h2 className="font-semibold">Choose compatible software</h2><p className="mt-2 text-sm text-muted">Use the Software tab to install {mode==="mods"?"Fabric, Quilt, Forge or NeoForge":"Paper, Purpur, Spigot or Folia"} before browsing {label}.</p></GlassCard>;
  return <div className="space-y-4"><GlassCard className="p-5">
- <h2 className="font-semibold">Find plugins & mods on Modrinth</h2><p className="mt-1 text-sm text-muted">Compatible with {software??"your selected software"} · Minecraft {game??"unknown"}. Download & install automatically selects the newest compatible stable release (or a prerelease if none exists). Only install plugins you trust.</p>
- <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label="Search plugins" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search plugins or mods…"/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
+ <h2 className="font-semibold">Find {label} on Modrinth</h2><p className="mt-1 text-sm text-muted">Compatible with {software??"your selected software"} · Minecraft {game??"unknown"}. Download & install automatically selects the newest compatible stable release (or a prerelease if none exists). Only install plugins you trust.</p>
+ <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label={"Search "+label} value={q} onChange={e=>setQ(e.target.value)} placeholder={"Search "+label+"…"}/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
  {error&&<p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
  </GlassCard>
- <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5">
+ {mode!=="mods"&&<GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5">
  <div className="max-w-xl"><h3 className="font-semibold">GeyserMC & Floodgate</h3><p className="mt-1 text-sm text-muted">Official Bedrock cross-play downloads. Choose the build matching your server software, then upload its JAR through Files. Bedrock also needs a separate UDP port allocation and publishing; installing the plugin alone does not enable Bedrock connections.</p></div>
  <a className="btn-ghost" href="https://geysermc.org/download/" target="_blank" rel="noopener noreferrer">Official downloads ↗</a>
- </GlassCard>
+ </GlassCard>}
  {selected&&<GlassCard className="space-y-3 p-5"><div className="flex items-center gap-3"><PluginIcon key={selected.project_id} hit={selected}/><div><h3 className="font-semibold">{selected.title}</h3><p className="text-xs text-muted">Choose compatible release</p></div></div><label className="block text-sm">Plugin version<select className="input mt-1 w-full" value={version} onChange={e=>setVersion(e.target.value)} disabled={busy||versionLoading}><option value="">{versionLoading?"Loading versions…":"Select compatible version"}</option>{versions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.version_number} ({v.version_type})</option>)}</select></label><button className="btn-primary" disabled={!version||busy} onClick={()=>void install(selected,version)}>{busy?"Verifying and installing…":"Download & install"}</button></GlassCard>}
  {message&&<GlassCard className="p-4"><p role="status" className="text-sm">{message}</p></GlassCard>}
  {loading?<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({length:6},(_,i)=><GlassCard key={i} className="h-44 animate-pulse bg-white/5"><span className="sr-only">Loading plugin</span></GlassCard>)}</div>:<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{hits.map(hit=>
@@ -48,5 +53,6 @@ export function PluginBrowser({serviceId,software,game}:{serviceId:string;softwa
  <div className="flex gap-3"><button className="btn-ghost" disabled={!offset||busy||loading} onClick={()=>setOffset(n=>Math.max(0,n-20))}>Previous</button><button className="btn-ghost" disabled={offset+20>=total||busy||loading} onClick={()=>setOffset(n=>n+20)}>Next</button></div>
  </div>;
 }
+
 
 

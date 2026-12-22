@@ -17,8 +17,11 @@ export default function MyServices() {
   const [services, setServices] = useState<ServiceRow[] | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [vms,setVms]=useState<{_id:string;vmid:number;name:string;state:string}[]>([]);
+  const [vmError,setVmError]=useState("");
   const load = useCallback(async () => {
     setError(null);
+    void api.get<{_id:string;vmid:number;name:string;state:string}[]>("/virtual-machines").then(rows=>{setVms(rows.filter(v=>Number.isInteger(v.vmid)));setVmError("");}).catch(()=>setVmError("Virtual machine list unavailable."));
     try {
       const res = await api.get<{ items?: ServiceRow[] } | ServiceRow[]>("/services");
       setServices(Array.isArray(res) ? res : res.items ?? []);
@@ -51,7 +54,7 @@ export default function MyServices() {
         </GlassCard>
       ) : services === null ? (
         <GlassCard className="p-10 text-center text-sm text-muted">Loading…</GlassCard>
-      ) : services.length === 0 ? (
+      ) : services.length === 0 && vms.length === 0 ? (
         <EmptyState title="No services yet" hint="Your assigned services will show up here." />
       ) : (
         <div className="space-y-3">
@@ -72,6 +75,9 @@ export default function MyServices() {
           ))}
         </div>
       )}
+      {vmError&&<p className="text-sm text-muted">{vmError}</p>}
+      {vms.map(vm=><Link key={vm._id} href={`/dashboard/virtual-machines?vm=${encodeURIComponent(vm._id)}`} className="glass flex items-center justify-between gap-4 px-5 py-4 hover:bg-white/10"><div><p className="font-medium">{vm.name}</p><p className="text-xs text-muted">Virtual machine · #{vm.vmid} · {vm.state}</p></div><span className="btn-primary !px-4 !py-2 text-sm">Manage →</span></Link>)}
     </div>
   );
 }
+
