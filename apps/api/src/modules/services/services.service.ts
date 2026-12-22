@@ -150,6 +150,10 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!node.online || node.maintenanceMode) {
       throw new BadRequestException("Node is offline or in maintenance mode");
     }
+    if (dto.type === "minecraft") {
+      const connection = await this.nodes.connectionStatus(node);
+      if (connection.status !== "online") throw new BadRequestException("Node is not verified for new Minecraft services. " + (connection.agentReachable ? connection.addressNote : connection.note));
+    }
     let [ram, disk] = await Promise.all([this.allocatedRam(dto.nodeId), this.allocatedDisk(dto.nodeId)]);
     if (ram + dto.ramMb > node.ramTotalMb || disk + dto.diskGb > node.diskTotalGb) {
       // Reconcile a bounded batch of older failed installs before rejecting capacity.

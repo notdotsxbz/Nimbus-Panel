@@ -118,9 +118,17 @@ func enroll(cfg *Config, client *http.Client) error {
 
 // heartbeatLoop reports live telemetry every 15 seconds.
 func heartbeatLoop(cfg *Config, client *http.Client) {
+    var publicIPv4, publicIPSource string
+    var checkedAt time.Time
 	for {
+        if time.Since(checkedAt) >= time.Minute {
+            // Clear stale observations on failure rather than report an old IP.
+            publicIPv4, publicIPSource = discoverPublicIPv4()
+            checkedAt = time.Now()
+        }
 		hb, err := collectHeartbeat()
 		if err == nil {
+            hb.PublicIPv4, hb.PublicIPSource = publicIPv4, publicIPSource
 			payload, _ := json.Marshal(hb)
 			req, _ := http.NewRequest(http.MethodPut, cfg.APIURL+"/api/v1/nodes/agent/heartbeat", bytesReader(payload))
 			req.Header.Set("Content-Type", "application/json")

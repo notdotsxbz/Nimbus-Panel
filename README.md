@@ -470,3 +470,20 @@ Paper/Folia download overrides with the verified official artifact.
 ### Minecraft reinstall
 
 Minecraft reinstall now queues a verified container recreation, preserving the existing data directory, service ID, allocation and expiry. Update both the panel and compute agent before using it. Download a backup first. The agent refuses to discard an unresolved upgrade recovery container. Previously wiped data cannot be recovered by reinstall.
+
+
+### Verify the public IPv4 independently of the node agent connection
+
+The node status now requires a fresh authenticated heartbeat, a successful
+management-endpoint check, and a match between the configured public IPv4
+and the agent observation. The agent refreshes this observation approximately
+once per minute using EC2 IMDSv2 where available, otherwise a fixed HTTPS
+IPv4 egress lookup (checkip.amazonaws.com). An egress IP can differ from a
+public ingress address behind NAT; such a mismatch requires administrator
+review, and the panel does not claim the node is verified. Older agents and
+failed lookups show an unverified address instead of green online status.
+New Minecraft provisioning and the capacity selector require a verified node.
+Existing service management remains available over the authenticated private
+agent endpoint. This does not open ports, modify DNS, or verify a game port
+from the public Internet; separately verify allocations and firewall rules.
+Update both the panel and all compute agents.

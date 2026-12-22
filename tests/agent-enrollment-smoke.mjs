@@ -71,7 +71,7 @@ const j = async (p, o = {}) => {
   // 192.0.2.77 is a documentation-only address; no agent is listening there.
   const nodes = await j("/nodes", { headers: H });
   const n = (nodes.body?.items ?? nodes.body)?.find?.((x) => x._id === nodeId);
-  check("node heartbeat and telemetry stored", nodes.status === 200 && !!n && n.online === true && !!n.lastHeartbeat, n ? `cpu=${n.lastHeartbeat?.cpuPercent}%` : "");
+  check("node heartbeat and telemetry stored", nodes.status === 200 && !!n && n.online === false && n.connection?.heartbeatFresh === true && !!n.lastHeartbeat, n ? `cpu=${n.lastHeartbeat?.cpuPercent}%` : "");
   check("heartbeat-only node is not verified online", n?.connection?.status === "degraded" && n.connection.heartbeatFresh === true && n.connection.agentReachable === false && !!n.connection.checkedAt);
 
   // A node without an authenticated command connection cannot accept new services.

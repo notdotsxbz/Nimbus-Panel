@@ -10,12 +10,16 @@ interface ConnectionInfo {
   agentReachable: boolean | null;
   checkedAt: string | null;
   note: string;
+  publicIpStatus?: "matched" | "mismatch" | "unverified";
+  observedPublicIp?: string | null;
+  publicIpSource?: "aws-imdsv2" | "https-egress" | null;
+  addressNote?: string;
 }
 
 function NodeConnection({ connection }: { connection?: ConnectionInfo }) {
-  const labels = { online: "Verified online", degraded: "Command connection failed", offline: "Heartbeat offline", enrolling: "Awaiting enrollment", maintenance: "Maintenance" };
+  const labels = { online: "Agent & IP verified", degraded: connection?.agentReachable === true ? connection.publicIpStatus === "mismatch" ? "Public IP mismatch" : "Public IP unverified" : "Command connection failed", offline: "Heartbeat offline", enrolling: "Awaiting enrollment", maintenance: "Maintenance" };
   const colors = { online: "text-green-400", degraded: "text-red-400", offline: "text-red-400", enrolling: "text-amber-300", maintenance: "text-amber-300" };
-  return <span className={`text-xs font-medium ${connection ? colors[connection.status] : "text-muted"}`}>{connection ? labels[connection.status] : "Not verified"}</span>;
+  return <span className={`text-xs font-medium ${connection?.status === "online" && connection.publicIpStatus !== "matched" ? "text-amber-300" : connection ? colors[connection.status] : "text-muted"}`}>{connection?.status === "online" && connection.publicIpStatus !== "matched" ? "Public IP unverified" : connection ? labels[connection.status] : "Not verified"}</span>;
 }
 
 interface NodeRow {
@@ -320,6 +324,7 @@ export default function AdminNodes() {
             </p>
             <p className="mt-1 text-xs text-muted break-all">Agent endpoint: {n.agentUrl ?? "Not configured"}</p>
             <p className="mt-1 text-xs text-muted">Command check: {nodesLoadError ? "Unavailable" : n.connection?.checkedAt ? new Date(n.connection.checkedAt).toLocaleTimeString() : "Not verified"}{n.connection?.agentReachable === true && !nodesLoadError ? " · authenticated" : ""}</p>
+            <p className="mt-1 text-xs text-muted">Public IP: {nodesLoadError ? "Unavailable" : n.connection?.publicIpStatus === "matched" ? "Matches node" : n.connection?.publicIpStatus === "mismatch" ? "Mismatch — observed " + n.connection.observedPublicIp : "Unverified"}</p>
             <div className="mt-4 flex gap-2">
               <button className="btn-ghost flex-1 text-xs" onClick={() => void openDetails(n)}>Details</button>
               <button className="btn-ghost flex-1 text-xs" onClick={() => void toggleMaintenance(n)}>
@@ -410,6 +415,13 @@ export default function AdminNodes() {
               <p className="mt-1 text-muted">Last check: {detail.connection?.checkedAt && !nodesLoadError ? new Date(detail.connection.checkedAt).toLocaleString() : "Not verified"}</p>
             </div>
 
+            <div className="glass-soft p-3 text-xs">
+              <p className="font-medium">Public address verification</p>
+              <p className="mt-1 text-muted">Configured IPv4: {detail.ip}</p>
+              <p className="mt-1 text-muted">Observed IPv4: {nodesLoadError ? "Unavailable" : detail.connection?.observedPublicIp ?? "Unverified"}</p>
+              <p className="mt-1 text-muted">Source: {nodesLoadError ? "Unavailable" : detail.connection?.publicIpSource === "aws-imdsv2" ? "EC2 instance metadata" : detail.connection?.publicIpSource === "https-egress" ? "HTTPS egress observation (NAT may differ)" : "Unavailable"}</p>
+              <p className="mt-1 text-muted">{nodesLoadError ? "Status refresh failed." : detail.connection?.addressNote ?? "Public IP has not been verified."}</p>
+            </div>
             <div className="glass-soft p-3 text-xs">
               <p className="mb-1 font-medium">Workloads ({workloads?.length ?? "…"})</p>
               {workloads?.length ? (
@@ -524,4 +536,3 @@ export default function AdminNodes() {
     </div>
   );
 }
-

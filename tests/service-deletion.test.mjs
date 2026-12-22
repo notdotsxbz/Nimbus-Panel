@@ -101,7 +101,7 @@ test("fresh heartbeat does not substitute for an authenticated agent connection"
 
 test("node status requires fresh heartbeat AND authenticated current endpoint",async()=>{
   const nodes = new NodesService({},{},{},{},{});
-  const node={online:true,status:"active",lastHeartbeatAt:new Date(),agentUrl:"https://192.0.2.9:7443"};
+  const node={online:true,status:"active",lastHeartbeatAt:new Date(),ip:"192.0.2.9",lastHeartbeat:{publicIpv4:"192.0.2.9",publicIpSource:"aws-imdsv2"},agentUrl:"https://192.0.2.9:7443"};
   let probes=0;
   nodes.agentCall=async(target)=>{
     probes++;
@@ -117,20 +117,35 @@ test("node status requires fresh heartbeat AND authenticated current endpoint",a
   assert.equal(result.status,"online");
   assert.equal(result.agentReachable,true);
   assert.ok(result.checkedAt);
+  node.ip="192.0.2.99"; // wrong public IP, same healthy private agent
+  result=await nodes.connectionStatus(node);
+  assert.equal(result.status,"degraded");
+  assert.equal(result.agentReachable,true);
+  assert.equal(result.publicIpStatus,"mismatch");
+  assert.equal(result.observedPublicIp,"192.0.2.9");
+  node.ip="192.0.2.9";
+  const previousHeartbeat=node.lastHeartbeat;
+  node.lastHeartbeat={};
+  result=await nodes.connectionStatus(node);
+  assert.equal(result.status,"degraded");
+  assert.equal(result.publicIpStatus,"unverified");
+  node.lastHeartbeat=previousHeartbeat;
   node.maintenanceMode=true;
   assert.equal((await nodes.connectionStatus(node)).status,"maintenance");
   node.lastHeartbeatAt=new Date(Date.now()-61000);
   result=await nodes.connectionStatus(node);
   assert.equal(result.status,"offline");
   assert.equal(result.agentReachable,null);
-  assert.equal(probes,3);
+  assert.equal(probes,5);
 });
 
 test("service capacity excludes heartbeat-only nodes",async()=>{
-  const bad={_id:new Types.ObjectId(),name:"bad",online:true,status:"active",lastHeartbeatAt:new Date(),ramTotalMb:4096,diskTotalGb:20,agentUrl:"https://192.0.2.9:7443"};
+  const bad={_id:new Types.ObjectId(),name:"bad",online:true,status:"active",lastHeartbeatAt:new Date(),ip:"192.0.2.9",lastHeartbeat:{publicIpv4:"192.0.2.9",publicIpSource:"https-egress"},ramTotalMb:4096,diskTotalGb:20,agentUrl:"https://192.0.2.9:7443"};
   const good={...bad,_id:new Types.ObjectId(),name:"good",agentUrl:"https://10.0.0.8:7443"};
-  const nodes=new NodesService({find:async()=>[bad,good]},{find:async()=>[]},{},{},{});
-  nodes.agentCall=async(target)=>target===good?{minecraftPortPublishing:true}:{};
+  const wrong={...good,_id:new Types.ObjectId(),name:"wrong",ip:"192.0.2.77"};
+  const unverified={...good,_id:new Types.ObjectId(),name:"unverified",lastHeartbeat:{}};
+  const nodes=new NodesService({find:async()=>[bad,good,wrong,unverified]},{find:async()=>[]},{},{},{});
+  nodes.agentCall=async(target)=>target!==bad?{minecraftPortPublishing:true}:{};
   const capacity=await nodes.findCapacity(512,1);
   assert.deepEqual(capacity.map(n=>n.name),["good"]);
   assert.equal(capacity[0].healthy,true);
@@ -240,4 +255,26 @@ test("reinstall worker verifies data-preserving cleanup before installing and cl
    assert.equal(row.status,confirmed?"online":"error");
   }
  }finally{axios.get=old;}
+});
+
+
+test("node list and health never expose heartbeat-only true as verified online",async()=>{
+ const node={_id:new Types.ObjectId(),ip:"192.0.2.99",online:true,status:"active",lastHeartbeatAt:new Date(),lastHeartbeat:{publicIpv4:"192.0.2.10",publicIpSource:"aws-imdsv2"},toObject(){return {...this}}};
+ const nodes=new NodesService({updateMany:async()=>{},find:()=>({sort:async()=>[node]})},{},{},{},{});
+ nodes.get=async()=>node;
+ nodes.agentCall=async()=>({minecraftPortPublishing:true});
+ const [listed]=await nodes.list();
+ assert.equal(listed.online,false);
+ assert.equal(listed.connection.publicIpStatus,"mismatch");
+ assert.equal(listed.connection.agentReachable,true);
+ assert.equal((await nodes.refreshHealth(node._id.toString())).online,false);
+ assert.equal(node.online,true,"management heartbeat must remain available");
+});
+
+test("Minecraft creation rejects mismatched public IP even with live private agent",async()=>{
+ const node={_id:new Types.ObjectId(),online:true,status:"active",lastHeartbeatAt:new Date(),ramTotalMb:4096,diskTotalGb:20};
+ const svc=new ServicesService({create:async()=>assert.fail("must not provision")},{findById:async()=>({role:"customer"})},{
+  get:async()=>node,connectionStatus:async()=>({status:"degraded",agentReachable:true,publicIpStatus:"mismatch",addressNote:"Configured public IP differs"})
+ },{});
+ await assert.rejects(svc.create({name:"bad-address",type:"minecraft",ownerId:new Types.ObjectId().toString(),nodeId:node._id.toString(),ramMb:1024,diskGb:5,cpuPercent:100,dockerImage:"itzg/minecraft-server:java21"},{id:"admin",role:"admin"}),/Configured public IP differs/);
 });
