@@ -56,6 +56,8 @@ export function Shell({
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [maintenance,setMaintenance]=useState(false);
+  useEffect(()=>{if(!user||["owner","admin"].includes(user.role))return;let active=true;let timer:ReturnType<typeof setTimeout>;const refresh=async()=>{try{const s=await api.get<{enabled:boolean}>("/maintenance");if(active)setMaintenance(s.enabled);}catch{}finally{if(active)timer=setTimeout(refresh,10000);}};void refresh();return()=>{active=false;clearTimeout(timer);};},[user]);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [unread, setUnread] = useState(0);
@@ -103,7 +105,7 @@ export function Shell({
   }, []);
   useEffect(() => {
     void loadNotifs();
-    const t = setInterval(() => void loadNotifs(), 60_000);
+    const t = setInterval(() => { if(!document.hidden)void loadNotifs(); }, 15_000);
     return () => clearInterval(t);
   }, [loadNotifs]);
 
@@ -145,6 +147,7 @@ export function Shell({
     </nav>
   );
 
+  if(maintenance&&user&&!["owner","admin"].includes(user.role))return <main className="min-h-dvh grid place-items-center p-8"><div className="glass-raised max-w-md p-8 text-center space-y-4"><h1 className="text-xl font-semibold">Scheduled maintenance</h1><p className="text-sm text-muted">Customer access is temporarily paused. This page will reopen automatically when maintenance ends.</p><button className="btn-ghost" onClick={doLogout}>Sign out</button></div></main>;
   return (
     <div className="min-h-dvh">
       {/* Desktop sidebar */}
@@ -188,7 +191,7 @@ export function Shell({
                 if (!notifOpen) void loadNotifs();
               }}
             >
-              🔔
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
               {unread > 0 ? (
                 <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-err px-1 text-[10px] font-bold text-white">
                   {unread > 9 ? "9+" : unread}

@@ -22,7 +22,8 @@ function renderPage(path, state, overrides = {}) {
       useEffect: () => {}, useCallback: (fn) => fn },
     "next/link": ({ children, ...props }) => React.createElement("a", props, children),
     "next/navigation": { useParams: () => ({ id }) },
-    "@/lib/api": {},
+    "@/lib/api": { currentUser: () => ({ role: "customer" }) },
+    "@/components/allocation-controls": { AdminServiceAllocations: () => React.createElement("p", null, "Admin allocation management") },
     "@/components/glass": { GlassCard: Box, StatusBadge: ({ status }) => React.createElement("span", null, status),
       EmptyState: ({ title }) => React.createElement("p", null, title), CopyField: Box, Modal: () => null,
       Toast: () => null, useToast: () => ({ show: () => {}, node: null }) },
@@ -155,4 +156,25 @@ test("node-offline runtime status overrides cached online in customer list and d
  assert.match(detail,/The compute node is offline/);
  assert.match(detail,/node-offline/);
  assert.doesNotMatch(detail,/Port mapping verified/);
+});
+
+test("service overview shows plan days and hides allocation administration from customers", () => {
+  const service = {...row, ramMb: 1024, diskGb: 10, cpuPercent: 100, expiresAt: new Date(Date.now() + 2.5 * 86400000).toISOString()};
+  const customer = renderPage("[id]/page.tsx", [null, null, service, "Overview"]);
+  assert.match(customer, /3 days/);
+  assert.doesNotMatch(customer, /Admin allocation management/);
+  const admin = renderPage("[id]/page.tsx", [null, null, service, "Overview"], {"@/lib/api": {currentUser: () => ({role:"admin"})}});
+  assert.match(admin, /Admin allocation management/);
+});
+
+test("console filters only routine RCON connection lifecycle messages", () => {
+  const source = readFileSync(new URL("../apps/web/src/components/console-v2.tsx", import.meta.url), "utf8");
+  const {outputText} = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}});
+  const mod={exports:{}};
+  new Function("require","module","exports",outputText)(name => name.startsWith("@/") ? {} : require(name),mod,mod.exports);
+  const filter=mod.exports.isRconChatter;
+  assert.equal(filter("2026-12-22T09:08:07.954954106Z [09:08:07 INFO]: Thread RCON Client /0:0:0:0:0:0:0:1 started"),true);
+  assert.equal(filter("[09:08:07 INFO]: Thread RCON Client /127.0.0.1 shutting down"),true);
+  assert.equal(filter("[09:08:07 WARN]: Thread RCON Client /127.0.0.1 started"),false);
+  assert.equal(filter("[09:08:07 INFO]: TPS from last 1m, 5m, 15m: 20, 20, 20"),false);
 });

@@ -179,9 +179,9 @@ export function FileManager({
                   <tr key={e.name} className="border-b border-white/5 hover:bg-white/[0.03]">
                     <td className="px-3 py-2">
                       {e.type === "dir" ? (
-                        <button className="font-medium hover:underline" onClick={() => setPath(p)}>📁 {e.name}</button>
+                        <button className="inline-flex items-center gap-2 text-left font-medium hover:underline" onClick={() => setPath(p)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-sky-300" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18" fill="none"/></svg>{e.name}</button>
                       ) : (
-                        <button className="hover:underline" onClick={() => void openFile(e.name)}>📄 {e.name}</button>
+                        <button className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => void openFile(e.name)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d="M6 3h8l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="currentColor" fillOpacity=".09"/><path d="M14 3v5h4M9 12h5m-5 4h5"/></svg>{e.name}</button>
                       )}
                     </td>
                     <td className="tnum px-3 py-2 text-xs text-muted">{e.type === "dir" ? "—" : fmtSize(e.size)}</td>

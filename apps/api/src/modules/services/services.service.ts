@@ -265,6 +265,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
           const environment = Object.fromEntries(row.envVars ?? new Map<string, string>());
           const runtimeImage = await minecraftRuntime(version, environment.TYPE ?? "VANILLA", environment);
           applyMinecraftMemory(environment, row.ramMb);
+          if (row.replacementAllocationId) await this.claimReplacementAllocation(row);
           const prepared = await this.nodes.agentCall(node, `/services/${row._id}/prepare-reinstall`, undefined, "POST", 180_000).catch(() => null);
           if (prepared?.absenceVerified !== true || prepared?.dataRetained !== true) throw new BadRequestException("Node did not confirm safe reinstall preparation; update the node agent");
           row.dockerImage = runtimeImage;
@@ -274,6 +275,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
           row.containerId = undefined;
           row.containerAbsentVerified = true;
           await row.save();
+          if (row.replacementAllocationId) await this.switchAllocationAfterAbsence(row);
         }
         await this.installExisting(row, node, row.versionProbe ?? "", row.expectedVersion ?? "");
       } catch (error) {
@@ -315,6 +317,57 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Only administrators can queue a port change. The worker removes the old
+   * container without deleting data before the old lease can be released. */
+  async replaceAllocation(id: string, allocationId: string, actor: AuthUser) {
+    if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Administrator required");
+    if (typeof allocationId !== "string" || !Types.ObjectId.isValid(allocationId)) throw new BadRequestException("Invalid replacement allocation");
+    const service = await this.get(id, actor);
+    if (service.type !== "minecraft" || !isMinecraftImage(service.dockerImage) || !["online", "offline", "error"].includes(service.status) ||
+        service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" ||
+        (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active supported Minecraft services can change allocations");
+    const node = await this.nodes.get(String(service.nodeId));
+    const connection = await this.nodes.checkAgent(String(service.nodeId));
+    if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000 || !connection.reachable) throw new BadRequestException("Compute node must be reachable and active");
+    const pool = this.services.db.collection("allocations");
+    const candidate = await pool.findOne({ _id: new Types.ObjectId(allocationId), nodeId: service.nodeId, protocol: "tcp", reserved: { $ne: true }, $or: [{ serviceId: null }, { serviceId: service._id }] });
+    if (!candidate || candidate.ip !== node.ip) throw new BadRequestException("Choose a free TCP allocation on this node using its current IP");
+    if (candidate.serviceId && !service.replacementAllocationId) throw new BadRequestException("Allocation is already assigned");
+    if (await this.services.db.collection("minecraft_aliases").findOne({ $or: [{ serviceId: service._id }, { allocationId: candidate._id }] }))
+      throw new BadRequestException("Remove custom Minecraft addresses and wait for DNS cleanup before replacing an allocation");
+    const queued = await this.services.findOneAndUpdate({ _id: service._id, status: service.status, subscriptionStatus: "active", deletionPending: { $ne: true }, installationQueuedAt: null }, {
+      $set: { status: "installing", installationQueuedAt: new Date(), reinstallationRequested: true, replacementAllocationId: allocationId },
+      $push: { activity: { at: new Date(), action: "allocation.replace.queued", ok: true } },
+    }, { new: true });
+    if (!queued) throw new BadRequestException("Service state changed; refresh and retry");
+    await this.audit.log({ actorId: actor.id, action: "services.replaceAllocation", targetType: "service", targetId: id, sensitive: true });
+    return { queued: true };
+  }
+
+  private async claimReplacementAllocation(service: ServiceDocument) {
+    if (!service.replacementAllocationId) throw new BadRequestException("Missing replacement allocation");
+    const pool = this.services.db.collection("allocations");
+    const target = new Types.ObjectId(service.replacementAllocationId);
+    if (await this.services.db.collection("minecraft_aliases").findOne({ $or: [{ serviceId: service._id }, { allocationId: target }] }))
+      throw new BadRequestException("Custom DNS cleanup is pending");
+    const node = await this.nodes.get(String(service.nodeId));
+    const claimed = await pool.updateOne({ _id: target, nodeId: service.nodeId, ip: node.ip, protocol: "tcp", reserved: { $ne: true }, $or: [{ serviceId: null }, { serviceId: service._id }] }, { $set: { serviceId: service._id } });
+    if (!claimed.matchedCount) throw new BadRequestException("Replacement allocation is no longer available; choose another allocation and retry");
+  }
+
+  private async switchAllocationAfterAbsence(service: ServiceDocument) {
+    if (!service.containerAbsentVerified || !service.replacementAllocationId) throw new BadRequestException("Old container absence not verified");
+    await this.claimReplacementAllocation(service);
+    const pool = this.services.db.collection("allocations");
+    const target = new Types.ObjectId(service.replacementAllocationId);
+    // A crash between claim and release leaves both ports assigned, never reusable.
+    // The persisted replacement marker allows the operation to be resumed.
+    await pool.updateMany({ serviceId: service._id, nodeId: service.nodeId, protocol: "tcp", _id: { $ne: target } }, { $unset: { serviceId: "" } });
+    service.primaryAllocationId = String(target);
+    service.replacementAllocationId = undefined;
+    await service.save();
+  }
+
   /** Atomically lease a free Java TCP allocation. Keep the lease on failure for safe retries. */
   private async minecraftAllocation(service: ServiceDocument): Promise<number | undefined> {
     if (service.type !== "minecraft" || !isMinecraftImage(service.dockerImage)) return undefined;
@@ -336,7 +389,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async telemetry(id: string, user: AuthUser) {
     const service = await this.get(id, user);
     const allocations = await this.services.db.collection("allocations").find({ serviceId: service._id, nodeId: service.nodeId }).toArray();
-    let metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
+    let metrics: { running?: boolean; uptimeSeconds?: number; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
     if (service.containerId) {
       try {
         const node = await this.nodes.get(service.nodeId.toString());
@@ -406,7 +459,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async retryInstall(id: string, actor: AuthUser, background = false) {
     if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can retry installation");
     const service = await this.get(id, actor);
-    if (service.installationQueuedAt || service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
+    if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
     const node = await this.nodes.get(service.nodeId.toString());
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
     const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
@@ -433,7 +486,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   /** Start / stop / restart / reinstall with state validation and real node confirmation. */
   async power(id: string, action: PowerAction, actor: AuthUser) {
     const service = await this.get(id, actor);
-    if (service.installationQueuedAt) throw new BadRequestException("Service installation is pending");
+    if (service.installationQueuedAt || service.replacementAllocationId) throw new BadRequestException("Service installation or allocation replacement is pending; administrator must retry the replacement");
     if (service.expiresAt && service.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException("Service allocation has expired");
     }

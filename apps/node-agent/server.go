@@ -573,9 +573,11 @@ func (s *AgentServer) serviceMetrics(w http.ResponseWriter, r *http.Request, id 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	name := "nimbus-" + id
-	raw, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{json .State.Running}} {{json .HostConfig.PortBindings}}", name).Output()
+	raw, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{json .State.Running}} {{.State.StartedAt}} {{json .HostConfig.PortBindings}}", name).Output()
 	if err != nil { http.Error(w, "container unavailable", http.StatusNotFound); return }
-	state, bindings, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	state, rest, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	startedAt, bindings, found := strings.Cut(rest, " ")
+	if !found { ok = false }
 	if !ok { http.Error(w, "invalid container state", http.StatusBadGateway); return }
 	var ports map[string][]struct { HostPort string `json:"HostPort"` }
 	if json.Unmarshal([]byte(bindings), &ports) != nil { http.Error(w, "invalid port bindings", http.StatusBadGateway); return }
@@ -583,6 +585,7 @@ func (s *AgentServer) serviceMetrics(w http.ResponseWriter, r *http.Request, id 
 	for _, binding := range ports["25565/tcp"] { if value, err := strconv.Atoi(binding.HostPort); err == nil { published = append(published, value) } }
 	result := map[string]any{"running": state == "true", "ports": published}
 	if state == "true" {
+		if started, err := time.Parse(time.RFC3339Nano, startedAt); err == nil && !started.IsZero() && !started.After(time.Now()) { result["uptimeSeconds"] = int64(time.Since(started).Seconds()) }
 		stats, err := exec.CommandContext(ctx, "docker", "stats", "--no-stream", "--format", "{{json .}}", name).Output()
 		var row struct { CPU string `json:"CPUPerc"`; Memory string `json:"MemUsage"`; Network string `json:"NetIO"`; BlockIO string `json:"BlockIO"` }
 		if err == nil && json.Unmarshal(stats, &row) == nil { result["cpu"] = row.CPU; result["memory"] = row.Memory; result["network"] = row.Network; result["blockIO"] = row.BlockIO }

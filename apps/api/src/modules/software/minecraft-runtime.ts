@@ -3,7 +3,7 @@ import axios from "axios";
 
 const options = { timeout: 15000, maxRedirects: 0, headers: { Accept: "application/json", "User-Agent": "NIMBUS-Software-Manager/1.0" } };
 const manifest = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-type ResolvedRuntime = { major: number; expires: number; paperDownloadUrl?: string };
+type ResolvedRuntime = { major: number; expires: number; paperDownloadUrl?: string; loaderVersion?: string };
 const cache = new Map<string, ResolvedRuntime>();
 
 /** Use the exact project's official content-addressed JAR rather than letting an
@@ -29,7 +29,13 @@ export function selectPaperDownload(builds: unknown, kind: "PAPER" | "FOLIA", ve
 }
 
 function applyResolvedDownload(kind: string, version: string, resolved: ResolvedRuntime, environment?: Record<string,string>) {
-  if (!environment || !resolved.paperDownloadUrl) return;
+  if (!environment) return;
+  if (resolved.loaderVersion && (kind === "FORGE" || kind === "NEOFORGE")) {
+    delete environment.FORGE_VERSION;
+    delete environment.NEOFORGE_VERSION;
+    environment[kind === "FORGE" ? "FORGE_VERSION" : "NEOFORGE_VERSION"] = resolved.loaderVersion;
+  }
+  if (!resolved.paperDownloadUrl) return;
   // Explicit URL bypasses the helper's incompatible --version parser.
   // Clear competing overrides so retrying cannot accidentally reuse an old JAR.
   delete environment.PAPER_CUSTOM_JAR;
@@ -39,6 +45,30 @@ function applyResolvedDownload(kind: string, version: string, resolved: Resolved
   environment[kind === "FOLIA" ? "FOLIA_DOWNLOAD_URL" : "PAPER_DOWNLOAD_URL"] = resolved.paperDownloadUrl;
 }
 
+export const loaderMetadataUrl = (kind:string) => kind === "FORGE"
+  ? "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
+  : "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
+
+/** Map official loader coordinates to exact game versions. Never infer snapshot
+ * compatibility from a numbered release. NeoForge changed its numbering in 26.x. */
+export function loaderGameVersion(kind:string, coordinate:string): string | undefined {
+  if(kind==="FORGE") return /^(\d+\.\d+(?:\.\d+)?)-\d+(?:\.\d+){1,3}$/.exec(coordinate)?.[1];
+  const modern=/^(\d{2,})\.(\d+)\.(\d+)\.\d+(?:-beta)?$/.exec(coordinate);
+  if(modern && Number(modern[1])>=26) return modern[1]+"."+modern[2]+(modern[3]==="0"?"":"."+modern[3]);
+  const legacy=/^(\d+)\.(\d+)\.\d+(?:-beta)?$/.exec(coordinate);
+  if(legacy && Number(legacy[1])>=20 && Number(legacy[1])<26) return "1."+legacy[1]+(legacy[2]==="0"?"":"."+legacy[2]);
+  return undefined;
+}
+export function loaderVersions(xml:unknown):string[]{
+  if(typeof xml!=="string"||!xml.includes("<metadata"))throw new BadRequestException("Invalid official loader metadata");
+  return [...new Set([...xml.matchAll(/<version>\s*([^<]+?)\s*<\/version>/g)].map(x=>x[1].trim()))];
+}
+export function selectLoader(kind:string, version:string, coordinates:string[]):string{
+  const matches=coordinates.filter(c=>loaderGameVersion(kind,c)===version);
+  matches.sort((a,b)=>Number(a.endsWith("-beta"))-Number(b.endsWith("-beta"))||b.localeCompare(a,"en",{numeric:true}));
+  if(!matches.length)throw new BadRequestException("No compatible "+kind+" installer is published for "+version);
+  return kind==="FORGE"?matches[0].slice(version.length+1):matches[0];
+}
 // Keep the API deadline longer than the agent's bounded image pull, health and version checks.
 export function installationRequestTimeout(image: string, versionProbe = ""): number {
   return versionProbe === "minecraft-log" || isMinecraftImage(image) ? 35 * 60_000 : 15 * 60_000;
@@ -78,6 +108,7 @@ export async function minecraftRuntime(version: string, type: string, environmen
       }
     }
     let paperDownloadUrl: string | undefined;
+    let loaderVersion: string | undefined;
     if (kind === "PAPER" || kind === "FOLIA") {
       const builds = (await axios.get("https://fill.papermc.io/v3/projects/" + kind.toLowerCase() + "/versions/" + encodeURIComponent(version) + "/builds", options)).data;
       paperDownloadUrl = selectPaperDownload(builds,kind,version);
@@ -88,6 +119,9 @@ export async function minecraftRuntime(version: string, type: string, environmen
       const base = kind === "FABRIC" ? "https://meta.fabricmc.net/v2/versions/loader/" : "https://meta.quiltmc.org/v3/versions/loader/";
       const loaders = (await axios.get(base + encodeURIComponent(version), options)).data;
       if (!Array.isArray(loaders) || !loaders.length) throw new BadRequestException("No compatible " + kind + " loader exists for this version");
+    } else if (kind === "FORGE" || kind === "NEOFORGE") {
+      const xml=(await axios.get(loaderMetadataUrl(kind),{...options,responseType:"text",headers:{...options.headers,Accept:"application/xml,text/xml"}})).data;
+      loaderVersion=selectLoader(kind,version,loaderVersions(xml));
     } else if (kind === "SPIGOT") {
       if (row.type !== "release") throw new BadRequestException("Spigot prerelease builds are not verified");
       // Spigot availability is ultimately confirmed by the image installer.
@@ -98,7 +132,7 @@ export async function minecraftRuntime(version: string, type: string, environmen
     const imageRows = Array.isArray(tags) ? tags : Array.isArray(tags?.images) ? tags.images : [];
     if (!imageRows.some((item: any) => item?.tag === "java" + major)) throw new BadRequestException("No supported Minecraft Docker runtime exists for Java " + major);
     if (cache.size >= 500) cache.clear();
-    const resolved = { major, paperDownloadUrl, expires: Date.now() + 300000 };
+    const resolved = { major, paperDownloadUrl, loaderVersion, expires: Date.now() + 300000 };
     cache.set(key, resolved);
     applyResolvedDownload(kind,version,resolved,environment);
     return "itzg/minecraft-server:java" + major;

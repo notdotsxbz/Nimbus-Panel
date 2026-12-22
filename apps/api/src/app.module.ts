@@ -5,6 +5,7 @@ import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
 import { APP_GUARD } from "@nestjs/core";
 import { env } from "./config/env";
 import { JwtAuthGuard, RolesGuard } from "./common/guards";
+import { MaintenanceModule } from "./modules/maintenance/maintenance.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
 import { NodesModule } from "./modules/nodes/nodes.module";
@@ -35,6 +36,7 @@ import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.
         limit: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS ?? "300", 10),
       },
     ]),
+    MaintenanceModule,
     AuthModule,
     UsersModule,
     NodesModule,

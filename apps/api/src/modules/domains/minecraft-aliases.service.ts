@@ -17,7 +17,7 @@ export function customMinecraftHostname(label: unknown, base: string) {
   if (!validDnsHost(host) || host.length + "_minecraft._tcp.".length > 253 || host === env.panelDomain.toLowerCase()) throw new BadRequestException("That address is reserved");
   return host;
 }
-type ServiceRow = { _id: Types.ObjectId; ownerId: Types.ObjectId; nodeId: Types.ObjectId; subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean; minecraftAliasId?: string };
+type ServiceRow = { _id: Types.ObjectId; ownerId: Types.ObjectId; nodeId: Types.ObjectId; subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean; minecraftAliasId?: string; replacementAllocationId?: string };
 type DnsConfig = { domain: string; zoneId: string; token: string };
 type DnsRecord = { id: string; name: string; type: string; content?: string; comment?: string };
 const objectId = (id: string) => {
@@ -45,12 +45,12 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
 
   private async ownedService(serviceId: string, ownerId: string) {
     const row = await this.aliases.db.collection<ServiceRow>("services").findOne({ _id: objectId(serviceId), ownerId: objectId(ownerId), type: "minecraft" },
-      { projection: { _id: 1, ownerId: 1, nodeId: 1, subscriptionStatus: 1, expiresAt: 1, deletionPending: 1, minecraftAliasId: 1 } });
+      { projection: { _id: 1, ownerId: 1, nodeId: 1, subscriptionStatus: 1, expiresAt: 1, deletionPending: 1, minecraftAliasId: 1, replacementAllocationId: 1 } });
     if (!row) throw new NotFoundException("Minecraft service not found");
     return row;
   }
-  private usable(service: { subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean }) {
-    return service.subscriptionStatus === "active" && !service.deletionPending && (!service.expiresAt || new Date(service.expiresAt).getTime() > Date.now());
+  private usable(service: { subscriptionStatus?: string; expiresAt?: Date; deletionPending?: boolean; replacementAllocationId?: string }) {
+    return service.subscriptionStatus === "active" && !service.deletionPending && !service.replacementAllocationId && (!service.expiresAt || new Date(service.expiresAt).getTime() > Date.now());
   }
   private async allocation(service: Awaited<ReturnType<MinecraftAliasesService["ownedService"]>>) {
     return this.aliases.db.collection("allocations").findOne({ serviceId: service._id, nodeId: service.nodeId, protocol: "tcp" }, { sort: { port: 1 } });

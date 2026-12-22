@@ -18,6 +18,7 @@ export class Service {
   @Prop({ type: Date }) installationQueuedAt?: Date;
   @Prop({ type: Date }) installationLeaseUntil?: Date;
   @Prop() reinstallationRequested?: boolean;
+  @Prop() replacementAllocationId?: string;
   @Prop({ type: Object }) installationOperation?: { id: Types.ObjectId; softwareId: Types.ObjectId; versionId: Types.ObjectId; requestedBy: Types.ObjectId };
   @Prop({ default: false }) deletionPending?: boolean;
   @Prop({ type: Date }) deletionRequestedAt?: Date;

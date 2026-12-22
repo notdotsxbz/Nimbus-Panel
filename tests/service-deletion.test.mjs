@@ -389,3 +389,25 @@ test("a port with an uncleared custom alias is skipped by automatic Minecraft al
  assert.equal(await svc.minecraftAllocation({_id:id,nodeId,type:"minecraft",dockerImage:"itzg/minecraft-server:java21"}),4002);
  assert.deepEqual(updates,[String(free)]);
 });
+
+test("allocation replacement cannot be queued by customers or release without verified absence", async () => {
+  const f = fixture(async()=>({}));
+  await assert.rejects(f.service.replaceAllocation(id,id,{id:"customer",role:"customer"}),/Administrator required/);
+  await assert.rejects(f.service.switchAllocationAfterAbsence({...f.row,replacementAllocationId:id,containerAbsentVerified:false}),/absence not verified/);
+  assert.equal(f.calls.includes("allocations"),false);
+});
+
+test("verified port swap claims new allocation before releasing old TCP leases", async () => {
+  const target=new Types.ObjectId(), nodeId=new Types.ObjectId(), serviceId=new Types.ObjectId();
+  const order=[];
+  const model={db:{collection:name=>name==="minecraft_aliases" ? {findOne:async()=>null} : {
+    updateOne:async(filter)=>{assert.equal(String(filter._id),String(target));order.push("claim");return {matchedCount:1};},
+    updateMany:async(filter)=>{assert.equal(String(filter._id.$ne),String(target));assert.equal(String(filter.serviceId),String(serviceId));order.push("release");}
+  }}};
+  const svc=new ServicesService(model,{}, {get:async()=>({ip:"192.0.2.10"})}, {});
+  const row={_id:serviceId,nodeId,replacementAllocationId:String(target),containerAbsentVerified:true,save:async()=>{order.push("save");}};
+  await svc.switchAllocationAfterAbsence(row);
+  assert.deepEqual(order,["claim","release","save"]);
+  assert.equal(row.primaryAllocationId,String(target));
+  assert.equal(row.replacementAllocationId,undefined);
+});

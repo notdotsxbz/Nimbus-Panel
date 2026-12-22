@@ -12,6 +12,7 @@ import { MinecraftProperties } from "@/components/minecraft-properties";
 import { PluginBrowser } from "@/components/plugin-browser";
 import { ServiceBackupDownload } from "@/components/service-backup-download";
 import { ServiceResourceGraphs } from "@/components/service-resource-graphs";
+import { AdminServiceAllocations } from "@/components/allocation-controls";
 import { SoftwareManager } from "@/components/software-manager";
 
 interface ServiceDetail {
@@ -27,14 +28,15 @@ interface ServiceDetail {
   softwareVersion?: string;
   subdomain?: string;
   expiresAt?: string;
-  nodeId: { name?: string; ip?: string } | string;
+  nodeId: { _id?: string; name?: string; ip?: string } | string;
   containerId?: string;
   installationQueuedAt?: string;
+  replacementAllocationId?: string;
   activity?: { action: string; ok: boolean; detail?: string }[];
 }
 
 interface Telemetry {
-  metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
+  metrics: { running?: boolean; uptimeSeconds?: number; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
   allocations: { host: string | null; port: number; protocol: string; published: boolean }[];
 }
 
@@ -105,7 +107,8 @@ export default function ServicePage() {
     try {
       await api.post(`/services/${params.id}/power/${action}`);
       show(action === "reinstall" && service?.type === "minecraft" ? "Reinstall queued. Check installation status in Overview." : `${action} sent — waiting for node confirmation…`, "info");
-      setTimeout(() => void load(), 1500);
+      await load();
+      if(tab==="Overview"||tab==="Network"){try{setTelemetry(await api.get<Telemetry>(`/services/${params.id}/telemetry`));}catch{setTelemetry(null);}}
     } catch (err) {
       show(err instanceof Error ? err.message : "Operation failed", "err");
     }
@@ -123,6 +126,8 @@ export default function ServicePage() {
     </GlassCard>;
   }
 
+  const isAdmin = ["owner", "admin"].includes(currentUser()?.role ?? "");
+  const daysLeft = service.expiresAt ? Math.max(0, Math.ceil((Date.parse(service.expiresAt) - Date.now()) / 86_400_000)) : null;
   const liveStatus = loadError ? "unverified" : service.runtimeStatus ?? (service.status === "online" ? "unverified" : service.status);
   const metrics = liveStatus === "node-offline" || loadError ? null : telemetry?.metrics;
   const connections = (telemetry?.allocations ?? []).map(a => ({
@@ -138,11 +143,12 @@ export default function ServicePage() {
   const connectionStatus = liveStatus === "node-offline" ? "Compute node offline" : !telemetry ? "Checking allocation…" : !connection ? "No TCP allocation"
     : !connection.host ? "Hostname not configured" : metrics?.running === false ? "Server stopped"
     : mappingVerified ? "Port mapping verified" : "Assigned · not verified";
+  const uptime = metrics?.running === false ? "Stopped" : metrics?.running === true && typeof metrics.uptimeSeconds === "number" && Number.isFinite(metrics.uptimeSeconds) && metrics.uptimeSeconds >= 0 ? Math.floor(metrics.uptimeSeconds/86400)+"d "+Math.floor(metrics.uptimeSeconds%86400/3600)+"h "+Math.floor(metrics.uptimeSeconds%3600/60)+"m "+Math.floor(metrics.uptimeSeconds%60)+"s" : "Unavailable";
   const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
 
   return (
     <div className="space-y-6">
-      <Link href="/dashboard/services" className="inline-block text-sm text-muted hover:text-white">← My Services</Link>
+      <Link href={isAdmin ? "/admin/services" : "/dashboard/services"} className="inline-block text-sm text-muted hover:text-white">← {isAdmin ? "All Services" : "My Services"}</Link>
       {loadError && <p role="alert" className="text-sm text-red-300">Could not refresh service: {loadError}</p>}
       {/* Header + power controls */}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -198,6 +204,8 @@ export default function ServicePage() {
           </> : <p className="mt-3 text-sm text-muted">{!telemetry ? "Waiting for connection details from the panel." : connection ? "Ask your administrator to configure a public DNS hostname in Admin → Allocations." : "No public TCP allocation is assigned. Contact your administrator to configure a game port."}</p>}
         </GlassCard>
       )}
+      {tab === "Overview" && isAdmin && service.replacementAllocationId && !service.installationQueuedAt && <GlassCard className="space-y-2 p-4"><p className="text-sm text-amber-300">Allocation replacement did not finish. Retry the requested port, or choose a different free port below.</p><button className="btn-ghost text-xs" disabled={busy} onClick={async () => { setBusy(true); try { await api.post(`/services/${service._id}/replace-allocation`, { allocationId: service.replacementAllocationId }); show("Replacement queued", "info"); await load(); } catch (e) { show(e instanceof Error ? e.message : "Retry failed", "err"); } finally { setBusy(false); } }}>Retry allocation replacement</button></GlassCard>}
+      {tab === "Overview" && isAdmin && <AdminServiceAllocations serviceId={service._id} nodeId={typeof service.nodeId === "string" ? service.nodeId : service.nodeId?._id ?? ""} minecraft={service.type === "minecraft"} />}
       {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
       {tab === "Overview" && (
         <div className="grid gap-4 md:grid-cols-2">
@@ -217,7 +225,9 @@ export default function ServicePage() {
               <div className="flex justify-between"><dt className="text-muted">Data size / plan</dt><dd>{diskUsage} / {service.diskGb} GB</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Network RX / TX</dt><dd>{metrics?.network ?? "Unavailable"}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Disk read / write</dt><dd>{metrics?.blockIO ?? "Unavailable"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Server uptime</dt><dd>{uptime}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Container state</dt><dd>{metrics?.running === undefined ? "Unavailable" : metrics.running ? "Running" : "Stopped"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Plan time remaining</dt><dd className={daysLeft !== null && daysLeft <= 3 ? "text-amber-300 font-semibold" : "font-semibold"}>{daysLeft === null ? "Unlimited" : daysLeft === 0 ? "Expired" : daysLeft + (daysLeft === 1 ? " day" : " days")}</dd></div>
               {service.expiresAt ? (
                 <div className="flex justify-between"><dt className="text-muted">Expires</dt><dd>{new Date(service.expiresAt).toLocaleDateString()}</dd></div>
               ) : null}

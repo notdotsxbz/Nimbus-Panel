@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
 
+// Match only routine local/remote RCON connection lifecycle INFO lines, not errors.
+export const isRconChatter = (line: string) => /(?:^|\s)\[\d{2}:\d{2}:\d{2} INFO\]: Thread RCON Client \/\S+ (?:started|shutting down)\s*$/.test(line);
+
 /** Universal service console — live logs (polled through the authenticated
  *  panel API, relayed to the node agent) + command execution. Works for every
  *  service type; Minecraft commands use the image’s RCON client. */
@@ -25,6 +28,9 @@ export function ConsoleV2({
   onInitialCommandSent?: () => void;
 }) {
   const [lines, setLines] = useState<string[]>([]);
+  const [responses, setResponses] = useState<string[]>([]);
+  const [raw, setRaw] = useState(false);
+  const visibleLines = type === "minecraft" && !raw ? lines.filter(line => !isRconChatter(line)) : lines;
   const [command, setCommand] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
@@ -53,7 +59,7 @@ export function ConsoleV2({
 
   useEffect(() => {
     boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight });
-  }, [lines]);
+  }, [lines, responses, raw]);
 
   // Execute a command handed over from another tab (e.g. Minecraft actions).
   const sentRef = useRef<string | null>(null);
@@ -71,7 +77,7 @@ export function ConsoleV2({
         });
         if(result.error) throw new Error(result.lines?.join(" ") || "Command failed");
         await fetchLogs();
-        if(result.lines?.length) setLines(lines=>[...lines,...result.lines!]);
+        setResponses(prev => [...prev, `> ${initialCommand}`, ...(result.lines ?? [])].slice(-300));
       } catch (err) {
         setError(err instanceof Error ? err.message : "execution failed");
       }
@@ -85,14 +91,14 @@ export function ConsoleV2({
     setHistory((h) => [cmd, ...h].slice(0, 50));
     setHistoryIdx(-1);
     setCommand("");
-    setLines((prev) => [...prev.slice(-400), `> ${cmd}`]);
+    setResponses(prev => [...prev, `> ${cmd}`].slice(-300));
     try {
       const result = await api.post<{lines?:string[];error?:boolean}>(`/services/${serviceId}/console/exec`, { command: cmd, minecraft: type === "minecraft" });
       if(result.error) throw new Error(result.lines?.join(" ") || "Command failed");
       await fetchLogs();
-      if(result.lines?.length) setLines(lines=>[...lines,...result.lines!]);
+      if(result.lines?.length) setResponses(prev => [...prev, ...result.lines!].slice(-300));
     } catch (err) {
-      setLines((prev) => [...prev, `execution failed: ${err instanceof Error ? err.message : "unknown"}`]);
+      setResponses((prev) => [...prev, `execution failed: ${err instanceof Error ? err.message : "unknown"}`]);
     }
   };
 
@@ -122,9 +128,10 @@ export function ConsoleV2({
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="h-3.5 w-3.5 accent-white" />
             Auto-refresh
           </label>
+          {type === "minecraft" && <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={raw} onChange={e => setRaw(e.target.checked)} /> Show RCON connections</label>}
           <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void fetchLogs()}>Refresh</button>
-          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void navigator.clipboard.writeText(lines.join("\n"))}>Copy</button>
-          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => setLines([])}>Clear</button>
+          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void navigator.clipboard.writeText([...visibleLines, ...responses].join("\n"))}>Copy</button>
+          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => { setLines([]); setResponses([]); }}>Clear</button>
           {onToggleFullscreen ? (
             <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={onToggleFullscreen}>
               {fullscreen ? "Exit" : "Full screen"}
@@ -138,13 +145,14 @@ export function ConsoleV2({
         aria-live="polite"
         aria-label="Service console output"
       >
-        {lines.length === 0 ? (
+        {visibleLines.length === 0 && responses.length === 0 ? (
           <p className="text-neutral-600">Console output appears here — {auto ? "refreshing automatically" : "press Refresh"}…</p>
         ) : (
-          lines.map((l, i) => (
+          visibleLines.map((l, i) => (
             <p key={i} className="whitespace-pre-wrap break-words text-neutral-200">{l}</p>
           ))
         )}
+        {responses.length > 0 && <div className="mt-3 border-t border-white/10 pt-3"><p className="mb-1 text-xs text-sky-300">Command responses</p>{responses.map((line, i) => <p key={i} className="whitespace-pre-wrap break-words text-sky-100">{line}</p>)}</div>}
       </div>
       <form
         className="flex gap-2 border-t border-white/10 p-3"

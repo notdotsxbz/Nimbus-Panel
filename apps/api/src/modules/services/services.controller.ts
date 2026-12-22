@@ -65,6 +65,12 @@ export class ServicesController {
     return this.services.unsuspend(id, actor);
   }
 
+  @Post(":id/replace-allocation")
+  @Roles("owner", "admin")
+  replaceAllocation(@Param("id") id: string, @CurrentUser() actor: AuthUser, @Body() dto: { allocationId: string }) {
+    return this.services.replaceAllocation(id, dto.allocationId, actor);
+  }
+
   @Post(":id/retry-install")
   @Roles("owner", "admin")
   retryInstall(@Param("id") id: string, @CurrentUser() actor: AuthUser, @Body() dto?: { backgroundInstall?: boolean }) {

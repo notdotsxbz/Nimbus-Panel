@@ -38,8 +38,19 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
   }, [serviceId, show]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;const poll=async()=>{try{if(!document.hidden){const rows=await api.get<Operation[]>("/software/services/"+serviceId+"/operations");if(active)setOperations(rows);}}catch{}finally{if(active)timer=setTimeout(poll,5000);}};timer=setTimeout(poll,5000);return()=>{active=false;clearTimeout(timer);};},[serviceId]);
 
+  const [official,setOfficial]=useState<string[]>([]);
+  const [officialStatus,setOfficialStatus]=useState("");
   const selected = useMemo(() => data?.options.find(item => item.software.id === softwareId), [data, softwareId]);
+  useEffect(()=>{
+    setOfficial([]);setOfficialStatus("");
+    if(serviceType!=="minecraft"||!selected?.software.autoPublish)return;
+    let active=true;setOfficialStatus("Loading official versions…");
+    void api.get<{versions:string[]}>(`/software/services/${serviceId}/official-versions/${softwareId}`).then(r=>{if(active){setOfficial(r.versions);setOfficialStatus("");}}).catch(()=>{if(active)setOfficialStatus("Official source unavailable. Retry by selecting the software again or enter an exact version.");});
+    return()=>{active=false;};
+  },[serviceId,softwareId,serviceType,selected?.software.autoPublish]);
+
 
   const resolve = async () => {
     if(!softwareId||!exact.trim())return;setBusy(true);
@@ -90,10 +101,10 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
               </select>
             </label>
           </div>
-          {serviceType==="minecraft"&&selected?.software.autoPublish&&<div className="mt-3 flex gap-2">
+          {serviceType==="minecraft"&&selected?.software.autoPublish&&<div className="mt-3 space-y-2"><label className="block text-sm">Official game versions<select className="input w-full mt-1" value={official.includes(exact)?exact:""} disabled={busy||!official.length} onChange={e=>{setExact(e.target.value);setVersionId("");}}><option value="">Choose official game version…</option>{official.map(v=><option key={v} value={v}>{v}</option>)}</select></label>{officialStatus&&<p className="text-xs text-muted">{officialStatus}</p>}<div className="flex gap-2">
             <input className="input flex-1" placeholder="Exact version (e.g. 1.21.4)" aria-label="Exact Minecraft version" value={exact} disabled={busy} onChange={e=>{setExact(e.target.value);setVersionId("");}}/>
             <button className="btn-ghost" disabled={busy||!exact.trim()} onClick={()=>void resolve()}>Verify &amp; select</button>
-          </div>}
+          </div></div>}
           {selected ? <div className="mt-3 rounded-lg border border-white/10 p-3 text-xs text-muted">
             {selected.software.description ? <p>{selected.software.description}</p> : null}
             {selected.software.officialWebsite ? <p className="mt-1"><a className="text-sky-300 underline" href={selected.software.officialWebsite} target="_blank" rel="noreferrer">Official website</a></p> : null}

@@ -24,6 +24,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [maintenance,setMaintenance]=useState(false);
+  useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;const load=async()=>{try{const s=await api.get<{enabled:boolean}>("/maintenance");if(active)setMaintenance(s.enabled);}catch{}finally{if(active)timer=setTimeout(load,15000);}};void load();return()=>{active=false;clearTimeout(timer);};},[]);
   const [googleClientId, setGoogleClientId] = useState("");
 
   useEffect(() => {
@@ -105,6 +107,7 @@ export default function LoginPage() {
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
         <p className="mt-1 text-center text-xs text-muted">One platform. Every service.</p>
 
+        {maintenance&&<p role="status" className="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-200">NIMBUS is under maintenance. Customer sign-in is temporarily unavailable. Administrators may still sign in.</p>}
         <form onSubmit={onSubmit} className="mt-8 space-y-4" aria-describedby={error ? "login-error" : undefined}>
           <div>
             <label className="label" htmlFor="email">Email address</label>
@@ -134,3 +137,4 @@ export default function LoginPage() {
     </main>
   );
 }
+

@@ -51,6 +51,10 @@ export class SoftwareController {
   @Roles("owner")
   enableOfficialChoices(@CurrentUser() actor:AuthUser) { return this.software.enableOfficialMinecraftChoices(actor); }
 
+  @Get("services/:serviceId/official-versions/:softwareId")
+  officialVersions(@Param("serviceId") serviceId:string,@Param("softwareId") softwareId:string,@CurrentUser() actor:AuthUser){
+    return this.software.officialGameVersions(serviceId,softwareId,actor);
+  }
   @Post("services/:serviceId/resolve-version")
   resolveCustomerVersion(@Param("serviceId") serviceId: string, @Body() body:{softwareId:string;version:string}, @CurrentUser() actor:AuthUser) {
     return this.software.resolveMinecraftVersion(body.softwareId, body.version, actor, serviceId);

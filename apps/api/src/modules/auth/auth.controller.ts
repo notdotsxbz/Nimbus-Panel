@@ -8,6 +8,7 @@ import {
   Res,
   UnauthorizedException,
 } from "@nestjs/common";
+import { MaintenanceService } from "../maintenance/maintenance.module";
 import { DiscordMfa } from "./discord-mfa";
 import { JwtService } from "@nestjs/jwt";
 import { Throttle } from "@nestjs/throttler";
@@ -28,6 +29,7 @@ export class AuthController {
     private readonly integrations: IntegrationsService,
     private readonly audit: AuditService,
     private readonly discord: DiscordMfa,
+    private readonly maintenance: MaintenanceService,
   ) {}
 
   @Public()
@@ -66,6 +68,7 @@ export class AuthController {
       throw new UnauthorizedException("Invalid credentials");
     }
 
+    await this.maintenance.assertAccess(user.role);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -92,6 +95,7 @@ export class AuthController {
     if (!user || user.suspended || user.deletedAt) {
       throw new UnauthorizedException("Invalid credentials");
     }
+    await this.maintenance.assertAccess(user.role);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -112,6 +116,7 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
   async register(@Body() body: { idToken?: string; username?: string }, @Res({ passthrough: true }) res: Response) {
+    await this.maintenance.assertAccess("customer");
     if (!body?.idToken) throw new UnauthorizedException("Firebase ID token is required");
     const decoded = await this.integrations.verifyIdToken(body.idToken);
     if (!decoded.email) throw new UnauthorizedException("A verified email address is required");
@@ -129,6 +134,7 @@ export class AuthController {
       if (!user) throw new UnauthorizedException("Could not update this account's username");
     }
     if (user.role !== "customer" || user.deletedAt || user.suspended) throw new UnauthorizedException("This account cannot self-register");
+    await this.maintenance.assertAccess(user.role);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -158,6 +164,7 @@ export class AuthController {
     if (user.firebaseUid && user.firebaseUid !== decoded.uid) {
       throw new UnauthorizedException("This Nimbus account is already linked to another Firebase user");
     }
+    await this.maintenance.assertAccess(user.role);
     if (!user.firebaseUid) {
       user.firebaseUid = decoded.uid;
       await user.save();
@@ -198,6 +205,7 @@ export class AuthController {
   async verifyMfa(@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
     const user=await this.discord.verify(body.challengeId,body.code,"login");
     await this.users.recordLogin(user._id.toString(),true);
+    await this.maintenance.assertAccess(user.role);
     const token=await this.signSession(user);
     this.setCookie(res,token);
     return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
@@ -218,6 +226,8 @@ export class AuthController {
   }
 
   private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number }) {
+    await this.maintenance.assertAccess(user.role);
+    await this.audit.log({actorId:String(user._id),action:"auth.login",sensitive:true});
     return this.jwt.signAsync({
       sub: user._id!.toString(),
       email: user.email,
@@ -258,3 +268,4 @@ export class AuthController {
     };
   }
 }
+

@@ -1,4 +1,4 @@
-import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "./minecraft-runtime";
+import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout, loaderGameVersion } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
@@ -36,7 +36,7 @@ type DiscoveredVersion = {
 /** Built-in exact-version adapters may be used by customers without manual publishing.
  * A modified template is not implicitly trusted, and disabling the catalog entry still blocks it. */
 export function officialMinecraftKind(software: Pick<Software, "identifier" | "category" | "serviceTypes" | "installationConfig">): string | undefined {
-  const kind = ({ "minecraft-vanilla":"VANILLA", "minecraft-paper":"PAPER", "minecraft-purpur":"PURPUR", "minecraft-spigot":"SPIGOT", "minecraft-folia":"FOLIA", "minecraft-fabric":"FABRIC", "minecraft-quilt":"QUILT" } as Record<string,string>)[software.identifier];
+  const kind = ({ "minecraft-vanilla":"VANILLA", "minecraft-paper":"PAPER", "minecraft-purpur":"PURPUR", "minecraft-spigot":"SPIGOT", "minecraft-folia":"FOLIA", "minecraft-fabric":"FABRIC", "minecraft-quilt":"QUILT", "minecraft-forge":"FORGE", "minecraft-neoforge":"NEOFORGE" } as Record<string,string>)[software.identifier];
   const cfg = software.installationConfig;
   const env = cfg?.environment as Record<string, unknown> | undefined;
   if (!kind || software.category !== "minecraft" || !software.serviceTypes.includes("minecraft") ||
@@ -87,8 +87,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       { name: "Minecraft Spigot", identifier: "minecraft-spigot", description: "Spigot-compatible Minecraft game versions. The container downloads the current compatible Spigot build for the selected game version.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "minecraft-manifest", officialWebsite: "https://www.spigotmc.org/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "SPIGOT", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Minecraft Fabric", identifier: "minecraft-fabric", description: "Fabric game versions from the official Fabric Meta API.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "fabric-meta", officialWebsite: "https://fabricmc.net/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "FABRIC", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Minecraft Quilt", identifier: "minecraft-quilt", description: "Quilt game versions from the official Quilt Meta API.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "quilt-meta", officialWebsite: "https://quiltmc.org/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "QUILT", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
-      { name: "Minecraft Forge", identifier: "minecraft-forge", description: "Official Forge Maven version metadata. This entry is catalog-only until an exact Forge installer and loader-version probe are configured.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "forge-maven", officialWebsite: "https://files.minecraftforge.net/", installationConfig: {} },
-      { name: "Minecraft NeoForge", identifier: "minecraft-neoforge", description: "Official NeoForge Maven version metadata. This entry is catalog-only until an exact NeoForge installer and loader-version probe are configured.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "neoforge-maven", officialWebsite: "https://neoforged.net/", installationConfig: {} },
+      { name: "Minecraft Forge", identifier: "minecraft-forge", description: "Official Forge Maven version metadata. Select a Minecraft game version with a verified official loader coordinate.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "forge-maven", officialWebsite: "https://files.minecraftforge.net/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "FORGE", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
+      { name: "Minecraft NeoForge", identifier: "minecraft-neoforge", description: "Official NeoForge Maven version metadata. Select a Minecraft game version with a verified official loader coordinate.", category: "minecraft", serviceTypes: ["minecraft"], sourceType: "neoforge-maven", officialWebsite: "https://neoforged.net/", installationConfig: { method: "docker-image-template", imageTemplate: "itzg/minecraft-server:java21", environment: { TYPE: "NEOFORGE", VERSION: "{version}", EULA: "TRUE" }, versionProbe: "minecraft-log" } },
       { name: "Node.js Runtime", identifier: "runtime-nodejs", description: "Official Node.js release versions for Discord bots, websites and backends.", category: "runtime", serviceTypes: ["nodejs", "discord", "website", "backend"], sourceType: "nodejs-index", officialWebsite: "https://nodejs.org/", requiredRuntime: "Node.js", installationConfig: { method: "docker-image-template", imageTemplate: "node:{version}-alpine", versionProbe: "nodejs-version" } },
       { name: "Python Runtime", identifier: "runtime-python", description: "Official CPython releases for bots, websites and backends.", category: "runtime", serviceTypes: ["python", "discord", "website", "backend"], sourceType: "python-releases", officialWebsite: "https://www.python.org/", requiredRuntime: "Python", installationConfig: { method: "docker-image-template", imageTemplate: "python:{version}-slim", versionProbe: "python-version" } },
       { name: "PHP Runtime", identifier: "runtime-php", description: "Official PHP releases for websites and backends.", category: "runtime", serviceTypes: ["website", "backend"], sourceType: "php-releases", sourceConfig: { majorVersion: "8.4" }, officialWebsite: "https://www.php.net/", requiredRuntime: "PHP", installationConfig: { method: "docker-image-template", imageTemplate: "php:{version}-fpm", versionProbe: "php-version" } },
@@ -107,6 +107,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     ];
     for (const preset of presets) {
       await this.catalog.updateOne({ identifier: preset.identifier }, { $setOnInsert: { ...preset, enabled: true, customerAvailable: false, autoSync: false, autoPublish: false, syncFrequency: "manual", syncHistory: [] } }, { upsert: true });
+      if (preset.identifier === "minecraft-forge" || preset.identifier === "minecraft-neoforge") {
+        // Upgrade only the original empty built-in entries; preserve administrator configuration.
+        await this.catalog.updateOne({identifier:preset.identifier,sourceType:preset.sourceType,"installationConfig.method":null},{$set:{installationConfig:preset.installationConfig,description:preset.description}});
+      }
     }
   }
   onModuleDestroy() { if (this.syncTimer) clearInterval(this.syncTimer); }
@@ -596,7 +600,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   async changeServiceSoftware(serviceId: string, softwareId: string, versionId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) throw new BadRequestException("VPS/VDS operating systems can only be changed by an authorized administrator through the OS management workflow");
-    if (service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
+    if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
     if (["installing", "updating", "starting", "stopping", "restarting"].includes(service.status)) throw new BadRequestException("Wait for the current service operation to finish first");
     if (!Types.ObjectId.isValid(softwareId) || !Types.ObjectId.isValid(versionId)) throw new BadRequestException("Invalid software or version");
     const [software, version] = await Promise.all([this.catalog.findById(softwareId), this.versions.findById(versionId)]);
@@ -693,7 +697,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   /** Owner opt-in for enabled, built-in Minecraft adapters. Never enables arbitrary images or disabled software. */
   async enableOfficialMinecraftChoices(actor: AuthUser) {
     const result = await this.catalog.updateMany({
-      enabled:true, category:"minecraft", identifier:{$in:["minecraft-vanilla","minecraft-paper","minecraft-purpur","minecraft-spigot","minecraft-folia","minecraft-fabric","minecraft-quilt"]},
+      enabled:true, category:"minecraft", identifier:{$in:["minecraft-vanilla","minecraft-paper","minecraft-purpur","minecraft-spigot","minecraft-folia","minecraft-fabric","minecraft-quilt","minecraft-forge","minecraft-neoforge"]},
       "installationConfig.method":"docker-image-template",
       "installationConfig.imageTemplate": /^itzg\/minecraft-server(?::|@|$)/,
       "installationConfig.environment.VERSION":"{version}",
@@ -723,6 +727,23 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     return row;
   }
 
+  private readonly officialGameCache = new Map<string,{expires:number;versions:string[]}>();
+  async officialGameVersions(serviceId:string, softwareId:string, actor:AuthUser) {
+    const service=await this.services.get(serviceId,actor);
+    const software=await this.getSoftware(softwareId);
+    const kind=officialMinecraftKind(software);
+    if(service.type!=="minecraft"||!kind||!customerSoftwareAvailable(software,service.type))throw new BadRequestException("Official Minecraft adapter unavailable");
+    const key=String(software._id);
+    const cached=this.officialGameCache.get(key);
+    if(cached&&cached.expires>Date.now())return {versions:cached.versions};
+    const rows=await this.fetchSource(software);
+    const raw=rows.map(row=>row.version);
+    const versions=[...new Set(raw.filter((v):v is string=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(v)))].sort((a,b)=>b.localeCompare(a,"en",{numeric:true}));
+    if(this.officialGameCache.size>=100)this.officialGameCache.clear();
+    this.officialGameCache.set(key,{expires:Date.now()+300000,versions});
+    return {versions};
+  }
+
   async customerOptions(serviceId: string, actor: AuthUser) {
     const service = await this.services.get(serviceId, actor);
     if (["vps", "vds"].includes(service.type.toLowerCase())) return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, options: [] };
@@ -737,7 +758,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
           requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: service.type === "minecraft" ? !!officialMinecraftKind(software) : software.autoPublish,
           installable: software.installationConfig?.method === "docker-image-template" && typeof software.installationConfig?.imageTemplate === "string" && (software.installationConfig.imageTemplate.includes("{version}") || Object.values((software.installationConfig.environment ?? {}) as Record<string, string>).some(value => typeof value === "string" && value.includes("{version}"))),
         },
-        versions: await this.versions.find({ softwareId: software._id, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean(),
+        versions: (await this.versions.find({ softwareId: software._id, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean()).filter(v => !["minecraft-forge","minecraft-neoforge"].includes(software.identifier) || v.sourceId === v.version && !v.metadata?.loader),
       }))),
     ]);
     return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, lastSuccessfulUpdate: latestSuccess?.completedAt ?? null, options: output };
@@ -1012,6 +1033,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       const response = await axios.get(metadataUrl, { timeout: 20000, headers: { Accept: "application/xml,text/xml" }, responseType: "text" });
       if (typeof response.data !== "string" || !response.data.includes("<metadata")) throw new BadRequestException("Minecraft loader Maven metadata is invalid");
       const versions = [...response.data.matchAll(/<version>\s*([^<]+?)\s*<\/version>/g)].map(match => match[1].trim()).filter(Boolean);
+      if (officialMinecraftKind(software)) {
+        const kind=officialMinecraftKind(software)!;
+        return [...new Set(versions.map(v=>loaderGameVersion(kind,v)).filter((v):v is string=>!!v))].map(version=>({version,sourceId:version,sourceUrl:metadataUrl,metadata:{gameVersion:version}}));
+      }
       return [...new Set(versions)].map(version => ({ version, sourceUrl: metadataUrl, metadata: { loader: software.sourceType === "forge-maven" ? "forge" : "neoforge" } }));
     }
     if (software.sourceType === "python-releases") {

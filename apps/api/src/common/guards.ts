@@ -13,6 +13,7 @@ import type { AuthUser } from "./auth.decorators";
 import { ROLES_KEY } from "./auth.decorators";
 import { IS_PUBLIC_KEY } from "./public.decorator";
 import { JWT_COOKIE } from "./constants";
+import { MaintenanceService } from "../modules/maintenance/maintenance.module";
 import { UsersService } from "../modules/users/users.service";
 import type { Role } from "@nimbus/shared";
 import { isStaff } from "@nimbus/shared";
@@ -30,6 +31,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwt: JwtService,
     private readonly reflector: Reflector,
     private readonly users: UsersService,
+    private readonly maintenance: MaintenanceService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -60,6 +62,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException("Session revoked");
     }
 
+    await this.maintenance.assertAccess(payload.role ?? "customer");
     req.user = {
       id: payload.sub,
       email: payload.email ?? "",

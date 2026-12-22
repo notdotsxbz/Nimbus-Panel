@@ -1,19 +1,10 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, currentUser } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
 
-interface AllocationRow {
-  _id: string;
-  ip: string;
-  hostname?: string;
-  port: number;
-  protocol: string;
-  nodeId: { name?: string } | string;
-  serviceId?: unknown;
-  reserved: boolean;
-}
+import { AllocationControls, type AllocationRow } from "@/components/allocation-controls";
 
 export default function AdminNetwork() {
   const [rows, setRows] = useState<AllocationRow[]>([]);
@@ -21,14 +12,21 @@ export default function AdminNetwork() {
   const [ip, setIp] = useState("");
   const { show, node } = useToast();
 
-  const load = async () => {
+  const load = async (silent=false) => {
     try {
       const res = await api.get<{ items?: AllocationRow[] } | AllocationRow[]>("/allocations");
       setRows(Array.isArray(res) ? res : res.items ?? []);
     } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load allocations", "err");
+      if(!silent)show(err instanceof Error ? err.message : "Failed to load allocations", "err");
     }
   };
+  useEffect(()=>{
+    let active=true;let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{if(!document.hidden)await load(true);if(active)timer=setTimeout(refresh,15000);};
+    timer=setTimeout(refresh,15000);
+    return()=>{active=false;clearTimeout(timer);};
+  },[]);
+
 
   useEffect(() => {
     void load();
@@ -50,15 +48,6 @@ export default function AdminNetwork() {
       void load();
     } catch (err) {
       show(err instanceof Error ? err.message : "Allocation failed", "err");
-    }
-  };
-
-  const release = async (id: string) => {
-    try {
-      await api.del(`/allocations/${id}`);
-      void load();
-    } catch (err) {
-      show(err instanceof Error ? err.message : "Release failed", "err");
     }
   };
 
@@ -128,10 +117,7 @@ export default function AdminNetwork() {
                 <td className="px-5 py-3 uppercase text-xs">{r.protocol}</td>
                 <td className="px-5 py-3 text-xs text-muted">{r.serviceId ? "in use" : "free"}</td>
                 <td className="px-5 py-3 text-right">
-                  <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => { const hostname = window.prompt("Public DNS hostname (empty removes alias)", r.hostname ?? ""); if (hostname !== null) void api.patch(`/allocations/${r._id}/hostname`, { hostname }).then(() => load()).catch(e => show(e.message, "err")); }}>Domain</button>
-                  {!r.serviceId ? (
-                    <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void release(r._id)}>Release</button>
-                  ) : null}
+                  {["owner", "admin"].includes(currentUser()?.role ?? "") && <AllocationControls row={r} rows={rows} onChange={() => void load()} />}
                 </td>
               </tr>
             ))}
