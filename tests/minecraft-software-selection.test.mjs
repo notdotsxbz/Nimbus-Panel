@@ -190,3 +190,31 @@ test("CAPTCHA integration write route is owner-only",()=>{
  assert.deepEqual(Reflect.getMetadata(ROLES_KEY,IntegrationsController.prototype.captchaSave),["owner"]);
  assert.deepEqual(Reflect.getMetadata(ROLES_KEY,IntegrationsController),["owner","admin"]);
 });
+
+
+
+test("catalog installs mods into mods and plugin loaders into plugins",()=>{
+ const {pluginLoader,pluginInstallDirectory}=require("../apps/api/dist/modules/console-files/minecraft-plugins.controller.js");
+ for(const software of ["fabric","forge","neoforge","quilt"]) {
+  assert.equal(pluginLoader("minecraft-"+software),software);
+  assert.equal(pluginInstallDirectory(software),"/mods/");
+ }
+ for(const software of ["paper","purpur","folia","spigot"])assert.equal(pluginInstallDirectory(software),"/plugins/");
+});
+
+test("managed allocation DNS never overwrites an unowned existing record",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const service=new AllocationsService({}, {}, {});
+ const previous=global.fetch;
+ let requests=0;
+ const id="6b2672a881518bb28f1df9ca";
+ const name="node-"+id+".example.com";
+ try {
+  global.fetch=async()=>{requests++;return {ok:true,json:async()=>({success:true,result:[{name,type:"A",content:"1.2.3.4",comment:"manual"}]})}};
+  await assert.rejects(service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5"),/already in use/);
+  assert.equal(requests,1);
+  global.fetch=async(url,options)=>{requests++;assert.equal(options.method,"GET");return {ok:true,json:async()=>({success:true,result:[{name,type:"A",content:"2.3.4.5",comment:"nimbus-node:"+id,proxied:false}]})}};
+  assert.equal(await service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5"),name);
+  assert.equal(requests,2);
+ }finally{global.fetch=previous;}
+});

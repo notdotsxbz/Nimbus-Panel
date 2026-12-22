@@ -9,6 +9,7 @@ import { AllocationControls, type AllocationRow } from "@/components/allocation-
 export default function AdminNetwork() {
   const [rows, setRows] = useState<AllocationRow[]>([]);
   const [nodes, setNodes] = useState<{ _id: string; name: string; ip: string }[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [ip, setIp] = useState("");
   const { show, node } = useToast();
 
@@ -32,6 +33,19 @@ export default function AdminNetwork() {
     void load();
     void api.get<{ _id: string; name: string; ip: string }[]>("/nodes").then(setNodes).catch(() => show("Could not load nodes", "err"));
   }, []);
+
+  const bulk = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if(bulkBusy)return;
+    setBulkBusy(true);
+    const f=new FormData(e.currentTarget);
+    try {
+      const result=await api.post<{created:number;skipped:number;hostname:string|null}>("/allocations/bulk",{nodeId:f.get("nodeId"), start:Number(f.get("start")),end:Number(f.get("end")),managedDns:f.get("managedDns")==="on"});
+      show(`${result.created} ports created, ${result.skipped} existing ports kept`,"ok");
+      void load();
+    } catch(err){show(err instanceof Error?err.message:"Bulk allocation failed","err");}
+    finally{setBulkBusy(false);}
+  };
 
   const allocate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -60,6 +74,18 @@ export default function AdminNetwork() {
         </p>
       </header>
 
+      <GlassCard className="p-5 space-y-3">
+        <h2 className="font-semibold">Automated Minecraft port pool</h2>
+        <p className="text-sm text-muted">Create a TCP range in one step. New servers automatically lease a free port. Managed DNS uses your configured Minecraft Cloudflare zone, and follows verified changes to the configured node IP. For AWS nodes using a private agent IP, the opted-in pool also follows public IPv4 reported by instance metadata.</p>
+        <form onSubmit={bulk} className="grid gap-3 sm:grid-cols-3">
+          <label className="text-sm">Node<select name="nodeId" required className="input mt-1 w-full"><option value="">Select node</option>{nodes.map(n=><option key={n._id} value={n._id}>{n.name}</option>)}</select></label>
+          <label className="text-sm">First port<input name="start" type="number" min={1024} max={65535} defaultValue={4001} required className="input mt-1 w-full"/></label>
+          <label className="text-sm">Last port<input name="end" type="number" min={1024} max={65535} defaultValue={4050} required className="input mt-1 w-full"/></label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2"><input name="managedDns" type="checkbox" defaultChecked/> Create and maintain node DNS automatically</label>
+          <button disabled={bulkBusy} className="btn-primary">{bulkBusy?"Creating…":"Create port pool"}</button>
+        </form>
+        <p className="text-xs text-muted">Existing allocations are preserved. Allow your chosen game ports in the node firewall/security group. DNS-only addresses do not provide DDoS protection.</p>
+      </GlassCard>
       <GlassCard className="p-5">
         <details className="mb-4 rounded-xl border border-white/10 p-3 text-sm">
           <summary className="cursor-pointer font-medium">How to set up Minecraft allocations</summary>
@@ -132,3 +158,4 @@ export default function AdminNetwork() {
     </div>
   );
 }
+

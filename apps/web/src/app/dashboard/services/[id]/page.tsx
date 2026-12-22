@@ -260,7 +260,19 @@ export default function ServicePage() {
 
       {tab === "Logs" && service.type === "minecraft" && <FileManager key="logs" serviceId={service._id} initialPath="/logs" />}
 
-      {tab === "Properties" && service.type === "minecraft" && <MinecraftProperties serviceId={service._id} />}
+      {tab === "Properties" && service.type === "minecraft" && <div className="space-y-4">
+        <MinecraftProperties serviceId={service._id} />
+        <GlassCard className="p-5 space-y-3">
+          <h2 className="font-semibold">Worlds, mods & players</h2>
+          <p className="text-sm text-muted">Manage world files, install compatible mods and run player administration commands without changing your existing world.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-ghost" onClick={()=>{setMcFile("/");setTab("Files");}}>World files</button>
+            <button className="btn-ghost" onClick={()=>setTab("Plugins")}>Browse plugins & mods</button>
+            <button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Installed mods</button>
+            <button className="btn-ghost" onClick={()=>setTab("Minecraft")}>Player manager</button>
+          </div>
+        </GlassCard>
+      </div>}
 
       {tab === "Software" && <SoftwareManager serviceId={service._id} serviceType={service.type} />}
 
@@ -272,7 +284,7 @@ export default function ServicePage() {
               One-tap server commands sent through the console. Advanced commands in the Console tab.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              {["list", "whitelist list", "banlist players", "op list"].map((cmd) => (
+              {["list", "whitelist list", "banlist players"].map((cmd) => (
                 <button
                   key={cmd}
                   className="btn-ghost !px-3 !py-1.5 text-xs"
@@ -420,4 +432,5 @@ export default function ServicePage() {
     </div>
   );
 }
+
 

@@ -11,7 +11,7 @@ export const CUSTOM_ADDRESS_LIMIT = 2;
 export const validDnsHost = (host: unknown): host is string => typeof host === "string" && host.length <= 253 && !isIP(host) && host.includes(".") && host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 export function customMinecraftHostname(label: unknown, base: string) {
   const clean = typeof label === "string" ? label.trim().toLowerCase() : "";
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(clean) || !validDnsHost(base) ||
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(clean) || !validDnsHost(base) || /^node-[a-f0-9]{24}$/.test(clean) ||
       ["www","panel","api","admin","mail","smtp","ftp","ns1","ns2","play","autodiscover"].includes(clean)) throw new BadRequestException("Choose an available name using letters, digits and hyphens");
   const host = clean + "." + base;
   if (!validDnsHost(host) || host.length + "_minecraft._tcp.".length > 253 || host === env.panelDomain.toLowerCase()) throw new BadRequestException("That address is reserved");
@@ -206,3 +206,4 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     } finally { this.sweeping = false; }
   }
 }
+

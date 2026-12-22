@@ -27,9 +27,13 @@ export function PluginBrowser({serviceId,software,game}:{serviceId:string;softwa
  try {const response=await api.raw(`/services/${serviceId}/plugins/install`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({projectId:hit.project_id,...(versionId?{versionId}:{})})});const data=await response.json();if(!response.ok)throw new Error(data.message||"Install failed");setMessage(`Installed ${data.filename} for Minecraft ${data.gameVersion} (${data.loader}). Restart your server to load it.`);}
  catch(e){setMessage(e instanceof Error?e.message:"Install failed");}finally{setBusy(false);}};
  return <div className="space-y-4"><GlassCard className="p-5">
- <h2 className="font-semibold">Find plugins on Modrinth</h2><p className="mt-1 text-sm text-muted">Compatible with {software??"your selected software"} · Minecraft {game??"unknown"}. Download & install automatically selects the newest compatible stable release (or a prerelease if none exists). Only install plugins you trust.</p>
- <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label="Search plugins" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search plugins…"/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
+ <h2 className="font-semibold">Find plugins & mods on Modrinth</h2><p className="mt-1 text-sm text-muted">Compatible with {software??"your selected software"} · Minecraft {game??"unknown"}. Download & install automatically selects the newest compatible stable release (or a prerelease if none exists). Only install plugins you trust.</p>
+ <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label="Search plugins" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search plugins or mods…"/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
  {error&&<p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+ </GlassCard>
+ <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5">
+ <div className="max-w-xl"><h3 className="font-semibold">GeyserMC & Floodgate</h3><p className="mt-1 text-sm text-muted">Official Bedrock cross-play downloads. Choose the build matching your server software, then upload its JAR through Files. Bedrock also needs a separate UDP port allocation and publishing; installing the plugin alone does not enable Bedrock connections.</p></div>
+ <a className="btn-ghost" href="https://geysermc.org/download/" target="_blank" rel="noopener noreferrer">Official downloads ↗</a>
  </GlassCard>
  {selected&&<GlassCard className="space-y-3 p-5"><div className="flex items-center gap-3"><PluginIcon key={selected.project_id} hit={selected}/><div><h3 className="font-semibold">{selected.title}</h3><p className="text-xs text-muted">Choose compatible release</p></div></div><label className="block text-sm">Plugin version<select className="input mt-1 w-full" value={version} onChange={e=>setVersion(e.target.value)} disabled={busy||versionLoading}><option value="">{versionLoading?"Loading versions…":"Select compatible version"}</option>{versions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.version_number} ({v.version_type})</option>)}</select></label><button className="btn-primary" disabled={!version||busy} onClick={()=>void install(selected,version)}>{busy?"Verifying and installing…":"Download & install"}</button></GlassCard>}
  {message&&<GlassCard className="p-4"><p role="status" className="text-sm">{message}</p></GlassCard>}
@@ -40,8 +44,9 @@ export function PluginBrowser({serviceId,software,game}:{serviceId:string;softwa
  <div className="flex flex-wrap gap-1">{hit.categories?.slice(0,3).map(tag=><span key={tag} className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-muted">{tag}</span>)}</div>
  <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3"><button className="btn-primary flex-1" disabled={busy||loading} onClick={()=>void install(hit)}>{busy?"Installing…":"Install"}</button><button className="btn-ghost" disabled={busy} onClick={()=>setSelected(hit)}>Versions</button></div>
  </GlassCard>)}</div>}
- {!loading&&!error&&!hits.length&&<p className="text-muted">No matching compatible plugins.</p>}
+ {!loading&&!error&&!hits.length&&<p className="text-muted">No matching compatible plugins or mods.</p>}
  <div className="flex gap-3"><button className="btn-ghost" disabled={!offset||busy||loading} onClick={()=>setOffset(n=>Math.max(0,n-20))}>Previous</button><button className="btn-ghost" disabled={offset+20>=total||busy||loading} onClick={()=>setOffset(n=>n+20)}>Next</button></div>
  </div>;
 }
+
 

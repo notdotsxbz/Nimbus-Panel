@@ -10,8 +10,9 @@ import { AuditService } from "../audit/audit.service";
 const UA = "Nimbus-Panel/1.0 (https://github.com/notdotsxbz/Nimbus-Panel)";
 const maxFile = 100 * 1024 * 1024;
 export function pluginLoader(software: string) {
-  return ({ "minecraft-paper":"paper", "minecraft-purpur":"purpur", "minecraft-folia":"folia", "minecraft-spigot":"spigot" } as Record<string,string>)[software];
+  return ({ "minecraft-paper":"paper", "minecraft-purpur":"purpur", "minecraft-folia":"folia", "minecraft-spigot":"spigot", "minecraft-fabric":"fabric", "minecraft-forge":"forge", "minecraft-neoforge":"neoforge", "minecraft-quilt":"quilt" } as Record<string,string>)[software];
 }
+export function pluginInstallDirectory(loader: string) { return ["fabric","forge","neoforge","quilt"].includes(loader) ? "/mods/" : "/plugins/"; }
 export function validatedPluginFile(version: any, projectId: string, game: string, loader: string) {
   if (version?.project_id !== projectId || !version.game_versions?.includes(game) || !version.loaders?.includes(loader))
     throw new BadRequestException("Plugin version is not compatible with this server");
@@ -45,7 +46,7 @@ export class MinecraftPluginsController {
   private async context(id:string, actor:AuthUser) {
     const service = await this.services.get(id,actor);
     const loader = pluginLoader(service.software ?? "");
-    if(service.type !== "minecraft" || !loader || !service.softwareVersion) throw new BadRequestException("Select a supported plugin server (Paper, Purpur, Folia or Spigot) in Software first");
+    if(service.type !== "minecraft" || !loader || !service.softwareVersion) throw new BadRequestException("Select a supported plugin or mod server in Software first");
     return {service, loader, game:service.softwareVersion};
   }
   private async query(path:string, params?:Record<string,string|number>) {
@@ -57,7 +58,7 @@ export class MinecraftPluginsController {
   @Get()
   async search(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Query("q") q="",@Query("offset") offset="0") {
     const {loader,game}=await this.context(id,actor);
-    const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:Math.max(0,Math.min(1000,Number(offset)||0)),facets:JSON.stringify([["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]])});
+    const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:Math.max(0,Math.min(1000,Number(offset)||0)),facets:JSON.stringify([pluginInstallDirectory(loader)==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]])});
     return {hits:data.hits??[],total:data.total_hits??0};
   }
   private async compatibleVersions(project: string, game: string, loader: string) {
@@ -77,7 +78,7 @@ export class MinecraftPluginsController {
     if(typeof body?.projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.projectId)||(body.versionId!==undefined&&(typeof body.versionId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.versionId)))) throw new BadRequestException("Invalid project/version");
     if(service.status==="suspended"||service.deletionPending||["installing","updating"].includes(service.status)) throw new BadRequestException("Service unavailable for plugin installation");
     const project=await this.query("/project/"+body.projectId);
-    if(!["plugin","mod"].includes(project.project_type) || project.server_side==="unsupported") throw new BadRequestException("Not a server plugin");
+    if(!(pluginInstallDirectory(loader)==="/mods/"?["mod"]:["plugin","mod"]).includes(project.project_type) || !["required","optional"].includes(project.server_side)) throw new BadRequestException("Not a server plugin");
     const version=body.versionId ? await this.query("/version/"+body.versionId) : (await this.compatibleVersions(body.projectId,game,loader))[0];
     if(!version) throw new BadRequestException("No compatible plugin release found for Minecraft "+game+" ("+loader+")");
     const file=validatedPluginFile(version,body.projectId,game,loader);
@@ -91,8 +92,9 @@ export class MinecraftPluginsController {
        latest.service.status==="suspended" || latest.service.deletionPending || ["installing","updating"].includes(latest.service.status))
       throw new BadRequestException("Server software or status changed during download; retry installation");
     const node=await this.nodes.get(service.nodeId.toString());
-    await this.nodes.uploadServiceFile(node,service._id.toString(),"/plugins/"+file.filename,data);
+    await this.nodes.uploadServiceFile(node,service._id.toString(),pluginInstallDirectory(loader)+file.filename,data);
     await this.audit.log({actorId:actor.id,action:"plugins.install",targetId:id,detail:file.filename});
     return {filename:file.filename,versionNumber:version.version_number,gameVersion:game,loader,restartRequired:true};
   }
 }
+
