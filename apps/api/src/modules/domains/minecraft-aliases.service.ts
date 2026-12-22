@@ -167,21 +167,27 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     const config = await this.integrations.minecraftDnsCredentialsFor(row.hostname,row.zoneId);
     if (!config || config.zoneId !== row.zoneId) throw new BadRequestException("Restore the original DNS zone before removing this address");
     for (const [name, type] of [[row.hostname, "CNAME"], ["_minecraft._tcp." + row.hostname, "SRV"]]) {
-      for (const record of await this.records(config, name)) {
-        // Never delete unrelated DNS records, even if an administrator recreated the name.
-        if (record.comment === marker(row._id) && record.type === type) await this.cf(config, "/" + encodeURIComponent(record.id), "DELETE");
+      const owned = (record: DnsRecord) => record.comment === marker(row._id) && record.type === type;
+      // Only remove DNS records created by this exact reservation.
+      for (const record of (await this.records(config, name)).filter(owned)) {
+        await this.cf(config, "/" + encodeURIComponent(record.id), "DELETE");
+      }
+      // Keep the reservation if a provider reports success but the record still exists.
+      if ((await this.records(config, name)).some(owned)) {
+        throw new BadRequestException("Cloudflare DNS removal could not yet be confirmed");
       }
     }
     await this.aliases.db.collection("services").updateOne({ _id: row.serviceId, minecraftAliasId: String(row._id) }, { $unset: { minecraftAliasId: "" } });
-    await this.aliases.deleteOne({ _id: row._id, state: "removing" });
+    await this.aliases.deleteOne({ _id: row._id, state: "removing", leaseUntil: row.leaseUntil });
   }
 
   private async removeClaim(id: Types.ObjectId, ownerId?: Types.ObjectId) {
+    const lease = busyLease();
     const row = await this.aliases.findOneAndUpdate({ _id: id, ...(ownerId ? { ownerId } : {}), $or: [{ leaseUntil: null }, { leaseUntil: { $lte: new Date() } }] },
-      { $set: { state: "removing", leaseUntil: busyLease(), lastCheckedAt: new Date() } }, { new: true });
+      { $set: { state: "removing", leaseUntil: lease, lastCheckedAt: new Date() } }, { new: true });
     if (!row) return false;
-    try { await this.cleanup(row); return true; }
-    catch { await this.aliases.updateOne({ _id: row._id }, { $unset: { leaseUntil: "" } }); return false; }
+    try { await this.cleanup(row); return !(await this.aliases.exists({ _id: row._id })); }
+    catch { await this.aliases.updateOne({ _id: row._id, leaseUntil: lease }, { $unset: { leaseUntil: "" } }); return false; }
   }
 
   async remove(serviceId: string, ownerId: string, aliasId: string) {
@@ -189,6 +195,16 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     if (!await this.aliases.exists({ _id: objectId(aliasId), ownerId: objectId(ownerId) })) throw new NotFoundException("Address not found");
     if (!await this.removeClaim(objectId(aliasId), objectId(ownerId))) throw new ConflictException("DNS removal is pending; the slot will be released after cleanup");
     return this.list(serviceId, ownerId);
+  }
+
+  /** Finalization barrier for service deletion. Process one claim per queue pass
+   * to bound Cloudflare requests within the service deletion lease. A concurrent
+   * sweep may already have removed the claim, so check the database again. */
+  async removeForService(serviceId: string): Promise<boolean> {
+    const filter = { serviceId: objectId(serviceId) };
+    const row = await this.aliases.findOne(filter).sort({ lastCheckedAt: 1 });
+    if (row) await this.removeClaim(row._id);
+    return !(await this.aliases.exists(filter));
   }
 
   private async sweep() {

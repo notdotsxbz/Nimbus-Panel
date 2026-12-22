@@ -342,11 +342,12 @@ test("Minecraft alias removal deletes only CNAME and SRV records carrying its ow
  const row={_id:new Types.ObjectId(),hostname:"oakmc.play.cyou",zoneId:"zone",serviceId:new Types.ObjectId()};
  const calls=[];
  const svc=new MinecraftAliasesService({db:{collection:()=>({updateOne:async()=>{}})},deleteOne:async()=>calls.push("release")},{minecraftDnsCredentialsFor:async(hostname,zoneId)=>{assert.equal(hostname,row.hostname);assert.equal(zoneId,row.zoneId);return {zoneId:"zone",domain:"play.cyou",token:"secret"};}});
+ const deleted=new Set();
  svc.records=async (_cfg,name)=>[
   {id:"owned-"+name,type:name.startsWith("_")?"SRV":"CNAME",comment:"nimbus-minecraft:"+row._id},
   {id:"unrelated",type:"CNAME",comment:"different"},
- ];
- svc.cf=async (_cfg,path,method)=>calls.push(method+":"+path);
+ ].filter(record=>!deleted.has(record.id));
+ svc.cf=async (_cfg,path,method)=>{calls.push(method+":"+path);deleted.add(path.slice(1));};
  await svc.cleanup(row);
  assert.deepEqual(calls,["DELETE:/owned-oakmc.play.cyou","DELETE:/owned-_minecraft._tcp.oakmc.play.cyou","release"]);
 });
@@ -412,3 +413,70 @@ test("verified port swap claims new allocation before releasing old TCP leases",
   assert.equal(row.replacementAllocationId,undefined);
 });
 
+
+
+test("Minecraft DNS cleanup retains alias until both owned records are confirmed absent",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const row={_id:new Types.ObjectId(),hostname:"oakmc.play.cyou",zoneId:"zone",serviceId:new Types.ObjectId()};
+ let released=false, cleared=false;
+ const svc=new MinecraftAliasesService({db:{collection:()=>({updateOne:async()=>{cleared=true;}})},deleteOne:async()=>{released=true;}},{minecraftDnsCredentialsFor:async()=>({zoneId:"zone",domain:"play.cyou",token:"secret"})});
+ svc.records=async (_cfg,name)=>[{id:name,type:name.startsWith("_")?"SRV":"CNAME",comment:"nimbus-minecraft:"+row._id}];
+ svc.cf=async()=>({id:"acknowledged-but-still-present"});
+ await assert.rejects(svc.cleanup(row),/could not yet be confirmed/);
+ assert.equal(released,false);
+ assert.equal(cleared,false);
+});
+
+test("service DNS cleanup checks the specifically deleted service and retries outstanding claims",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const serviceId=new Types.ObjectId(),row={_id:new Types.ObjectId()};let pending=true;
+ const svc=new MinecraftAliasesService({findOne:filter=>{assert.equal(String(filter.serviceId),String(serviceId));return {sort:async()=>pending?row:null};},exists:async filter=>{assert.equal(String(filter.serviceId),String(serviceId));return pending;}},{});
+ svc.removeClaim=async id=>{assert.equal(id,row._id);return false;};
+ assert.equal(await svc.removeForService(String(serviceId)),false);
+ svc.removeClaim=async()=>{pending=false;return true;};
+ assert.equal(await svc.removeForService(String(serviceId)),true);
+ assert.equal(await svc.removeForService(String(serviceId)),true);
+});
+
+test("Minecraft service deletion retains the allocation and retries when DNS cleanup is pending, even after three attempts",async()=>{
+ const f=fixture(async()=>({status:"deleted",dataRetained:true,absenceVerified:true}),{type:"minecraft",deletionAttempts:4});
+ f.service.minecraftAliases={removeForService:async serviceId=>{assert.equal(serviceId,id);f.calls.push("dns");return false;}};
+ await f.service.runDeletionQueue();
+ assert.deepEqual(f.calls,["/services/"+id+"/delete","dns"]);
+ assert.ok(f.writes.some(w=>w.update.$set?.deletionError?.includes("DNS removal pending")&&w.update.$set.deletionNextAttemptAt instanceof Date));
+});
+
+test("Minecraft service deletion finalizes only after managed DNS is confirmed removed",async()=>{
+ const f=fixture(async()=>assert.fail("remote deletion already verified"),{type:"minecraft",deletionVerifiedAt:new Date()});
+ f.service.minecraftAliases={removeForService:async()=>{f.calls.push("dns");return true;}};
+ await f.service.runDeletionQueue();
+ assert.deepEqual(f.calls,["dns","allocations","record"]);
+});
+
+
+test("direct address deletion retries a partial Cloudflare failure without deleting unrelated records",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const row={_id:new Types.ObjectId(),hostname:"oakmc.play.cyou",zoneId:"zone",serviceId:new Types.ObjectId(),ownerId:new Types.ObjectId()};
+ let exists=true,failed=true;const calls=[];
+ const records=[
+  {name:row.hostname,type:"CNAME",id:"cname",comment:"nimbus-minecraft:"+row._id},
+  {name:"_minecraft._tcp."+row.hostname,type:"SRV",id:"srv",comment:"nimbus-minecraft:"+row._id},
+  {name:"_minecraft._tcp."+row.hostname,type:"SRV",id:"manual",comment:"manual"},
+ ];
+ const model={
+  findOneAndUpdate:async(_query,update)=>{Object.assign(row,update.$set);return row;},
+  updateOne:async(filter,update)=>{assert.equal(filter.leaseUntil,row.leaseUntil);if(update.$unset?.leaseUntil==="")delete row.leaseUntil;},
+  exists:async()=>exists,
+  deleteOne:async filter=>{assert.equal(filter.leaseUntil,row.leaseUntil);exists=false;return {deletedCount:1};},
+  db:{collection:()=>({updateOne:async()=>{}})}
+ };
+ const svc=new MinecraftAliasesService(model,{minecraftDnsCredentialsFor:async()=>({zoneId:"zone",domain:"play.cyou",token:"secret"})});
+ svc.records=async(_config,name)=>records.filter(r=>r.name===name);
+ svc.cf=async(_config,path,method)=>{assert.equal(method,"DELETE");calls.push(path);if(path==="/srv"&&failed)throw Error("Cloudflare unavailable");const index=records.findIndex(r=>"/"+r.id===path);assert.ok(index>=0);records.splice(index,1);};
+ assert.equal(await svc.removeClaim(row._id,row.ownerId),false);
+ assert.equal(exists,true);assert.equal(row.state,"removing");assert.equal(row.leaseUntil,undefined);
+ failed=false;
+ assert.equal(await svc.removeClaim(row._id,row.ownerId),true);
+ assert.equal(exists,false);assert.deepEqual(calls,["/cname","/srv","/srv"]);
+ assert.deepEqual(records.map(r=>r.id),["manual"]);
+});

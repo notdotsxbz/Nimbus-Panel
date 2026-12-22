@@ -1,3 +1,4 @@
+import { MinecraftAliasesService } from "../domains/minecraft-aliases.service";
 import { env } from "../../config/env";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "../software/minecraft-runtime";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
@@ -142,6 +143,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     @InjectModel(User.name) private readonly users: Model<UserDocument>,
     private readonly nodes: NodesService,
     private readonly audit: AuditService,
+    private readonly minecraftAliases: MinecraftAliasesService,
   ) {}
 
   /** Customers see only their own services; staff sees all. */
@@ -673,6 +675,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       { new: true, sort: { deletionNextAttemptAt: 1 } });
       if (!row) return;
       const guard = { _id: row._id, deletionPending: true, deletionLeaseUntil: lease };
+      let dnsCleanupPending = false;
       try {
         if (!row.deletionVerifiedAt) {
           await this.verifyRemoteDeletion(row);
@@ -683,12 +686,20 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         // release is recoverable, without requiring the remote node again.
         const stillOwned = await this.services.exists(guard);
         if (!stillOwned) return;
+        if (row.type === "minecraft") {
+          dnsCleanupPending = true;
+          if (!await this.minecraftAliases.removeForService(String(row._id))) {
+            throw new BadRequestException("Minecraft DNS removal pending. Cloudflare cleanup will retry before releasing this service or its allocations.");
+          }
+          dnsCleanupPending = false;
+          if (!await this.services.exists(guard)) return;
+        }
         await this.services.db.collection("allocations").updateMany({ serviceId: row._id }, { $unset: { serviceId: "" } });
         const removed = await this.services.deleteOne(guard);
         if (removed.deletedCount) await this.audit.log({ actorId: row.deletionRequestedBy, action: "services.delete", targetType: "service", targetId: row._id.toString(), sensitive: true, detail: row.deletionReason === "expiry" ? "Expired plan: container absence verified; service data retained on node" : "Container absence verified; service data retained" });
       } catch (error) {
         const message = error instanceof BadRequestException ? error.message : "Panel database cleanup failed; retry deletion.";
-        const retry = row.deletionReason === "expiry" || (row.deletionAttempts ?? 1) < 3;
+        const retry = dnsCleanupPending || row.deletionReason === "expiry" || (row.deletionAttempts ?? 1) < 3;
         await this.services.updateOne(guard, {
           $set: { deletionError: message, ...(retry ? { deletionNextAttemptAt: new Date(Date.now() + Math.min(15 * 60_000, 15_000 * (row.deletionAttempts ?? 1))) } : {}) },
           $unset: { deletionLeaseUntil: "", ...(!retry ? { deletionNextAttemptAt: "" } : {}) },
@@ -750,11 +761,15 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!claimed.matchedCount) throw new BadRequestException("Deletion is in progress; retry recovery later.");
     const guard = { _id: service._id, deletionPending: true, deletionLeaseUntil: recoveryLease };
     try {
+      if (service.type === "minecraft" && !await this.minecraftAliases.removeForService(String(service._id))) {
+        throw new BadRequestException("Minecraft DNS removal pending. Retry recovery after Cloudflare cleanup completes.");
+      }
       await this.services.db.collection("allocations").updateMany({ serviceId: service._id }, { $unset: { serviceId: "" } });
       await this.services.deleteOne(guard);
-    } catch {
-      await this.services.updateOne(guard, { $set: { deletionError: "Owner recovery database cleanup failed; retry recovery." }, $unset: { deletionLeaseUntil: "" } });
-      throw new BadRequestException("Owner recovery database cleanup failed; retry recovery.");
+    } catch (error) {
+      const message = error instanceof BadRequestException ? error.message : "Owner recovery database cleanup failed; retry recovery.";
+      await this.services.updateOne(guard, { $set: { deletionError: message }, $unset: { deletionLeaseUntil: "" } });
+      throw new BadRequestException(message);
     }
     await this.audit.log({ actorId: actor.id, action: "services.orphanRecordRemoved", targetType: "service", targetId: id, sensitive: true, detail: "Owner attested container absence; no remote cleanup performed" });
     return { deleted: true, remoteCleanupVerified: false, dataRetained: true };

@@ -585,3 +585,13 @@ records; encrypted previous configurations remain available for recovery.
 DNS-only Minecraft records still resolve to the origin. These changes do not
 provide volumetric DDoS mitigation, delegated service access or migration to a
 single address per service.
+
+#### Minecraft subdomain deletion
+Removing a custom Minecraft address deletes its Nimbus-marked Cloudflare CNAME
+and Minecraft SRV records in their original configured zone and verifies their
+absence before freeing the address. If Cloudflare cannot confirm removal, the
+reservation remains and cleanup retries automatically. Server deletion also
+waits for managed aliases to be cleared before releasing its allocations.
+Shared node hostnames and unrelated or manually maintained DNS records are not
+deleted. Existing orphaned reservations are handled by the periodic cleanup
+sweep; records without a matching Nimbus reservation require manual review.
