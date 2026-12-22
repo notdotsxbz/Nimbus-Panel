@@ -267,7 +267,7 @@ export default function ServicePage() {
         
       </div>}
 
-      {tab === "Players" && service.type === "minecraft" && <MinecraftPlayers serviceId={service._id} />}
+      {tab === "Players" && service.type === "minecraft" && <MinecraftPlayers key={service._id} serviceId={service._id} canControl={can("console")} />}
       {tab === "Worlds" && service.type === "minecraft" && <MinecraftWorlds serviceId={service._id} stopped={service.status === "offline"} browse={(path)=>{setMcFile(path);setTab("Files");}} />}
       {tab === "Mods" && service.type === "minecraft" && <div className="space-y-3"><PluginBrowser mode="mods" serviceId={service._id} software={service.software} game={service.softwareVersion}/><button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Manage installed mods</button></div>}
       {tab === "Logs" && service.type === "minecraft" && (shared ? <SharedLogs serviceId={service._id}/> : <FileManager key="logs" serviceId={service._id} initialPath="/logs" />)}
@@ -279,7 +279,7 @@ export default function ServicePage() {
           <p className="text-sm text-muted">Manage world files, install compatible mods and run player administration commands without changing your existing world.</p>
           <div className="flex flex-wrap gap-2">
             <button className="btn-ghost" onClick={()=>setTab("Worlds")}>World files</button>
-            <button className="btn-ghost" onClick={()=>setTab("Plugins")}>Browse plugins & mods</button>
+            <button className="btn-ghost" onClick={()=>setTab("Mods")}>Browse mods</button>
             <button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Installed mods</button>
             <button className="btn-ghost" onClick={()=>setTab("Players")}>Player manager</button>
           </div>

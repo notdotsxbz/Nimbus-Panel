@@ -1,5 +1,5 @@
 "use client";
-import { BrandName } from "@/components/branding";
+
 
 import { useEffect, useState } from "react";
 
@@ -11,7 +11,7 @@ export function RocketLoadingScreen() {
     if (phase === "hidden") return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
       document.documentElement.dataset.animations === "off";
-    const duration = phase === "loading" ? 850 : reducedMotion ? 0 : phase === "launching" ? 650 : 350;
+    const duration = reducedMotion ? 0 : phase === "loading" ? 250 : phase === "launching" ? 320 : 180;
     const next = phase === "loading" ? (reducedMotion ? "hidden" : "launching") :
       phase === "launching" ? "fading" : "hidden";
     const timer = window.setTimeout(() => setPhase(next), duration);
@@ -42,7 +42,7 @@ export function RocketLoadingScreen() {
         </svg>
         <div className="nimbus-rocket-smoke" />
       </div>
-      <div className="nimbus-rocket-brand"><BrandName /></div>
+      <div className="nimbus-rocket-brand"><span className="inline-flex items-center gap-2"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%0A%20%20%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22112%22%20fill%3D%22%23000000%22%2F%3E%0A%20%20%3Crect%20x%3D%2256%22%20y%3D%2256%22%20width%3D%22400%22%20height%3D%22400%22%20rx%3D%2288%22%20fill%3D%22rgba%28255%2C255%2C255%2C0.06%29%22%20stroke%3D%22rgba%28255%2C255%2C255%2C0.18%29%22%20stroke-width%3D%224%22%2F%3E%0A%20%20%3Cpath%20d%3D%22M150%20340%20L150%20172%20L200%20172%20L312%20282%20L312%20172%20L362%20172%20L362%20340%20L312%20340%20L200%20230%20L200%20340%20Z%22%20fill%3D%22%23FFFFFF%22%2F%3E%0A%20%20%3Ccircle%20cx%3D%22352%22%20cy%3D%22180%22%20r%3D%2214%22%20fill%3D%22rgba%28255%2C255%2C255%2C0.5%29%22%2F%3E%0A%3C%2Fsvg%3E%0A%0A" alt="" width={32} height={32} className="h-8 w-8 shrink-0"/>NIMBUS</span></div>
       <div className="nimbus-rocket-powered">Powered by <strong>ASTREVONE</strong></div>
       <span className="sr-only">Loading</span>
     </div>

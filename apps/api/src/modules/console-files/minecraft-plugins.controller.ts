@@ -43,10 +43,11 @@ export function compatiblePluginVersions(rows: unknown, projectId: string, game:
 export class MinecraftPluginsController {
   constructor(private readonly services: ServicesService, private readonly nodes: NodesService,
     private readonly integrations: IntegrationsService, private readonly audit: AuditService) {}
-  private async context(id:string, actor:AuthUser) {
+  private async context(id:string, actor:AuthUser, mode?:string) {
     const service = await this.services.get(id,actor,"plugins");
     const loader = pluginLoader(service.software ?? "");
     if(service.type !== "minecraft" || !loader || !service.softwareVersion) throw new BadRequestException("Select a supported plugin or mod server in Software first");
+    if(mode && mode!==(pluginInstallDirectory(loader)==="/mods/"?"mods":"plugins"))throw new BadRequestException("Selected software does not support this catalog");
     return {service, loader, game:service.softwareVersion};
   }
   private async query(path:string, params?:Record<string,string|number>) {
@@ -56,8 +57,8 @@ export class MinecraftPluginsController {
     } catch { throw new BadRequestException("Modrinth is unavailable or rate limited; try again shortly"); }
   }
   @Get()
-  async search(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Query("q") q="",@Query("offset") offset="0") {
-    const {loader,game}=await this.context(id,actor);
+  async search(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Query("q") q="",@Query("offset") offset="0",@Query("mode") mode="") {
+    const {loader,game}=await this.context(id,actor,mode);
     const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:Math.max(0,Math.min(1000,Number(offset)||0)),facets:JSON.stringify([pluginInstallDirectory(loader)==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]])});
     return {hits:data.hits??[],total:data.total_hits??0};
   }
@@ -66,34 +67,34 @@ export class MinecraftPluginsController {
     return compatiblePluginVersions(rows,project,game,loader);
   }
   @Get(":project/versions")
-  async versions(@Param("id") id:string,@Param("project") project:string,@CurrentUser() actor:AuthUser) {
-    const {loader,game}=await this.context(id,actor);
+  async versions(@Param("id") id:string,@Param("project") project:string,@CurrentUser() actor:AuthUser,@Query("mode") mode="") {
+    const {loader,game}=await this.context(id,actor,mode);
     if(!/^[A-Za-z0-9]{1,32}$/.test(project)) throw new BadRequestException("Invalid project ID");
     const rows=await this.compatibleVersions(project,game,loader);
     return rows.map(v=>({id:v.id,name:v.name,version_number:v.version_number,version_type:v.version_type}));
   }
   @Post("install")
-  async install(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() body:{projectId:string;versionId?:string}) {
-    const {service,loader,game}=await this.context(id,actor);
+  async install(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() body:{projectId:string;versionId?:string;mode?:string}) {
+    const {service,loader,game}=await this.context(id,actor,body?.mode);
     if(typeof body?.projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.projectId)||(body.versionId!==undefined&&(typeof body.versionId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.versionId)))) throw new BadRequestException("Invalid project/version");
     if(service.status==="suspended"||service.deletionPending||["installing","updating"].includes(service.status)) throw new BadRequestException("Service unavailable for plugin installation");
     const project=await this.query("/project/"+body.projectId);
-    if(!(pluginInstallDirectory(loader)==="/mods/"?["mod"]:["plugin","mod"]).includes(project.project_type) || !["required","optional"].includes(project.server_side)) throw new BadRequestException("Not a server plugin");
+    if(!(pluginInstallDirectory(loader)==="/mods/"?["mod"]:["plugin","mod"]).includes(project.project_type) || !["required","optional"].includes(project.server_side)) throw new BadRequestException("Not a compatible server project");
     const version=body.versionId ? await this.query("/version/"+body.versionId) : (await this.compatibleVersions(body.projectId,game,loader))[0];
-    if(!version) throw new BadRequestException("No compatible plugin release found for Minecraft "+game+" ("+loader+")");
+    if(!version) throw new BadRequestException("No compatible "+(pluginInstallDirectory(loader)==="/mods/"?"mod":"plugin")+" release found for Minecraft "+game+" ("+loader+")");
     const file=validatedPluginFile(version,body.projectId,game,loader);
     let data:Buffer;
     try { data=Buffer.from((await axios.get(file.url,{responseType:"arraybuffer",timeout:120000,maxRedirects:0,maxContentLength:maxFile,headers:{"User-Agent":UA}})).data); }
-    catch {throw new BadRequestException("Plugin download failed");}
-    if(data.length!==file.size || createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase()) throw new BadRequestException("Plugin checksum mismatch");
+    catch {throw new BadRequestException("Project download failed");}
+    if(data.length!==file.size || createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase()) throw new BadRequestException("Project checksum mismatch");
     // The service may have switched software while the artifact was downloading.
-    const latest = await this.context(id,actor);
+    const latest = await this.context(id,actor,body.mode);
     if(latest.game!==game || latest.loader!==loader || latest.service.nodeId.toString()!==service.nodeId.toString() ||
        latest.service.status==="suspended" || latest.service.deletionPending || ["installing","updating"].includes(latest.service.status))
       throw new BadRequestException("Server software or status changed during download; retry installation");
     const node=await this.nodes.get(service.nodeId.toString());
     await this.nodes.uploadServiceFile(node,service._id.toString(),pluginInstallDirectory(loader)+file.filename,data);
-    await this.audit.log({actorId:actor.id,action:"plugins.install",targetId:id,detail:file.filename});
+    await this.audit.log({actorId:actor.id,action:pluginInstallDirectory(loader)==="/mods/"?"mods.install":"plugins.install",targetId:id,detail:file.filename});
     return {filename:file.filename,versionNumber:version.version_number,gameVersion:game,loader,restartRequired:true};
   }
 }

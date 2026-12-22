@@ -74,6 +74,18 @@ func (s *AgentServer) servicePath(serviceID string) (string, error) {
 	return dir, nil
 }
 
+// Seed the editable MOTD once. An existing properties file (including a symlink)
+// is never overwritten; do not set MOTD in Docker env on every restart.
+func seedMinecraftMOTD(dir string) error {
+	f, err := os.OpenFile(filepath.Join(dir, "server.properties"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if os.IsExist(err) { return nil }
+	if err != nil { return err }
+	_, err = f.WriteString(`motd=\u00a79\u00a7l A server by \u00a7nNimbus\u00a7n` + "\n")
+	closeErr := f.Close()
+	if err != nil { return err }
+	return closeErr
+}
+
 // Store bounded startup output locally before cleanup, outside customer data.
 // Never send raw logs in API errors because application logs may contain secrets.
 func (s *AgentServer) captureInstallDiagnostics(serviceID, container string) {
@@ -254,6 +266,9 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 
 	switch op {
 	case "install":
+        if req.DockerImage == "itzg/minecraft-server" || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server:") || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server@") {
+            if err := seedMinecraftMOTD(dir); err != nil { http.Error(w, "could not initialize Minecraft server properties", http.StatusInternalServerError); return }
+        }
 		args := []string{"run", "-d", "--name", "nimbus-" + serviceID,
 			"--memory", fmt.Sprintf("%dm", req.RAMMb),
 			"--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0),

@@ -4,7 +4,7 @@ import type { Request } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
-import { parsePlayerList, parsePlayerData, playerName } from "./minecraft-players";
+import { parsePlayerList, parsePlayerData, playerName, playerRoster, playerActionCommand } from "./minecraft-players";
 import { optimizeProperties } from "./minecraft-optimization";
 import type { ServicePermission } from "../services/service-permissions";
 import { ServicesService } from "../services/services.service";
@@ -75,12 +75,26 @@ export class ConsoleFilesController {
     return out.lines.join("\n").replace(/\x1b\[[0-9;]*m/g,"").replace(/§[0-9a-fk-or]/gi,"");
   }
 
+  private async playerRosters(service:any,node:any) {
+    const files=["whitelist.json","banned-players.json","ops.json"];
+    return Promise.all(files.map(async file=>{
+      try {const result=await this.nodes.agentCall(node,`/files/${service._id}/read?path=${encodeURIComponent("/"+file)}`,undefined,"GET");return playerRoster(result?.content);}
+      catch{return null;}
+    }));
+  }
+
   @Get("services/:id/players")
   async players(@Param("id") id:string,@CurrentUser() user:AuthUser){
     const {service,node}=await this.agentTarget(id,user,"players");
     if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
     const text=await this.playerCommand(service,node,"list");
-    try{return parsePlayerList(text);}catch{throw new BadRequestException("Player list is unavailable for this Minecraft software or server language");}
+    let list;
+    try{list=parsePlayerList(text);}catch{throw new BadRequestException("Player list is unavailable for this Minecraft software or server language");}
+    const rosters=await this.playerRosters(service,node);
+    const online=new Set(list.players.map(p=>p.toLowerCase()));
+    const known=new Map<string,string>();
+    for(const name of rosters.flatMap(r=>r??[]))if(!online.has(name.toLowerCase()))known.set(name.toLowerCase(),name);
+    return {...list,knownPlayers:[...known.values()].sort()};
   }
 
   @Get("services/:id/players/:name")
@@ -90,10 +104,25 @@ export class ConsoleFilesController {
     if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
     let list;
     try{list=parsePlayerList(await this.playerCommand(service,node,"list"));}catch{throw new BadRequestException("Player list unavailable");}
-    if(!list.players.some(p=>p.toLowerCase()===name.toLowerCase()))throw new BadRequestException("Player is not online");
-    const fields=["Health","foodLevel","Dimension","Pos","playerGameType","Inventory"];
-    const rows=await Promise.all(fields.map(async field=>[field,await this.playerCommand(service,node,"data get entity "+name+" "+field).catch(()=>"")]));
-    return {name,...parsePlayerData(Object.fromEntries(rows))};
+    const online=list.players.some(p=>p.toLowerCase()===name.toLowerCase());
+    const rosters=await this.playerRosters(service,node);
+    const controls=rosters.map(r=>r===null?null:r.some(p=>p.toLowerCase()===name.toLowerCase()));
+    if(!online&&!controls.some(Boolean))throw new BadRequestException("Player is not in the online or managed player lists");
+    const fields=["Health","foodLevel","Dimension","Pos","playerGameType","Inventory","EnderItems"];
+    const rows=online?await Promise.all(fields.map(async field=>[field,await this.playerCommand(service,node,"data get entity "+name+" "+field).catch(()=>"")])):[];
+    return {name,online,...parsePlayerData(Object.fromEntries(rows)),whitelisted:controls[0],banned:controls[1],operator:controls[2]};
+  }
+
+  @Post("services/:id/players/:name/action")
+  async playerAction(@Param("id") id:string,@Param("name") name:string,@CurrentUser() user:AuthUser,@Body() body:{action?:string}){
+    const command=playerActionCommand(name,body?.action);
+    if(!command)throw new BadRequestException("Invalid player action");
+    await this.services.get(id,user,"console");
+    const {service,node}=await this.agentTarget(id,user,"players");
+    if(service.type!=="minecraft"||service.deletionPending||service.status==="suspended"||service.subscriptionStatus==="expired")throw new BadRequestException("Minecraft service unavailable");
+    const response=await this.playerCommand(service,node,command);
+    await this.audit.log({actorId:user.id,action:"players.command",targetId:id,detail:body.action+" "+name});
+    return {response};
   }
 
   @Post("services/:id/optimize")

@@ -216,7 +216,7 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 ::selection { background: color-mix(in srgb, var(--nb-primary) 25%, transparent); }
 
 /* ASTREVONE branded rocket loading transition */
-.nimbus-rocket-loader { position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #050814; color: #fff; animation: nimbus-loader-in .18s ease-out both; }
+.nimbus-rocket-loader { position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #050814; color: #fff;  }
 .nimbus-rocket-stage { position: relative; height: 175px; width: 160px; display: flex; justify-content: center; align-items: center; }
 .nimbus-rocket { position: relative; z-index: 2; filter: drop-shadow(0 0 18px rgba(96,165,250,.35)); animation: nimbus-rocket-hover .55s ease-in-out infinite alternate; }
 .nimbus-rocket-flame { transform-origin: 50px 94px; animation: nimbus-flame .16s ease-in-out infinite alternate; }
@@ -225,11 +225,11 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 .nimbus-rocket-brand { font-size: 1.35rem; letter-spacing: .48em; margin-left: .48em; font-weight: 700; }
 .nimbus-rocket-powered { font-size: .78rem; color: #94a3b8; letter-spacing: .12em; animation: nimbus-powered-glow 1s ease-in-out infinite alternate; }
 .nimbus-rocket-powered strong { color: #e2e8f0; letter-spacing: .17em; }
-.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-stage { animation: nimbus-rocket-launch .65s cubic-bezier(.55,.03,.9,.35) both; }
+.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-stage { animation: nimbus-rocket-launch .32s cubic-bezier(.55,.03,.9,.35) both; }
 .nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket { animation: none; }
 .nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-flame { animation-duration: .08s; }
 .nimbus-rocket-loader[data-phase="fading"] .nimbus-rocket-stage { visibility: hidden; }
-.nimbus-rocket-loader[data-phase="fading"] { animation: nimbus-loader-out .35s ease-out both; }
+.nimbus-rocket-loader[data-phase="fading"] { animation: nimbus-loader-out .18s ease-out both; }
 @keyframes nimbus-rocket-launch {
   from { transform: translateY(0); opacity: 1; }
   15% { transform: translateY(5px); opacity: 1; }
