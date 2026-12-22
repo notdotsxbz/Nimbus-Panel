@@ -1,3 +1,6 @@
+import { MinecraftAlias, MinecraftAliasSchema } from "./minecraft-alias.schema";
+import { MinecraftAliasesService } from "./minecraft-aliases.service";
+import { MinecraftAliasesController } from "./minecraft-aliases.controller";
 import { Module } from "@nestjs/common";
 import { MongooseModule } from "@nestjs/mongoose";
 import { AuditModule } from "../audit/audit.module";
@@ -8,12 +11,12 @@ import { DomainsService } from "./domains.service";
 
 @Module({
   imports: [
-    MongooseModule.forFeature([{ name: Domain.name, schema: DomainSchema }]),
+    MongooseModule.forFeature([{ name: Domain.name, schema: DomainSchema }, { name: MinecraftAlias.name, schema: MinecraftAliasSchema }]),
     AuditModule,
     IntegrationsModule,
   ],
-  controllers: [DomainsController],
-  providers: [DomainsService],
+  controllers: [DomainsController, MinecraftAliasesController],
+  providers: [DomainsService, MinecraftAliasesService],
   exports: [DomainsService],
 })
 export class DomainsModule {}

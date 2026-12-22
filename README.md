@@ -491,3 +491,15 @@ Update both the panel and all compute agents.
 
 ### Live service status
 The agent (1.1.0+) sends a bounded Docker container inventory in each authenticated heartbeat, separate from the service's saved lifecycle state. A stale heartbeat (over 60 seconds), retired node, or missing node is displayed as **Node offline**. Older agents and failed Docker checks show **Status unverified**. A successful empty inventory indicates a stopped or absent container. Minecraft shows **Healthy on node** only when Docker confirms health and the node's public IPv4 observation matches its configured address. This is not a public Minecraft connection test. The admin and customer lists refresh automatically; no service records or files are deleted because a node disconnects. Upgrade both panel and node agent after deployment.
+
+
+### Custom Minecraft addresses (two per account)
+
+1. Own a domain or delegated DNS zone, e.g. `play.cyou`, and manage it in Cloudflare.
+2. In **Admin → Settings → Minecraft custom addresses**, enter that suffix, its Cloudflare Zone ID and a scoped token with zone read + DNS read/write permissions. This is independent of the panel website's Cloudflare integration. The configured suffix and zone are fixed to protect existing addresses; token rotation is supported.
+3. Configure an ordinary TCP allocation with a valid DNS-only hostname resolving to the compute node's current public IPv4. Do not use the website hostname.
+4. Customers open their Minecraft service's Overview → Change server address and choose a name such as `oakmc`. Nimbus automatically creates DNS-only CNAME and Minecraft SRV records pointing to the default allocation hostname and leased port.
+5. Customers can create up to two managed addresses across all their services, choose the primary address, or remove one to free a slot. The database unique indexes enforce the limit under simultaneous requests. The normal allocation remains unchanged. Minecraft Java can use `oakmc.play.cyou` with no explicit port when SRV is available; `oakmc.play.cyou:4001` is an example fallback.
+6. DNS records are removed only if marked as owned by that specific alias; orphaned aliases are cleaned in the background after service deletion, reassignment or allocation changes. If DNS removal fails, the slot remains reserved until cleanup succeeds. Service deletion does not wait for Cloudflare. Domain aliases do not hide the origin IP from DNS lookups and are not DDoS protection.
+
+A DNS record being created does not guarantee propagation or public game reachability.
