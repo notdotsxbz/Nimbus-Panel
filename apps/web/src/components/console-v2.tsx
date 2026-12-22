@@ -7,6 +7,10 @@ import { GlassCard } from "@/components/glass";
 // Match only routine local/remote RCON connection lifecycle INFO lines, not errors.
 export const isRconChatter = (line: string) => /(?:^|\s)\[\d{2}:\d{2}:\d{2} INFO\]: Thread RCON Client \/\S+ (?:started|shutting down)\s*$/.test(line);
 
+// Strip actual ANSI CSI escapes, orphaned SGR sequences from older agents,
+// and Minecraft legacy colour/hex codes. React renders the remaining text safely.
+export const cleanMinecraftConsole = (line: string) => line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\[(?:\d{1,3}(?:;\d{1,3})*)?m/g, "").replace(/§[0-9a-fk-orx]/gi, "");
+
 /** Universal service console — live logs (polled through the authenticated
  *  panel API, relayed to the node agent) + command execution. Works for every
  *  service type; Minecraft commands use the image’s RCON client. */
@@ -30,7 +34,8 @@ export function ConsoleV2({
   const [lines, setLines] = useState<string[]>([]);
   const [responses, setResponses] = useState<string[]>([]);
   const [raw, setRaw] = useState(false);
-  const visibleLines = type === "minecraft" && !raw ? lines.filter(line => !isRconChatter(line)) : lines;
+  const visibleLines = type === "minecraft" ? lines.map(cleanMinecraftConsole).filter(line => raw || !isRconChatter(line)) : lines;
+  const visibleResponses = type === "minecraft" ? responses.map(cleanMinecraftConsole) : responses;
   const [command, setCommand] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
@@ -130,7 +135,7 @@ export function ConsoleV2({
           </label>
           {type === "minecraft" && <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={raw} onChange={e => setRaw(e.target.checked)} /> Show RCON connections</label>}
           <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void fetchLogs()}>Refresh</button>
-          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void navigator.clipboard.writeText([...visibleLines, ...responses].join("\n"))}>Copy</button>
+          <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void navigator.clipboard.writeText([...visibleLines, ...visibleResponses].join("\n"))}>Copy</button>
           <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => { setLines([]); setResponses([]); }}>Clear</button>
           {onToggleFullscreen ? (
             <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={onToggleFullscreen}>
@@ -152,7 +157,7 @@ export function ConsoleV2({
             <p key={i} className="whitespace-pre-wrap break-words text-neutral-200">{l}</p>
           ))
         )}
-        {responses.length > 0 && <div className="mt-3 border-t border-white/10 pt-3"><p className="mb-1 text-xs text-sky-300">Command responses</p>{responses.map((line, i) => <p key={i} className="whitespace-pre-wrap break-words text-sky-100">{line}</p>)}</div>}
+        {responses.length > 0 && <div className="mt-3 border-t border-white/10 pt-3"><p className="mb-1 text-xs text-sky-300">Command responses</p>{visibleResponses.map((line, i) => <p key={i} className="whitespace-pre-wrap break-words text-sky-100">{line}</p>)}</div>}
       </div>
       <form
         className="flex gap-2 border-t border-white/10 p-3"
@@ -174,3 +179,4 @@ export function ConsoleV2({
     </GlassCard>
   );
 }
+

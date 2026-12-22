@@ -116,11 +116,11 @@ export async function login(identifier: string, password: string): Promise<{ tok
   return res;
 }
 
-export async function firebaseLogin(email: string, password: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseLogin(email: string, password: string, captchaToken?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
   const localOwnerLogin = async () => {
     const session = await api.post<{ token: string; user: SessionUser; redirect: string }>(
       "/auth/owner-local-bootstrap-login",
-      { email, password },
+      { email, password, captchaToken },
     );
     localStorage.setItem("nimbus.token", session.token);
     localStorage.setItem("nimbus.user", JSON.stringify(session.user));
@@ -162,13 +162,13 @@ export async function firebaseLogin(email: string, password: string): Promise<{ 
     const reason = attempt.result.error?.message ?? "Firebase sign-in failed";
     throw new ApiError(attempt.response.status, reason.replaceAll("_", " ").toLowerCase());
   }
-  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/firebase", { idToken: attempt.result.idToken });
+  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/firebase", { idToken: attempt.result.idToken, captchaToken });
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));
   return session;
 }
 
-export async function firebaseRegister(email: string, password: string, username: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseRegister(email: string, password: string, username: string, captchaToken?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
   const config = await api.get<{ apiKey: string }>("/auth/firebase-config");
   const signUp = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + encodeURIComponent(config.apiKey), {
     method: "POST", headers: { "content-type": "application/json" },
@@ -191,13 +191,13 @@ export async function firebaseRegister(email: string, password: string, username
     result = signedIn;
   }
 
-  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/register", { idToken: result.idToken, username });
+  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/register", { idToken: result.idToken, username, captchaToken });
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));
   return session;
 }
 
-export async function firebaseGoogleRegister(googleIdToken: string, username?: string, password?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseGoogleRegister(googleIdToken: string, username?: string, password?: string, captchaToken?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
   const config = await api.get<{ apiKey: string }>("/auth/firebase-config");
   const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + encodeURIComponent(config.apiKey), {
     method: "POST", headers: { "content-type": "application/json" },
@@ -223,7 +223,7 @@ export async function firebaseGoogleRegister(googleIdToken: string, username?: s
 
   const session = await api.post<{ token: string; user: SessionUser; redirect: string }>(
     username ? "/auth/register" : "/auth/firebase",
-    username ? { idToken, username } : { idToken },
+    username ? { idToken, username, captchaToken } : { idToken, captchaToken },
   );
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));
@@ -245,3 +245,4 @@ export function currentUser(): SessionUser | null {
     return null;
   }
 }
+

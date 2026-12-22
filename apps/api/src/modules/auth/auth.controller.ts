@@ -8,6 +8,7 @@ import {
   Res,
   UnauthorizedException,
 } from "@nestjs/common";
+import { captchaConfig, verifyCaptcha } from "./captcha";
 import { MaintenanceService } from "../maintenance/maintenance.module";
 import { DiscordMfa } from "./discord-mfa";
 import { JwtService } from "@nestjs/jwt";
@@ -54,9 +55,10 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
   async ownerLocalBootstrapLogin(
-    @Body() body: { email?: string; password?: string },
+    @Body() body: { email?: string; password?: string; captchaToken?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
+    await verifyCaptcha(body?.captchaToken, "login");
     const status = await this.integrations.firebaseStatus();
     if (status.connected && status.webConfigured) throw new NotFoundException();
 
@@ -105,6 +107,10 @@ export class AuthController {
   }
 
   @Public()
+  @Get("captcha")
+  captcha() { return captchaConfig(); }
+
+  @Public()
   @Get("firebase-config")
   firebaseConfig() {
     return this.integrations.publicFirebaseConfig();
@@ -115,7 +121,8 @@ export class AuthController {
   @Post("register")
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
-  async register(@Body() body: { idToken?: string; username?: string }, @Res({ passthrough: true }) res: Response) {
+  async register(@Body() body: { idToken?: string; username?: string; captchaToken?: string }, @Res({ passthrough: true }) res: Response) {
+    await verifyCaptcha(body?.captchaToken, "register");
     await this.maintenance.assertAccess("customer");
     if (!body?.idToken) throw new UnauthorizedException("Firebase ID token is required");
     const decoded = await this.integrations.verifyIdToken(body.idToken);
@@ -150,9 +157,10 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   async firebaseLogin(
-    @Body() body: { idToken: string },
+    @Body() body: { idToken: string; captchaToken?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
+    await verifyCaptcha(body?.captchaToken, "login");
     const decoded = await this.integrations.verifyIdToken(body.idToken);
     let user = await this.users.findByFirebaseUid(decoded.uid);
     if (!user && decoded.email) user = await this.users.findByEmail(decoded.email);
@@ -268,4 +276,5 @@ export class AuthController {
     };
   }
 }
+
 

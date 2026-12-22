@@ -418,9 +418,9 @@ export default function AdminServices() {
             </select>
           </div>
           <div className="col-span-2">
-            <label className="label" htmlFor="s-version">Published version</label>
+            <label className="label" htmlFor="s-version">Version</label>
             <select id="s-version" name="versionId" className="input" value={versionId} onChange={event => {setVersionId(event.target.value);setExactVersion("");}} disabled={!softwareId}>
-              <option value="">Select published version…</option>
+              <option value="">Select version…</option>
               {catalogVersions.map(item => <option key={item._id} value={item._id}>{item.version}{item.recommended ? " · Recommended" : ""}</option>)}
             </select>
             {serviceType==="minecraft"&&softwareId&&<div className="mt-2 flex gap-2"><input className="input flex-1" placeholder="Exact Minecraft version" value={exactVersion} onChange={e=>{setExactVersion(e.target.value);setVersionId("");}}/><button type="button" className="btn-ghost" disabled={!exactVersion.trim()} onClick={()=>void resolveExactVersion()}>Verify version</button></div>}
@@ -436,3 +436,4 @@ export default function AdminServices() {
     </div>
   );
 }
+

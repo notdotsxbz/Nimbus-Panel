@@ -440,6 +440,7 @@ BOOTSTRAP_ADMIN_EMAIL=${ADMIN_EMAIL}
 BOOTSTRAP_ADMIN_PASSWORD=${ADMIN_PASSWORD}
 API_PORT=4000
 WEB_URL=https://${PANEL_DOMAIN}
+NIMBUS_TRUST_LOCAL_PROXY=true
 # Public API URL baked into the browser bundle at build time —
 # without this the frontend would call http://localhost:4000.
 NEXT_PUBLIC_API_URL=https://${PANEL_DOMAIN}
@@ -521,12 +522,17 @@ systemctl enable --now nimbus-api nimbus-web >/dev/null 2>&1 || true
 # ── 10. Reverse proxy & SSL ──────────────────────────────────────
 step "Reverse proxy and SSL"
 log "Configuring nginx reverse proxy…"
+cat > /etc/nginx/conf.d/nimbus-request-limits.conf <<'EOF'
+limit_req_zone $binary_remote_addr zone=nimbus_http_rate:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=nimbus_http_conn:10m;
+EOF
 cat > /etc/nginx/sites-available/nimbus <<EOF
 server {
   listen 80;
   server_name ${PANEL_DOMAIN};
-  location /api/ { client_max_body_size 100m; proxy_read_timeout 600s; proxy_pass http://127.0.0.1:4000; proxy_http_version 1.1;
+  location /api/ { limit_req zone=nimbus_http_rate burst=60 nodelay; limit_req_status 429; limit_conn nimbus_http_conn 30; limit_conn_status 429; client_max_body_size 100m; proxy_read_timeout 600s; proxy_pass http://127.0.0.1:4000; proxy_http_version 1.1;
     proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header Host \$host; }
   location / { proxy_pass http://127.0.0.1:3000; proxy_http_version 1.1;
     proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection "upgrade";
@@ -570,3 +576,4 @@ echo "  Full log      : ${INSTALL_LOG}"
 echo "  Next steps    : docs/ADMIN_GUIDE.md — configure Firebase, add a node, assign services"
 log "══════════════════════════════════════════════════"
 [ "${API_OK}" = "running" ] && [ "${MONGO_OK}" = "active" ] || die "Installation finished but core services are unhealthy — see the report above. Re-run the installer to resume; data was preserved."
+

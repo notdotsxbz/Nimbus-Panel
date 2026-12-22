@@ -90,3 +90,54 @@ test("maintenance persists state, rejects customers and keeps owner/admin recove
  await svc.set(false,{role:"owner",id:"actor"});await svc.assertAccess("customer");
  assert.equal(audit.length,2);
 });
+
+
+test("optimization reduces only chunk distances and preserves settings",()=>{
+ const {optimizeProperties}=require("../apps/api/dist/modules/console-files/minecraft-optimization.js");
+ const input="# comment\nview-distance=12\nsimulation-distance=3\nonline-mode=true\n";
+ const result=optimizeProperties(input,1048);
+ assert.deepEqual(result.changes,{"view-distance":5});
+ assert.equal(result.content,"# comment\nview-distance=5\nsimulation-distance=3\nonline-mode=true\n");
+ assert.deepEqual(optimizeProperties(result.content,1048).changes,{});
+});
+
+test("CAPTCHA verifies server-side action and host and rejects missing tokens",async()=>{
+ const {captchaConfig,verifyCaptcha}=require("../apps/api/dist/modules/auth/captcha.js");
+ const before=[process.env.TURNSTILE_SITE_KEY,process.env.TURNSTILE_SECRET_KEY];
+ try {
+  process.env.TURNSTILE_SITE_KEY="site"; process.env.TURNSTILE_SECRET_KEY="secret";
+  assert.deepEqual(captchaConfig(),{enabled:true,siteKey:"site"});
+  await assert.rejects(verifyCaptcha(undefined,"login"),/Complete/);
+  const host=new URL(require("../apps/api/dist/config/env.js").env.webUrl).hostname;
+  const valid=async(url,opts)=>{assert.match(url,/siteverify$/);assert.equal(JSON.parse(opts.body).secret,"secret");return {ok:true,json:async()=>({success:true,action:"login",hostname:host})};};
+  await verifyCaptcha("token","login",valid);
+  await assert.rejects(verifyCaptcha("token","register",valid),/failed or expired/);
+  await assert.rejects(verifyCaptcha("token","login",async()=>({ok:true,json:async()=>({success:true,action:"login",hostname:"wrong.example"})})),/failed or expired/);
+  delete process.env.TURNSTILE_SECRET_KEY;
+  assert.throws(captchaConfig,/incomplete/);
+ } finally { for(const [i,key] of ["TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY"].entries()) {if(before[i]===undefined)delete process.env[key];else process.env[key]=before[i];} }
+});
+
+test("request flood protection rejects overload and releases its active slot once",()=>{
+ const {requestProtection}=require("../apps/api/dist/common/request-protection.js");
+ const {EventEmitter}=require("node:events");
+ const guard=requestProtection(1,2);
+ const response=()=>Object.assign(new EventEmitter(),{setHeader(){},status(code){this.code=code;return this;},json(){}});
+ const req={ip:"192.0.2.1",socket:{}};
+ const a=response(),b=response(),c=response(),d=response();let allowed=0;
+ guard(req,a,()=>allowed++);guard(req,b,()=>allowed++);
+ assert.equal(b.code,429);a.emit("finish");a.emit("close");
+ guard(req,c,()=>allowed++);c.emit("close");guard(req,d,()=>allowed++);
+ assert.equal(d.code,429);assert.equal(allowed,2);
+});
+
+test("optimization route checks service ownership and confirmed stop before backing up and writing",async()=>{
+ const {ConsoleFilesController}=require("../apps/api/dist/modules/console-files/console-files.controller.js");
+ const service={_id:"owned",nodeId:"node",type:"minecraft",software:"minecraft-paper",status:"offline",ramMb:1048};
+ const calls=[];let running=false;
+ const ctl=new ConsoleFilesController({get:async id=>{if(id!=="owned")throw Error("forbidden");return service;}},{get:async()=>({}),agentCall:async(_node,path,body)=>{calls.push({path,body});if(path.endsWith("/metrics"))return {running};if(path.includes("/read?"))return {content:"view-distance=12\nsimulation-distance=10\n"};return {ok:true};}},{log:async()=>{}});
+ await assert.rejects(ctl.optimize("foreign",{}),/forbidden/);
+ running=true;await assert.rejects(ctl.optimize("owned",{}),/confirm/);assert.equal(calls.length,1);
+ running=false;const result=await ctl.optimize("owned",{});assert.equal(result.changes["view-distance"],5);
+ assert.match(calls.at(-2).path,/pre-optimize/);assert.equal(calls.at(-2).body.content,"view-distance=12\nsimulation-distance=10\n");assert.match(calls.at(-1).body.content,/view-distance=5/);
+});
