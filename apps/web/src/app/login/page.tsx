@@ -1,7 +1,8 @@
 "use client";
+import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, firebaseGoogleRegister, firebaseLogin } from "@/lib/api";
@@ -24,6 +25,10 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const captcha = useRef<string | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
+  const onCaptcha = (token: string | undefined) => { captcha.current = token; setReady(token !== undefined); };
   const [maintenance,setMaintenance]=useState(false);
   useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;const load=async()=>{try{const s=await api.get<{enabled:boolean}>("/maintenance");if(active)setMaintenance(s.enabled);}catch{}finally{if(active)timer=setTimeout(load,15000);}};void load();return()=>{active=false;clearTimeout(timer);};},[]);
   const [googleClientId, setGoogleClientId] = useState("");
@@ -41,14 +46,15 @@ export default function LoginPage() {
         client_id: clientId,
         callback: async (response) => {
           if (!response.credential) return;
+          if (captcha.current === undefined) { setError("Complete security verification first."); return; }
           setBusy(true);
           setError(null);
           try {
-            const session = await firebaseGoogleRegister(response.credential);
+            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current);
             router.replace(session.redirect);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Google sign-in failed");
-            setBusy(false);
+            setBusy(false); setAttempt(n => n + 1);
           }
         },
       });
@@ -89,14 +95,15 @@ export default function LoginPage() {
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (captcha.current === undefined) return;
     setBusy(true);
     setError(null);
     try {
-      const session = await firebaseLogin(email.trim(), password);
+      const session = await firebaseLogin(email.trim(), password, captcha.current);
       router.replace(session.redirect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
-      setBusy(false);
+      setBusy(false); setAttempt(n => n + 1);
     }
   };
 
@@ -118,13 +125,14 @@ export default function LoginPage() {
             <input id="password" type="password" className="input" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
           </div>
           {error ? <p id="login-error" role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
-          <button type="submit" className="btn-primary w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+          <Captcha action="login" attempt={attempt} onToken={onCaptcha} />
+          <button type="submit" className="btn-primary w-full" disabled={busy || !ready}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
 
         {googleClientId ? (
           <>
             <div className="my-5 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-            <div id="google-signin" className="flex justify-center" />
+            <div id="google-signin" className={`flex justify-center ${!ready || busy ? "pointer-events-none opacity-50" : ""}`} />
           </>
         ) : null}
 
@@ -137,4 +145,5 @@ export default function LoginPage() {
     </main>
   );
 }
+
 

@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
+import { optimizeProperties } from "./minecraft-optimization";
 import { ServicesService } from "../services/services.service";
 
 /**
@@ -63,6 +64,27 @@ export class ConsoleFilesController {
       detail: dto.command.slice(0, 120),
     });
     return out;
+  }
+
+  @Post("services/:id/optimize")
+  async optimize(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    const { service, node } = await this.agentTarget(id, user);
+    if (service.type !== "minecraft" || !/^minecraft-(vanilla|paper|purpur|spigot|folia|fabric|quilt|forge|neoforge)$/.test(service.software ?? "")) throw new BadRequestException("Optimization supports managed Java Minecraft servers.");
+    if (service.status !== "offline") throw new BadRequestException("Stop the server before optimizing.");
+    const metrics = await this.nodes.agentCall(node, `/services/${service._id}/metrics`, undefined, "GET");
+    if (metrics?.running !== false) throw new BadRequestException("Could not confirm that the server is stopped.");
+    const base = `/files/${service._id}`;
+    const original = await this.nodes.agentCall(node, base + "/read?path=%2Fserver.properties", undefined, "GET");
+    if (typeof original?.content !== "string" || !original.content.trim()) throw new BadRequestException("Existing server.properties is unavailable.");
+    const optimized = optimizeProperties(original.content, service.ramMb);
+    if (!Object.keys(optimized.changes).length) return { changes: {}, backup: null };
+    const backup = "/server.properties.pre-optimize-" + Date.now() + ".bak";
+    const saved = await this.nodes.agentCall(node, base + "/write?path=" + encodeURIComponent(backup), { content: original.content });
+    if (saved?.ok !== true) throw new BadRequestException("Could not confirm the properties backup.");
+    const written = await this.nodes.agentCall(node, base + "/write?path=%2Fserver.properties", { content: optimized.content });
+    if (written?.ok !== true) throw new BadRequestException("Could not confirm optimization. Original settings are saved at " + backup);
+    await this.audit.log({ actorId: user.id, action: "minecraft.optimize", targetId: id, detail: JSON.stringify(optimized.changes) });
+    return { changes: optimized.changes, backup };
   }
 
   // ── File manager ─────────────────────────────────────────────────
@@ -144,3 +166,4 @@ export class ConsoleFilesController {
     return this.nodes.agentCall(node, `/files/${service._id}/rename?path=${encodeURIComponent(dto.path ?? "/")}`, { to: dto.to });
   }
 }
+

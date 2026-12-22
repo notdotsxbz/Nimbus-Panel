@@ -31,11 +31,11 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
       const usable = options.options.filter(item => item.software.installable && (item.versions.length || item.software.autoPublish));
       const first = usable.find(item => item.software.identifier === options.currentSoftware) ?? usable.find(item => item.software.identifier === "minecraft-vanilla") ?? usable[0];
       setSoftwareId(current => current || first?.software.id || "");
-      setVersionId(current => current || (first?.versions.find(v => v.version === options.currentVersion) ?? first?.versions[0])?._id || "");
+      setVersionId(current => current || (serviceType === "minecraft" && first?.software.autoPublish ? "" : (first?.versions.find(v => v.version === options.currentVersion) ?? first?.versions[0])?._id || ""));
     } catch (error) {
       show(error instanceof Error ? error.message : "Could not load software options", "err");
     } finally { setLoading(false); }
-  }, [serviceId, show]);
+  }, [serviceId, serviceType, show]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;const poll=async()=>{try{if(!document.hidden){const rows=await api.get<Operation[]>("/software/services/"+serviceId+"/operations");if(active)setOperations(rows);}}catch{}finally{if(active)timer=setTimeout(poll,5000);}};timer=setTimeout(poll,5000);return()=>{active=false;clearTimeout(timer);};},[serviceId]);
@@ -94,12 +94,12 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
                 {(data?.options ?? []).map(item => <option key={item.software.id} value={item.software.id} disabled={!item.software.installable || (item.versions.length === 0&&!item.software.autoPublish)}>{item.software.name}{!item.software.installable ? " (not installable yet)" : ""}</option>)}
               </select>
             </label>
-            <label className="space-y-1 text-sm">Published version
+            {!(serviceType==="minecraft" && selected?.software.autoPublish) && <label className="space-y-1 text-sm">Version
               <select className="input w-full" value={versionId} onChange={event => {setVersionId(event.target.value);setExact("");}} disabled={!selected || busy}>
                 <option value="">Choose version…</option>
                 {(selected?.versions ?? []).map(version => <option key={version._id} value={version._id}>{version.version}{version.releaseName ? " · " + version.releaseName : ""}{version.recommended ? " · Recommended" : ""}{version.prerelease ? " · Prerelease" : ""}</option>)}
               </select>
-            </label>
+            </label>}
           </div>
           {serviceType==="minecraft"&&selected?.software.autoPublish&&<div className="mt-3 space-y-2"><label className="block text-sm">Official game versions<select className="input w-full mt-1" value={official.includes(exact)?exact:""} disabled={busy||!official.length} onChange={e=>{setExact(e.target.value);setVersionId("");}}><option value="">Choose official game version…</option>{official.map(v=><option key={v} value={v}>{v}</option>)}</select></label>{officialStatus&&<p className="text-xs text-muted">{officialStatus}</p>}<div className="flex gap-2">
             <input className="input flex-1" placeholder="Exact version (e.g. 1.21.4)" aria-label="Exact Minecraft version" value={exact} disabled={busy} onChange={e=>{setExact(e.target.value);setVersionId("");}}/>
@@ -134,3 +134,4 @@ export function SoftwareManager({ serviceId, serviceType }: { serviceId: string;
     {node}
   </div>;
 }
+

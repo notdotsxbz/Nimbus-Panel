@@ -2,8 +2,16 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
-type Hit={project_id:string;title:string;description:string;slug:string;downloads:number};
+type Hit={project_id:string;title:string;description:string;slug:string;downloads:number;icon_url?:string;author?:string;categories?:string[]};
 type Version={id:string;name:string;version_number:string;version_type:string};
+function PluginIcon({ hit }: { hit: Hit }) {
+ const [failed,setFailed]=useState(false);
+ let src="";
+ try { const url=new URL(hit.icon_url??""); if(url.protocol==="https:"&&["cdn.modrinth.com","cdn-raw.modrinth.com"].includes(url.hostname))src=url.href; } catch {}
+ return <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/5 text-lg font-semibold text-sky-200">
+ {src&&!failed?<img src={src} alt="" width={56} height={56} loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={()=>setFailed(true)}/>:hit.title.slice(0,2).toUpperCase()}
+ </div>;
+}
 export function PluginBrowser({serviceId,software,game}:{serviceId:string;software?:string;game?:string}) {
  const [q,setQ]=useState(""),[query,setQuery]=useState(""),[offset,setOffset]=useState(0);
  const [hits,setHits]=useState<Hit[]>([]),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState("");
@@ -23,10 +31,17 @@ export function PluginBrowser({serviceId,software,game}:{serviceId:string;softwa
  <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label="Search plugins" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search plugins…"/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
  {error&&<p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
  </GlassCard>
- {selected&&<GlassCard className="space-y-3 p-5"><h3 className="font-semibold">{selected.title}</h3><label className="block text-sm">Plugin version<select className="input mt-1 w-full" value={version} onChange={e=>setVersion(e.target.value)} disabled={busy||versionLoading}><option value="">{versionLoading?"Loading versions…":"Select compatible version"}</option>{versions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.version_number} ({v.version_type})</option>)}</select></label><button className="btn-primary" disabled={!version||busy} onClick={()=>void install(selected,version)}>{busy?"Verifying and installing…":"Download & install"}</button></GlassCard>}
+ {selected&&<GlassCard className="space-y-3 p-5"><div className="flex items-center gap-3"><PluginIcon key={selected.project_id} hit={selected}/><div><h3 className="font-semibold">{selected.title}</h3><p className="text-xs text-muted">Choose compatible release</p></div></div><label className="block text-sm">Plugin version<select className="input mt-1 w-full" value={version} onChange={e=>setVersion(e.target.value)} disabled={busy||versionLoading}><option value="">{versionLoading?"Loading versions…":"Select compatible version"}</option>{versions.map(v=><option key={v.id} value={v.id}>{v.name} · {v.version_number} ({v.version_type})</option>)}</select></label><button className="btn-primary" disabled={!version||busy} onClick={()=>void install(selected,version)}>{busy?"Verifying and installing…":"Download & install"}</button></GlassCard>}
  {message&&<GlassCard className="p-4"><p role="status" className="text-sm">{message}</p></GlassCard>}
- {loading?<p className="text-muted">Loading plugins…</p>:<div className="grid gap-3 md:grid-cols-2">{hits.map(hit=><GlassCard key={hit.project_id} className="flex flex-col gap-2 p-5"><h3 className="font-semibold">{hit.title}</h3><p className="text-sm text-muted flex-1">{hit.description}</p><div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">{hit.downloads.toLocaleString()} downloads</span><div className="flex flex-wrap gap-2"><button className="btn-primary" disabled={busy||loading} onClick={()=>void install(hit)}>{busy?"Installing…":"Download & install"}</button><button className="btn-ghost" disabled={busy} onClick={()=>setSelected(hit)}>Choose version</button></div></div></GlassCard>)}</div>}
+ {loading?<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({length:6},(_,i)=><GlassCard key={i} className="h-44 animate-pulse bg-white/5"><span className="sr-only">Loading plugin</span></GlassCard>)}</div>:<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{hits.map(hit=>
+ <GlassCard key={hit.project_id} className="group flex flex-col gap-4 p-5 transition duration-200 hover:-translate-y-0.5 hover:border-sky-300/30">
+ <div className="flex items-center gap-3"><PluginIcon hit={hit}/><div className="min-w-0"><h3 className="break-words font-semibold">{hit.title}</h3>{hit.author&&<p className="text-xs text-muted">by {hit.author}</p>}<p className="mt-1 text-xs text-sky-200">{hit.downloads.toLocaleString()} downloads</p></div></div>
+ <p className="line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{hit.description}</p>
+ <div className="flex flex-wrap gap-1">{hit.categories?.slice(0,3).map(tag=><span key={tag} className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-muted">{tag}</span>)}</div>
+ <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3"><button className="btn-primary flex-1" disabled={busy||loading} onClick={()=>void install(hit)}>{busy?"Installing…":"Install"}</button><button className="btn-ghost" disabled={busy} onClick={()=>setSelected(hit)}>Versions</button></div>
+ </GlassCard>)}</div>}
  {!loading&&!error&&!hits.length&&<p className="text-muted">No matching compatible plugins.</p>}
  <div className="flex gap-3"><button className="btn-ghost" disabled={!offset||busy||loading} onClick={()=>setOffset(n=>Math.max(0,n-20))}>Previous</button><button className="btn-ghost" disabled={offset+20>=total||busy||loading} onClick={()=>setOffset(n=>n+20)}>Next</button></div>
  </div>;
 }
+

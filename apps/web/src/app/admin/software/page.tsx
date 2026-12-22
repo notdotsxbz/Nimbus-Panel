@@ -319,7 +319,7 @@ export default function AdminSoftwarePage() {
         {items.map(item => <button key={item._id} onClick={() => void openSoftware(item)} className={`block w-full border-b border-white/5 px-5 py-4 text-left hover:bg-white/5 ${selected?._id === item._id ? "bg-white/5" : ""}`}>
           <span className="flex items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-xs text-muted">{item.enabled ? "Enabled" : "Disabled"}</span></span>
           <span className="mt-1 block text-xs text-muted">{item.identifier} · {item.serviceTypes.join(", ")}</span>
-          <span className="mt-1 block text-xs text-muted">Latest: {item.latestDiscoveredVersion ?? "Not synced"} · Published: {item.latestPublishedVersion ?? "None"} · Recommended: {item.recommendedVersion ?? "None"} · {item.versionCount ?? 0} versions</span>
+          <span className="mt-1 block text-xs text-muted">Latest: {item.latestDiscoveredVersion ?? "Not synced"} · Recommended: {item.recommendedVersion ?? "None"} · {item.versionCount ?? 0} versions</span>
         </button>)}
         {!items.length && <p className="p-5 text-sm text-muted">No software entries yet.</p>}
       </GlassCard>
@@ -431,3 +431,4 @@ export default function AdminSoftwarePage() {
     {node}
   </div>;
 }
+

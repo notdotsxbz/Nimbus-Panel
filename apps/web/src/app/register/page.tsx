@@ -1,4 +1,5 @@
 "use client";
+import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
 import { FormEvent, useEffect, useState } from "react";
@@ -48,6 +49,8 @@ export default function RegisterPage() {
   const [googleLoading, setGoogleLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | undefined>();
+  const [attempt, setAttempt] = useState(0);
   const [successOpen, setSuccessOpen] = useState(false);
   const [redirect, setRedirect] = useState("/dashboard");
 
@@ -191,18 +194,19 @@ export default function RegisterPage() {
       setError("The passwords do not match. Please check them and try again.");
       return;
     }
+    if (captchaToken === undefined) return;
     setBusy(true);
     setError(null);
     try {
       const session = method === "google"
-        ? await firebaseGoogleRegister(googleIdToken, username, password)
-        : await firebaseRegister(email.trim(), password, username);
+        ? await firebaseGoogleRegister(googleIdToken, username, password, captchaToken)
+        : await firebaseRegister(email.trim(), password, username, captchaToken);
       setRedirect(session.redirect);
       setSuccessOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "We couldn't create your account. Please try again.");
     } finally {
-      setBusy(false);
+      setBusy(false); setAttempt(n => n + 1);
     }
   };
 
@@ -293,9 +297,10 @@ export default function RegisterPage() {
               <input id="reg-confirm-password" className="input" type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
             </div>
             {error ? <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
+            <Captcha action="register" attempt={attempt} onToken={setCaptchaToken} />
             <div className="flex gap-3">
               <button type="button" className="btn-ghost flex-1" disabled={busy} onClick={goBack}>Back</button>
-              <button type="submit" className="btn-primary flex-1" disabled={busy}>{busy ? "Creating account…" : "Create account"}</button>
+              <button type="submit" className="btn-primary flex-1" disabled={busy || captchaToken === undefined}>{busy ? "Creating account…" : "Create account"}</button>
             </div>
           </form>
         ) : null}
@@ -337,3 +342,4 @@ export default function RegisterPage() {
     </main>
   );
 }
+
