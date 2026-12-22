@@ -31,6 +31,7 @@ function renderPage(path, state, overrides = {}) {
     "@/components/console-v2": { ConsoleV2: () => React.createElement("p", null, "console component") },
     "@/components/file-manager": { FileManager: ({ initialPath }) => React.createElement("p", null, "file path: " + initialPath) },
     "@/components/minecraft-properties": { MinecraftProperties: Box },
+    "@/components/minecraft-optimize": { MinecraftOptimize: () => React.createElement("p",null,"Optimize server") },
     "@/components/software-manager": { SoftwareManager: Box },
     "@/components/plugin-browser": { PluginBrowser: () => React.createElement("p",null,"Modrinth plugin browser") },
     "@/components/service-resource-graphs": { ServiceResourceGraphs: () => React.createElement("p",null,"CPU RAM Disk graphs") },
@@ -65,6 +66,7 @@ test("Minecraft detail page exposes management tabs and Modrinth browser and log
   }
   assert.match(render("Plugins"), /Modrinth plugin browser/);
   assert.match(html,/CPU RAM Disk graphs/);
+  assert.match(html,/Optimize server/);
   assert.match(render("Backups"),/Create &amp; download backup/);
   assert.match(render("Logs"), /file path: \/logs/);
   assert.match(render("Backups"), /href="\/dashboard\/backups"/);
@@ -172,6 +174,10 @@ test("console filters only routine RCON connection lifecycle messages", () => {
   const {outputText} = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}});
   const mod={exports:{}};
   new Function("require","module","exports",outputText)(name => name.startsWith("@/") ? {} : require(name),mod,mod.exports);
+  const clean=mod.exports.cleanMinecraftConsole;
+  assert.equal(clean("[33mTPS: [32m20.0 [0m"),"TPS: 20.0 ");
+  assert.equal(clean("\x1b[32m20.0\x1b[0m"),"20.0");
+  assert.equal(clean("§x§1§2§3§4§5§6Server Plugins (0):"),"Server Plugins (0):");
   const filter=mod.exports.isRconChatter;
   assert.equal(filter("2026-12-22T09:08:07.954954106Z [09:08:07 INFO]: Thread RCON Client /0:0:0:0:0:0:0:1 started"),true);
   assert.equal(filter("[09:08:07 INFO]: Thread RCON Client /127.0.0.1 shutting down"),true);
