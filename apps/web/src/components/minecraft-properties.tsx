@@ -8,7 +8,6 @@ type Values = Record<string, string>;
 
 const FIELDS: { key: string; label: string; kind?: "number" | "select"; options?: string[]; help?: string }[] = [
   { key: "level-seed", label: "World seed", help: "Applies only when a new world is generated. Existing worlds are never changed by saving a seed." },
-  { key: "motd", label: "Server message", help: "Shown in the multiplayer server list." },
   { key: "max-players", label: "Maximum players", kind: "number" },
   { key: "difficulty", label: "Difficulty", kind: "select", options: ["peaceful", "easy", "normal", "hard"] },
   { key: "gamemode", label: "Default game mode", kind: "select", options: ["survival", "creative", "adventure", "spectator"] },
@@ -56,11 +55,23 @@ function updateProperties(original: string, values: Values): string {
   return lines.join("\n").replace(/\n+$/, "") + "\n";
 }
 
+const colors=["#000000","#0000aa","#00aa00","#00aaaa","#aa0000","#aa00aa","#ffaa00","#aaaaaa","#555555","#5555ff","#55ff55","#55ffff","#ff5555","#ff55ff","#ffff55","#ffffff"];
+function MotdPreview({value}:{value:string}){
+ let color=colors[15],bold=false,italic=false,underline=false,strike=false;
+ return <div className="whitespace-pre-wrap break-words font-mono text-lg">{value.replace(/\\u00a7/gi,"§").replace(/\\n/g,"\n").split(/(§[0-9a-fklmnor])/gi).map((part,i)=>{
+ if(/^§[0-9a-fklmnor]$/i.test(part)){const code=part[1].toLowerCase();if(/[0-9a-f]/.test(code)||code==="r"){color=colors[code==="r"?15:parseInt(code,16)];bold=italic=underline=strike=false;}else if(code==="l")bold=true;else if(code==="o")italic=true;else if(code==="n")underline=true;else if(code==="m")strike=true;return null;}
+ return <span key={i} style={{color,fontWeight:bold?"bold":"normal",fontStyle:italic?"italic":"normal",textDecoration:[underline?"underline":"",strike?"line-through":""].join(" ")}}>{part}</span>;
+ })}</div>;
+}
+
 export function MinecraftProperties({ serviceId }: { serviceId: string }) {
   const [original, setOriginal] = useState("");
   const [values, setValues] = useState<Values>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [iconBusy,setIconBusy]=useState(false);
+  const [iconPreview,setIconPreview]=useState("/minecraft-server-icon.png");
+  useEffect(()=>()=>{if(iconPreview.startsWith("blob:"))URL.revokeObjectURL(iconPreview);},[iconPreview]);
   const { show, node } = useToast();
 
   const load = useCallback(async () => {
@@ -80,11 +91,22 @@ export function MinecraftProperties({ serviceId }: { serviceId: string }) {
 
   const set = (key: string, value: string) => setValues((current) => ({ ...current, [key]: value }));
 
+  const uploadIcon=async(file:Blob)=>{
+    setIconBusy(true);
+    try{
+      if(file.type!=="image/png"||file.size>1024*1024)throw new Error("Select a PNG image up to 1 MiB");
+      const image=await createImageBitmap(file);const valid=image.width===64&&image.height===64;image.close();
+      if(!valid)throw new Error("Minecraft server icons must be exactly 64 × 64 pixels");
+      const response=await api.raw(`/services/${serviceId}/files/upload?path=%2Fserver-icon.png`,{method:"POST",headers:{"content-type":"application/octet-stream"},body:file});
+      if(!response.ok)throw new Error("Could not upload server icon");
+      setIconPreview(URL.createObjectURL(file));show("Server icon saved. Restart the server to apply.","ok");
+    }catch(e){show(e instanceof Error?e.message:"Upload failed","err");}finally{setIconBusy(false);}
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
-      const content = updateProperties(original, values);
+      const content = updateProperties(original, {...values,motd:(values.motd??"").replace(/§/g,"\\u00a7")});
       await api.post(`/services/${serviceId}/files/write`, { path: "/server.properties", content });
       setOriginal(content);
       setValues(parseProperties(content));
@@ -109,6 +131,14 @@ export function MinecraftProperties({ serviceId }: { serviceId: string }) {
       </div>
       {!original && <p className="mb-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-200">The server.properties file is empty. Save will create it in the service directory.</p>}
       <form onSubmit={save} className="space-y-5">
+        <div className="space-y-3 rounded-xl border border-white/10 bg-black/25 p-4">
+          <h3 className="font-semibold">Multiplayer server appearance</h3>
+          <div className="flex items-center gap-4 rounded-lg bg-black/40 p-4"><img src={iconPreview} alt="Selected icon preview" width={64} height={64} className="rounded-lg"/><div className="min-w-0"><p className="text-xs uppercase tracking-wider text-muted">Message preview</p><MotdPreview value={values.motd??"A Minecraft Server"}/></div></div>
+          <label className="label">Server message<input className="input w-full" maxLength={512} value={(values.motd??"").replace(/\\u00a7/gi,"§")} onChange={e=>set("motd",e.target.value)}/></label>
+          <div className="flex flex-wrap gap-2">{colors.map((color,i)=><button type="button" key={color} title={"Color "+i.toString(16)} aria-label={"Add color "+i.toString(16)} className="h-8 w-8 rounded-lg border border-white/30" style={{background:color}} onClick={()=>set("motd",(values.motd??"")+"§"+i.toString(16))}/>)}{[["Bold","l"],["Italic","o"],["Underline","n"],["Reset","r"]].map(([label,code])=><button type="button" key={code} className="btn-ghost text-xs" onClick={()=>set("motd",(values.motd??"")+"§"+code)}>{label}</button>)}</div>
+          <div className="flex flex-wrap items-center gap-3"><label className="text-sm">Custom 64 × 64 PNG<input type="file" accept="image/png" disabled={iconBusy} className="block text-xs" onChange={e=>{const file=e.target.files?.[0];if(file)void uploadIcon(file);e.target.value="";}}/></label><button type="button" className="btn-ghost text-sm" disabled={iconBusy} onClick={async()=>{try{const response=await fetch("/minecraft-server-icon.png");if(!response.ok)throw new Error("Default icon unavailable");await uploadIcon(await response.blob());}catch(e){show(e instanceof Error?e.message:"Could not load default icon","err");}}}>Use Nimbus logo</button></div>
+          <p className="text-xs text-muted">The icon preview shows the selected image, not necessarily the current live server icon. Save the message and restart to apply.</p>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {FIELDS.map((field) => (
             <label key={field.key} className="block space-y-1.5">
@@ -141,4 +171,5 @@ export function MinecraftProperties({ serviceId }: { serviceId: string }) {
     </GlassCard>
   );
 }
+
 

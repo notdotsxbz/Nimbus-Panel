@@ -1,3 +1,4 @@
+import { env } from "../../config/env";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "../software/minecraft-runtime";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -412,6 +413,10 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   private async installExisting(service: ServiceDocument, node: Awaited<ReturnType<NodesService["get"]>>, versionProbe: string, expectedVersion: string) {
     const environment = Object.fromEntries(service.envVars ?? new Map<string, string>());
+    if(service.type==="minecraft"&&isMinecraftImage(service.dockerImage)&&!environment.ICON&&process.env.PANEL_DOMAIN){
+      environment.ICON="https://"+env.panelDomain+"/minecraft-server-icon.png";
+      environment.OVERRIDE_ICON="false";
+    }
     // Fire install to the node agent; agent confirms with real container state.
     try {
       const hostPort = await this.minecraftAllocation(service);
@@ -808,3 +813,4 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       .then((r) => (r[0]?.total ?? 0));
   }
 }
+

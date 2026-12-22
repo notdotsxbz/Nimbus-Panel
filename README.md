@@ -561,3 +561,27 @@ blocked while managed resources exist, as old allocation rows lack zone IDs.
 Reset is allowed only when no custom alias records or managed allocation
 records remain. It disables the current configuration without deleting Cloudflare
 records; encrypted previous configurations remain available for recovery.
+
+
+#### Minecraft management and allocation updates
+- In Admin → Allocations, select a previously validated DNS suffix for managed
+  bulk allocation pools. Select unused allocations to delete up to 500 at once;
+  assigned and reserved ports and any live DNS alias references are protected.
+- Players shows online Java players and RCON entity data when the selected
+  Minecraft software supports the standard commands. Public head previews use
+  mc-heads.net; unavailable values are explicitly marked.
+- Worlds allows seed editing and archiving recognized Java world folders while
+  the service is confirmed stopped. Regeneration archives the original folders
+  rather than destroying them. Download a backup first; don't power on during
+  an archive operation. Import a world folder into a separate staging directory,
+  then rename it manually while stopped; no ZIP extraction.
+- Plugins and Mods have separate Modrinth views with loader/version checks.
+- Properties has a formatted MOTD preview and 64×64 PNG icon upload. Managed
+  Minecraft installations can use the packaged Nimbus icon when PANEL_DOMAIN
+  is configured; existing icons are not intentionally overwritten.
+- Customer-owned virtual machines appear under My Services. Admin VM management
+  and the existing VM management route remain available.
+
+DNS-only Minecraft records still resolve to the origin. These changes do not
+provide volumetric DDoS mitigation, delegated service access or migration to a
+single address per service.
