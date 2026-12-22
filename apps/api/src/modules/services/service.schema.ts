@@ -42,6 +42,11 @@ export class Service {
   @Prop() expectedVersion?: string;
   @Prop() primaryAllocationId?: string;
   @Prop() subdomain?: string;
+  @Prop({default:false}) minecraftAddressPending?: boolean;
+  @Prop() minecraftAddressError?: string;
+  @Prop({type:Date}) minecraftAddressCheckedAt?: Date;
+  @Prop({type:[{_id:false,userId:{type:Types.ObjectId,required:true},permissions:{type:[String],required:true}}],default:[]})
+  delegates!: {userId:Types.ObjectId;permissions:string[]}[];
   @Prop() customDomain?: string;
   @Prop() minecraftAliasId?: string;
   @Prop() expiresAt?: Date;

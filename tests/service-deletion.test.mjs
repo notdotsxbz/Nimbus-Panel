@@ -321,20 +321,20 @@ test("Minecraft custom address names are constrained to the managed suffix",()=>
  }
 });
 
-test("atomic slot reservations cap simultaneous custom addresses at two per account",async()=>{
+test("atomic slot reservations cap concurrent custom addresses at one per service",async()=>{
  const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
  const rows=[];
- const model={createIndexes:async()=>{},create:async data=>{
-  if(rows.some(r=>r.hostname===data.hostname||String(r.ownerId)===String(data.ownerId)&&r.slot===data.slot)) throw Object.assign(Error("duplicate"),{code:11000});
+ const model={createIndexes:async()=>{},collection:{indexes:async()=>[]},create:async data=>{
+  if(rows.some(r=>r.hostname===data.hostname||String(r.serviceId)===String(data.serviceId))) throw Object.assign(Error("duplicate"),{code:11000});
   rows.push(data);return data;
- },exists:async query=>rows.some(r=>r.hostname===query.hostname)};
+ },exists:async query=>rows.some(r=>Object.entries(query).every(([k,v])=>String(r[k])===String(v)))};
  const svc=new MinecraftAliasesService(model,{});
- const ownerId=new Types.ObjectId();
- const results=await Promise.allSettled(["a","b","c","d"].map(name=>svc.reserve({ownerId,hostname:name+".play.cyou"})));
- assert.equal(results.filter(x=>x.status==="fulfilled").length,2);
- assert.equal(rows.length,2);
- assert.equal((await svc.reserve({ownerId:new Types.ObjectId(),hostname:"e.play.cyou"})).slot,0);
- await assert.rejects(svc.reserve({ownerId:new Types.ObjectId(),hostname:"a.play.cyou"}),/already allocated/);
+ const ownerId=new Types.ObjectId(), serviceId=new Types.ObjectId();
+ const results=await Promise.allSettled(["a","b","c","d"].map(name=>svc.reserve({ownerId,serviceId,hostname:name+".play.cyou"})));
+ assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+ assert.equal(rows.length,1);
+ assert.equal((await svc.reserve({ownerId,serviceId:new Types.ObjectId(),hostname:"e.play.cyou"})).slot,0);
+ await assert.rejects(svc.reserve({ownerId,serviceId:new Types.ObjectId(),hostname:rows[0].hostname}),/allocated/);
 });
 
 test("Minecraft alias removal deletes only CNAME and SRV records carrying its own marker",async()=>{

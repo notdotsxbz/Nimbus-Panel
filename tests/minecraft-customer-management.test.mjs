@@ -72,3 +72,40 @@ test("player list and SNBT data reflect actual game state without fabricating mi
  assert.equal(parsePlayerData({}).health,null);
  assert.equal(parsePlayerData({}).inventory,null);
 });
+
+test("delegated access is operation scoped and revoked or expired grants fail closed",async()=>{
+ const {ServicesService}=require("../apps/api/dist/modules/services/services.service.js");
+ const {Types}=require("mongoose");
+ const ownerId=new Types.ObjectId(),delegate=new Types.ObjectId();
+ const service={ownerId,type:"minecraft",subscriptionStatus:"active",delegates:[{userId:delegate,permissions:["overview","logs"]}]};
+ const svc=new ServicesService({findById:async()=>service},{},{},{},{});
+ const user={id:String(delegate),role:"customer"};
+ assert.equal(await svc.get("id",user,"logs"),service);
+ await assert.rejects(svc.get("id",user,"console"),/permission/);
+ await assert.rejects(svc.get("id",user),/permission/);
+ service.expiresAt=new Date(0);
+ await assert.rejects(svc.get("id",user,"logs"),/permission/);
+ delete service.expiresAt;service.delegates=[];
+ await assert.rejects(svc.get("id",user,"logs"),/permission/);
+ assert.equal(await svc.get("id",{id:String(ownerId),role:"customer"}),service);
+});
+
+test("only service owner can grant validated permissions, using an atomic capped update",async()=>{
+ const {ServicesService}=require("../apps/api/dist/modules/services/services.service.js");
+ const {Types}=require("mongoose");
+ const ownerId=new Types.ObjectId(),delegate=new Types.ObjectId(),id=new Types.ObjectId();
+ const row={_id:id,ownerId,type:"minecraft",subscriptionStatus:"active",delegates:[]};
+ let writes=0;
+ const model={findById:async()=>row,db:{collection:()=>({findOneAndUpdate:async(filter,pipeline,options)=>{
+  writes++;assert.equal(String(filter.ownerId),String(ownerId));assert.equal(filter.$expr.$lt[1],20);assert.equal(options.returnDocument,"after");
+  row.delegates=pipeline[0].$set.delegates.$concatArrays[1].$literal;return row;
+ }})}};
+ const users={findOne:async()=>({_id:delegate}),find:()=>({select:()=>({lean:async()=>[{_id:delegate,email:"delegate@example.com"}]})})};
+ const svc=new ServicesService(model,users,{},{log:async()=>{}},{});
+ const owner={id:String(ownerId),role:"customer"};
+ await assert.rejects(svc.grantAccess(String(id),owner,"delegate@example.com",["admin"]),/Invalid/);
+ await assert.rejects(svc.grantAccess(String(id),{id:String(delegate),role:"customer"},"delegate@example.com",["logs"]),/permission/);
+ assert.equal(writes,0);
+ const result=await svc.grantAccess(String(id),owner,"delegate@example.com",["logs"]);
+ assert.deepEqual(result[0].permissions,["overview","logs"]);assert.equal(writes,1);
+});

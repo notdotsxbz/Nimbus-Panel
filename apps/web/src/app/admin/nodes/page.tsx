@@ -27,6 +27,7 @@ interface NodeRow {
   name: string;
   ip: string;
   agentPrivateIp?: string;
+  gameIngressHostname?:string;
   agentUrl?: string;
   sshPort: number;
   sshUsername: string;
@@ -177,6 +178,7 @@ export default function AdminNodes() {
         name: f.get("name"),
         ip: f.get("ip"),
         agentPrivateIp: f.get("agentPrivateIp") || "",
+        gameIngressHostname: f.get("gameIngressHostname") || "",
         sshPort: Number(f.get("sshPort") || 22),
         sshUsername: f.get("sshUsername") || "root",
         os: f.get("os"),
@@ -270,6 +272,7 @@ export default function AdminNodes() {
         name: f.get("name"),
         ip: f.get("ip"),
         agentPrivateIp: f.get("agentPrivateIp") || "",
+        gameIngressHostname: f.get("gameIngressHostname") || "",
         sshPort: Number(f.get("sshPort") || 22),
         sshUsername: f.get("sshUsername") || "root",
         location: f.get("location"),
@@ -348,6 +351,7 @@ export default function AdminNodes() {
           <div className="col-span-2"><label className="label">Server provider</label><select className="input" value={provider} onChange={e => setProvider(e.target.value === "aws" ? "aws" : "vps")}><option value="vps">Normal VPS / dedicated server</option><option value="aws">AWS EC2</option></select><p className="mt-2 text-xs text-muted">{provider === "aws" ? "Use an existing Ubuntu or Debian EC2 instance. Enter its reachable IPv4 address. In its security group allow TCP 7443 from the panel server only, plus the required customer service ports. Connect using EC2 Instance Connect or your configured SSH access, then run the generated enrollment command. No AWS access keys are needed." : "Use an existing Ubuntu or Debian VPS. Allow TCP 7443 from the panel server and required customer service ports in the provider firewall. Connect over SSH and run the generated enrollment command."}</p></div>
           <div className="col-span-2"><label className="label" htmlFor="n-name">Node name</label><input id="n-name" name="name" required className="input" placeholder="minecraft-1" /></div>
           <div><label className="label" htmlFor="n-ip">Public / allocation IP</label><input id="n-ip" name="ip" required className="input" placeholder="103.45.67.89" autoComplete="off" /></div>
+          <div><label className="label">AWS game load balancer DNS (optional)<input name="gameIngressHostname" className="input" placeholder="name.elb.region.amazonaws.com"/></label><p className="text-xs text-muted">Deploy and verify the AWS NLB first. This does not enable DDoS protection by itself.</p></div>
           <div><label className="label" htmlFor="n-private">Private agent IP (optional)</label><input id="n-private" name="agentPrivateIp" className="input" placeholder="10.0.1.20" autoComplete="off" /></div>
           <p className="col-span-2 text-xs text-muted">For a shared private network, enter the node’s private IPv4 here. Allow TCP 7443 only from the panel server. Customer allocations keep the public IP.</p>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced connection settings (optional)</summary><div className="mt-3 grid grid-cols-2 gap-4"><div><label className="label" htmlFor="n-sshport">SSH port</label><input id="n-sshport" name="sshPort" type="number" min={1} max={65535} defaultValue={22} required className="input" /></div>
@@ -454,6 +458,7 @@ export default function AdminNodes() {
           <form onSubmit={saveEdit} className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label" htmlFor="e-name">Name</label><input id="e-name" name="name" defaultValue={detail.name} className="input" /></div>
             <div><label className="label" htmlFor="e-ip">Public / allocation IP</label><input id="e-ip" name="ip" defaultValue={detail.ip} className="input" /></div>
+            <div><label className="label">AWS game load balancer DNS (optional)<input name="gameIngressHostname" defaultValue={detail.gameIngressHostname??""} className="input" placeholder="name.elb.region.amazonaws.com"/></label><p className="text-xs text-muted">Only new bulk allocations use this hostname; existing allocations require migration.</p></div>
             <div><label className="label" htmlFor="e-private">Private agent IP (optional)</label><input id="e-private" name="agentPrivateIp" defaultValue={detail.agentPrivateIp ?? ""} className="input" placeholder="10.0.1.20" /></div>
             <p className="col-span-2 text-xs text-muted">Leave blank to use the public IP for agent calls. Changing this does not change customer allocations.</p>
             <div><label className="label" htmlFor="e-sshport">SSH port</label><input id="e-sshport" name="sshPort" type="number" defaultValue={detail.sshPort} className="input" /></div>

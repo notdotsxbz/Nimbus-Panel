@@ -46,7 +46,13 @@ export function normalizePrivateAgentIp(value: unknown): string | undefined {
   return ip;
 }
 
+export function normalizeGameIngress(value:unknown):string|undefined {
+  if(value===undefined||value==="")return undefined;
+  if(typeof value!=="string"||! /^[a-z0-9-]{1,63}\.elb\.[a-z0-9-]+\.amazonaws\.com$/.test(value.trim().toLowerCase()))throw new BadRequestException("Enter the AWS Network Load Balancer DNS hostname (no scheme or port)");
+  return value.trim().toLowerCase();
+}
 export interface NodeDto {
+  gameIngressHostname?:string;
   provider?: "aws" | "vps";
   name: string;
   ip: string;
@@ -123,6 +129,7 @@ export class NodesService {
       if (dto[key] !== undefined) (node as unknown as Record<string, unknown>)[key] = dto[key];
     }
     if (dto.agentPrivateIp !== undefined) node.agentPrivateIp = privateIp;
+    if(dto.gameIngressHostname!==undefined)node.gameIngressHostname=normalizeGameIngress(dto.gameIngressHostname);
     if (dto.ip !== undefined || dto.agentPrivateIp !== undefined) {
       node.agentUrl = `https://${privateIp || node.ip}:7443`;
     }
@@ -266,7 +273,7 @@ export class NodesService {
   async create(dto: NodeDto, actorId: string) {
     if (typeof dto.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(dto.name.trim()) || dto.name.startsWith("retired-")) throw new BadRequestException("Use a valid node name (1–64 letters, digits, dots, underscores or hyphens)");
     if (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4) throw new BadRequestException("Enter a valid IPv4 address");
-    dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim(), agentPrivateIp: normalizePrivateAgentIp(dto.agentPrivateIp) };
+    dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim(), agentPrivateIp: normalizePrivateAgentIp(dto.agentPrivateIp),gameIngressHostname:normalizeGameIngress(dto.gameIngressHostname) };
     const retired = await this.nodes.findOne({ name: dto.name, status: "retired" });
     if (retired) await this.nodes.updateOne({ _id: retired._id, status: "retired" }, { $set: { name: `retired-${retired._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
     if (await this.nodes.exists({ name: dto.name })) throw new BadRequestException("Node name is already in use");
@@ -492,3 +499,4 @@ export class NodesService {
     await this.nodes.updateOne({ _id: id }, { online: false });
   }
 }
+

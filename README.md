@@ -493,14 +493,14 @@ Update both the panel and all compute agents.
 The agent (1.1.0+) sends a bounded Docker container inventory in each authenticated heartbeat, separate from the service's saved lifecycle state. A stale heartbeat (over 60 seconds), retired node, or missing node is displayed as **Node offline**. Older agents and failed Docker checks show **Status unverified**. A successful empty inventory indicates a stopped or absent container. Minecraft shows **Healthy on node** only when Docker confirms health and the node's public IPv4 observation matches its configured address. This is not a public Minecraft connection test. The admin and customer lists refresh automatically; no service records or files are deleted because a node disconnects. Upgrade both panel and node agent after deployment.
 
 
-### Custom Minecraft addresses (two per account)
+### Custom Minecraft addresses (one per service)
 
 1. Own a domain or delegated DNS zone, e.g. `play.cyou`, and manage it in Cloudflare.
-2. In **Admin → Settings → Minecraft custom addresses**, enter that suffix, its Cloudflare Zone ID and a scoped token with zone read + DNS read/write permissions. This is independent of the panel website's Cloudflare integration. The configured suffix and zone are fixed to protect existing addresses; token rotation is supported.
+2. In **Admin → Settings → Minecraft custom addresses**, enter that suffix, its Cloudflare Zone ID and a scoped token with zone read + DNS read/write permissions. This is independent of the panel website's Cloudflare integration. Changes are staged to preserve existing addresses; token rotation is supported.
 3. Configure an ordinary TCP allocation with a valid DNS-only hostname resolving to the compute node's current public IPv4. Do not use the website hostname.
 4. Customers open their Minecraft service's Overview → Change server address and choose a name such as `oakmc`. Nimbus automatically creates DNS-only CNAME and Minecraft SRV records pointing to the default allocation hostname and leased port.
-5. Customers can create up to two managed addresses across all their services, choose the primary address, or remove one to free a slot. The database unique indexes enforce the limit under simultaneous requests. The normal allocation remains unchanged. Minecraft Java can use `oakmc.play.cyou` with no explicit port when SRV is available; `oakmc.play.cyou:4001` is an example fallback.
-6. DNS records are removed only if marked as owned by that specific alias; orphaned aliases are cleaned in the background after service deletion, reassignment or allocation changes. If DNS removal fails, the slot remains reserved until cleanup succeeds. Service deletion does not wait for Cloudflare. Domain aliases do not hide the origin IP from DNS lookups and are not DDoS protection.
+5. New services receive one managed address automatically; customers can remove it and choose another. Existing legacy addresses are preserved until removed. The database unique indexes enforce the limit under simultaneous requests. The normal allocation remains unchanged. Minecraft Java can use `oakmc.play.cyou` with no explicit port when SRV is available; `oakmc.play.cyou:4001` is an example fallback.
+6. DNS records are removed only if marked as owned by that specific alias; orphaned aliases are cleaned in the background after service deletion, reassignment or allocation changes. If DNS removal fails, the slot remains reserved until cleanup succeeds. Service deletion waits for verified managed DNS cleanup before releasing allocations. Direct-origin domain aliases do not hide the origin IP from DNS lookups and are not DDoS protection.
 
 A DNS record being created does not guarantee propagation or public game reachability.
 
@@ -536,7 +536,7 @@ authenticated IMDSv2 public IPv4 observations. NAT egress observations do not
 automatically replace a configured address. Existing manually managed allocations
 are not modified. If a historical database contains duplicate node/port/protocol
 records, resolve the duplicate leases safely before creating a new pool.
-Customers can use existing custom aliases (two per account), or point their own
+Customers can use existing custom aliases (one per service for new aliases), or point their own
 domain's DNS-only CNAME and Java SRV at the displayed node hostname and port.
 DNS-only records are not volumetric DDoS protection; configure a compatible
 game proxy or provider-level filtering separately.
@@ -552,9 +552,7 @@ ID and token. Validate credentials to test DNS read/write access using a unique
 temporary TXT record, then save. Changing the active suffix is a staged
 migration: all new customer aliases use the new suffix, while existing aliases
 and managed allocation hostnames keep their original domain and credentials.
-No live addresses are renamed or deleted automatically. Customers can create
-a new alias on the new suffix and select it, subject to their existing two
-address quota. Existing port pools continue to reconcile their original DNS
+No live addresses are renamed or deleted automatically. Customers can remove their old alias and create a new alias on the new suffix, subject to one managed address per service. Existing port pools continue to reconcile their original DNS
 records. Keep the old domain active and use the previous-zone token rotation
 control before its token expires. Changing zone IDs for the same suffix is
 blocked while managed resources exist, as old allocation rows lack zone IDs.
@@ -582,9 +580,7 @@ records; encrypted previous configurations remain available for recovery.
 - Customer-owned virtual machines appear under My Services. Admin VM management
   and the existing VM management route remain available.
 
-DNS-only Minecraft records still resolve to the origin. These changes do not
-provide volumetric DDoS mitigation, delegated service access or migration to a
-single address per service.
+DNS-only Minecraft records still resolve to the origin unless a game ingress is configured. An optional AWS TCP NLB deployment is described below.
 
 #### Minecraft subdomain deletion
 Removing a custom Minecraft address deletes its Nimbus-marked Cloudflare CNAME
@@ -595,3 +591,6 @@ waits for managed aliases to be cleared before releasing its allocations.
 Shared node hostnames and unrelated or manually maintained DNS records are not
 deleted. Existing orphaned reservations are handled by the periodic cleanup
 sweep; records without a matching Nimbus reservation require manual review.
+
+### Minecraft service access and optional game edge
+New Minecraft services request one managed subdomain automatically after installation and allocation, given valid DNS settings. Admins can choose the label when assigning a service; legacy aliases remain until removed. Owners can grant/revoke existing customer access per service in the Users tab. Overview is implicit, and file/console/plugin/backup access can expose or modify server data. For optional AWS TCP ingress, see [AWS Minecraft edge deployment](docs/aws-minecraft-edge.md); it requires real AWS infrastructure and origin firewall isolation, not just a panel toggle.

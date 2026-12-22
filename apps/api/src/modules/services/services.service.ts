@@ -1,4 +1,5 @@
-import { MinecraftAliasesService } from "../domains/minecraft-aliases.service";
+import { SERVICE_PERMISSIONS, delegatedPermissions, type ServicePermission } from "./service-permissions";
+import { customMinecraftHostname, MinecraftAliasesService } from "../domains/minecraft-aliases.service";
 import { env } from "../../config/env";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout } from "../software/minecraft-runtime";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
@@ -147,37 +148,72 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   /** Customers see only their own services; staff sees all. */
-  async listFor(user: AuthUser, filter: Record<string, unknown> = {}) {
-    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { ownerId: new Types.ObjectId(user.id), ...filter };
+  async listFor(user: AuthUser, filter: Record<string, unknown> = {}, permission?: ServicePermission) {
+    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { $and: [filter, permission ? {$or:[{ownerId:new Types.ObjectId(user.id)},{type:"minecraft",subscriptionStatus:"active",deletionPending:{$ne:true},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}],delegates:{$elemMatch:{userId:new Types.ObjectId(user.id),permissions:permission}}}]} : {ownerId:new Types.ObjectId(user.id)}] };
     return this.services.find(query).populate("nodeId", "name location online").limit(200);
   }
 
   /** Public reads attach a fresh, sanitized status without modifying lifecycle records. */
-  private async runtimeViews(rows: ServiceDocument[]) {
+  private async runtimeViews(rows: ServiceDocument[], user?: AuthUser) {
     const nodeIds = rows.map(row => String((row.nodeId as unknown as { _id?: unknown })?._id ?? row.nodeId));
     const nodes = new Map(await Promise.all([...new Set(nodeIds)].map(async id =>
       [id, await this.nodes.get(id).catch(() => null)] as const)));
-    return rows.map((row, index) => ({
-      ...row.toObject(),
-      runtimeStatus: serviceRuntimeStatus(row, nodes.get(nodeIds[index]) ?? null),
-    }));
+    return rows.map((row, index) => {
+      const runtimeStatus = serviceRuntimeStatus(row, nodes.get(nodeIds[index]) ?? null);
+      if (user && !isStaffRole(user.role) && String(row.ownerId) !== user.id) {
+        return {_id:row._id,name:row.name,type:row.type,status:row.status,runtimeStatus,ramMb:row.ramMb,diskGb:row.diskGb,cpuPercent:row.cpuPercent,software:row.software,softwareVersion:row.softwareVersion,expiresAt:row.expiresAt,access:{delegated:true,permissions:delegatedPermissions(row,user.id)}};
+      }
+      return {...row.toObject(),runtimeStatus};
+    });
   }
 
-  async listLive(user: AuthUser) { return this.runtimeViews(await this.listFor(user)); }
+  async listLive(user: AuthUser) { return this.runtimeViews(await this.listFor(user, {}, "overview"), user); }
 
   async getLive(id: string, user: AuthUser) {
-    return (await this.runtimeViews([await this.get(id, user)]))[0];
+    return (await this.runtimeViews([await this.get(id, user, "overview")], user))[0];
   }
 
   /** Ownership-enforced read — the base for every per-service operation. */
-  async get(id: string, user: AuthUser): Promise<ServiceDocument> {
+  async get(id: string, user: AuthUser, permission?: ServicePermission | ServicePermission[]): Promise<ServiceDocument> {
     const service = await this.services.findById(id);
     if (!service) throw new NotFoundException("Service not found");
     const owner = (service.ownerId as Types.ObjectId).toString();
     if (!isStaffRole(user.role) && owner !== user.id) {
-      throw new ForbiddenException("You do not own this service");
+      const granted = delegatedPermissions(service,user.id);
+      if (!permission || !(Array.isArray(permission)?permission:[permission]).some(p=>granted.includes(p))) throw new ForbiddenException("You do not have permission for this service operation");
     }
     return service;
+  }
+
+  private async accessOwner(id:string, actor:AuthUser) {
+    const svc=await this.get(id,actor);
+    if(svc.type!=="minecraft" || String(svc.ownerId)!==actor.id || svc.deletionPending) throw new ForbiddenException("Only the Minecraft service owner can manage access");
+    return svc;
+  }
+  async listAccess(id:string,actor:AuthUser) {
+    const svc=await this.accessOwner(id,actor);
+    const grants=svc.delegates??[];
+    const users=await this.users.find({_id:{$in:grants.map(g=>g.userId)}}).select("email username").lean();
+    return grants.map(g=>({userId:String(g.userId),email:users.find(u=>String(u._id)===String(g.userId))?.email??"Unavailable",permissions:g.permissions}));
+  }
+  async grantAccess(id:string,actor:AuthUser,email:unknown,permissions:unknown) {
+    const svc=await this.accessOwner(id,actor);
+    if(typeof email!=="string" || email.length>254 || !Array.isArray(permissions) || permissions.some(p=>!SERVICE_PERMISSIONS.includes(p))) throw new BadRequestException("Invalid email or permissions");
+    const target=await this.users.findOne({email:email.trim().toLowerCase(),role:"customer",suspended:{$ne:true},deletedAt:null});
+    if(!target || String(target._id)===actor.id) throw new BadRequestException("Choose another active customer account");
+    const granted=[...new Set(["overview",...permissions])];
+    const remaining={$filter:{input:{$ifNull:["$delegates",[]]},as:"g",cond:{$ne:["$$g.userId",target._id]}}};
+    const updated=await this.services.db.collection("services").findOneAndUpdate({_id:svc._id,ownerId:svc.ownerId,deletionPending:{$ne:true},$expr:{$lt:[{$size:remaining},20]}},[{$set:{updatedAt:new Date(),delegates:{$concatArrays:[remaining,{$literal:[{userId:target._id,permissions:granted}]}]}}}],{returnDocument:"after"});
+    if(!updated) throw new BadRequestException("Access limit reached or service changed");
+    await this.audit.log({actorId:actor.id,action:"services.access.grant",targetId:id,detail:String(target._id),sensitive:true});
+    return this.listAccess(id,actor);
+  }
+  async revokeAccess(id:string,actor:AuthUser,userId:string) {
+    const svc=await this.accessOwner(id,actor);
+    if(!Types.ObjectId.isValid(userId)) throw new BadRequestException("Invalid user ID");
+    await this.services.updateOne({_id:svc._id,ownerId:svc.ownerId},{$pull:{delegates:{userId:new Types.ObjectId(userId)}}});
+    await this.audit.log({actorId:actor.id,action:"services.access.revoke",targetId:id,detail:userId,sensitive:true});
+    return this.listAccess(id,actor);
   }
 
   async create(dto: CreateServiceDto, actor: AuthUser, operation?: Service["installationOperation"]) {
@@ -213,9 +249,11 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (ram + dto.ramMb > node.ramTotalMb) throw new BadRequestException(`Insufficient RAM capacity on node: ${ram} MiB reserved + ${dto.ramMb} MiB requested exceeds ${node.ramTotalMb} MiB total. Only agent-verified absent failed installs release reservations.`);
     if (disk + dto.diskGb > node.diskTotalGb) throw new BadRequestException(`Insufficient disk capacity on node: ${disk} GiB reserved + ${dto.diskGb} GiB requested exceeds ${node.diskTotalGb} GiB total.`);
 
+    const subdomain = dto.type==="minecraft" && dto.subdomain ? customMinecraftHostname(dto.subdomain,"example.invalid").split(".")[0] : undefined;
     const service = await this.services.create({
       ...dto,
       type: dto.type,
+      delegates: [], subdomain, minecraftAddressPending: dto.type==="minecraft", minecraftAddressError: undefined, minecraftAddressCheckedAt: undefined,
       expiresAt: planEnd ?? (dto.expiresAt ? new Date(dto.expiresAt) : undefined),
       envVars: new Map(Object.entries(dto.envVars ?? {})),
       ownerId: new Types.ObjectId(dto.ownerId),
@@ -390,7 +428,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** The customer sees only their assigned endpoints and actual agent telemetry. */
   async telemetry(id: string, user: AuthUser) {
-    const service = await this.get(id, user);
+    const service = await this.get(id, user, "overview");
     const allocations = await this.services.db.collection("allocations").find({ serviceId: service._id, nodeId: service.nodeId }).toArray();
     let metrics: { running?: boolean; uptimeSeconds?: number; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
     if (service.containerId) {
@@ -399,12 +437,13 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
         metrics = await this.nodes.agentCall(node, `/services/${service._id}/metrics`, undefined, "GET", 12_000);
       } catch { /* Old or offline agent: never invent utilization data. */ }
     }
+    const alias=String(service.ownerId)!==user.id && !isStaffRole(user.role) && service.minecraftAliasId && Types.ObjectId.isValid(service.minecraftAliasId) && service.type==="minecraft" ? await this.services.db.collection("minecraft_aliases").findOne({_id:new Types.ObjectId(service.minecraftAliasId),serviceId:service._id,state:"active"}) : null;
     return {
       metrics,
       allocations: allocations.map(a => ({
         // Minecraft customers receive only the advertised DNS alias; the
         // origin address remains in the admin allocation record.
-        host: service.type === "minecraft" ? (a.hostname && !/^[0-9.]+$/.test(a.hostname) && !a.hostname.includes(":") ? a.hostname : null) : (a.hostname || a.ip),
+        host: service.type === "minecraft" ? (String(service.ownerId)!==user.id && !isStaffRole(user.role) && alias && String(alias.allocationId)===String(a._id)&&alias?.target===a.hostname&&alias?.port===a.port?alias.hostname:a.hostname && !/^[0-9.]+$/.test(a.hostname) && !a.hostname.includes(":") ? a.hostname : null) : (a.hostname || a.ip),
         ...(service.type === "minecraft" ? {} : { ip: a.ip }),
         port: a.port,
         protocol: a.protocol,
@@ -492,7 +531,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** Start / stop / restart / reinstall with state validation and real node confirmation. */
   async power(id: string, action: PowerAction, actor: AuthUser) {
-    const service = await this.get(id, actor);
+    const service = await this.get(id, actor, action==="reinstall"?"reinstall":"power");
     if (service.installationQueuedAt || service.replacementAllocationId) throw new BadRequestException("Service installation or allocation replacement is pending; administrator must retry the replacement");
     if (service.expiresAt && service.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException("Service allocation has expired");
@@ -557,6 +596,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const [service, customer] = await Promise.all([this.services.findById(id), this.users.findById(ownerId)]);
     if (!service) throw new NotFoundException("Service not found");
     if (!customer || customer.role !== "customer" || customer.suspended || customer.deletedAt) throw new BadRequestException("Choose an active customer account");
+    if(String(service.ownerId)!==ownerId) service.delegates=[];
     service.ownerId = new Types.ObjectId(ownerId);
     await service.save();
     await this.audit.log({ actorId: actor.id, action: "services.assignOwner", targetType: "service", targetId: id, detail: `Access assigned to user ${ownerId}`, sensitive: true });

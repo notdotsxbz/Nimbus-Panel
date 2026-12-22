@@ -27,19 +27,19 @@ export class BackupsService {
 
   async list(user: { id: string; role: string }, serviceId?: string) {
     if (serviceId) {
-      const service = await this.services.get(serviceId, user as never);
+      const service = await this.services.get(serviceId, user as never,"backups");
       return this.backups.find({ serviceId: service._id }).sort({ createdAt: -1 }).limit(100);
     }
     // Derive the allowed service IDs from the ownership-enforced service query.
     // Never return all customers' backup metadata to a customer.
-    const visibleServices = await this.services.listFor(user as never);
+    const visibleServices = await this.services.listFor(user as never,{},"backups");
     const allowedIds = visibleServices.map((service) => service._id);
     return this.backups.find({ serviceId: { $in: allowedIds } }).sort({ createdAt: -1 }).limit(100);
   }
 
-  async create(serviceId: string, user: { id: string; role: string }, trigger: string, destination = "local", background = false) {
+  async create(serviceId: string, user: { id: string; role: string }, trigger: string, destination = "local", background = false, internalPermission: "backups"|"software" = "backups") {
     if (destination !== "local" && destination !== "gdrive") throw new BadRequestException("Unsupported backup destination");
-    const service = await this.services.get(serviceId, user as never);
+    const service = await this.services.get(serviceId, user as never,internalPermission);
     const node = await this.nodes.get(service.nodeId.toString());
     const backup = await this.backups.create({
       serviceId: new Types.ObjectId(serviceId),
@@ -93,7 +93,7 @@ export class BackupsService {
     if (!Types.ObjectId.isValid(backupId)) throw new BadRequestException("Invalid backup ID");
     const backup = await this.backups.findById(backupId);
     if (!backup) throw new NotFoundException("Backup not found");
-    const service = await this.services.get(backup.serviceId.toString(), user as never);
+    const service = await this.services.get(backup.serviceId.toString(), user as never,"backups");
     if (backup.status !== "completed" || backup.destination !== "local") throw new BadRequestException("Only completed local backups are downloadable");
     return service;
   }
@@ -113,7 +113,7 @@ export class BackupsService {
     }
     if (destination !== "local" && destination !== "gdrive") throw new BadRequestException("Unsupported backup destination");
     // Validate the entire selection before performing any backup operation.
-    await Promise.all(serviceIds.map((id) => this.services.get(id, user as never)));
+    await Promise.all(serviceIds.map((id) => this.services.get(id, user as never,"backups")));
     const results: BackupDocument[] = [];
     for (const serviceId of serviceIds) {
       results.push(await this.create(serviceId, user, "manual", destination));
@@ -131,7 +131,7 @@ export class BackupsService {
     const backups = await this.backups.find({ _id: { $in: backupIds.map((id) => new Types.ObjectId(id)) } });
     if (backups.length !== backupIds.length) throw new NotFoundException("One or more backups were not found");
     for (const backup of backups) {
-      await this.services.get(backup.serviceId.toString(), user as never);
+      await this.services.get(backup.serviceId.toString(), user as never,"backups");
       if (backup.status !== "completed" || backup.destination !== "local") {
         throw new BadRequestException("All selected backups must be completed local backups");
       }
@@ -148,7 +148,7 @@ export class BackupsService {
     const backup = await this.backups.findById(backupId);
     if (!backup) throw new NotFoundException("Backup not found");
     if (backup.status !== "completed") throw new BadRequestException("Backup is not restorable");
-    const service = await this.services.get(backup.serviceId.toString(), user as never);
+    const service = await this.services.get(backup.serviceId.toString(), user as never,"backups");
     // Remote archives are not currently downloaded back to the agent. Never
     // silently restore a possibly unrelated local archive with the same ID.
     if (backup.destination !== "local") {

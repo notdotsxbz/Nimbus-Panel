@@ -6,6 +6,7 @@ import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
 import { parsePlayerList, parsePlayerData, playerName } from "./minecraft-players";
 import { optimizeProperties } from "./minecraft-optimization";
+import type { ServicePermission } from "../services/service-permissions";
 import { ServicesService } from "../services/services.service";
 
 /**
@@ -23,8 +24,8 @@ export class ConsoleFilesController {
     private readonly audit: AuditService,
   ) {}
 
-  private async agentTarget(id: string, user: AuthUser) {
-    const service = await this.services.get(id, user); // ownership enforced here
+  private async agentTarget(id: string, user: AuthUser, permission: ServicePermission | ServicePermission[]) {
+    const service = await this.services.get(id, user, permission); // ownership enforced here
     const node = await this.nodes.get((service.nodeId as { _id: unknown }).toString());
     return { service, node };
   }
@@ -37,7 +38,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Query("tail") tail = "300",
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,["logs","console"]);
     const safeTail = Math.min(Math.max(parseInt(tail, 10) || 300, 1), 2000);
     const out = await this.nodes.agentCall(node, `/logs/${service._id}?tail=${safeTail}`, undefined, "GET");
     return out;
@@ -52,7 +53,7 @@ export class ConsoleFilesController {
     if (typeof dto.command !== "string" || !dto.command.trim() || dto.command.length > 500 || /[\r\n\x00]/.test(dto.command)) {
       throw new BadRequestException("Command must be 1–500 characters");
     }
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,"console");
     const minecraft = service.type === "minecraft";
     const out = await this.nodes.agentCall(node, `/exec/${service._id}`, {
       command: dto.command,
@@ -76,7 +77,7 @@ export class ConsoleFilesController {
 
   @Get("services/:id/players")
   async players(@Param("id") id:string,@CurrentUser() user:AuthUser){
-    const {service,node}=await this.agentTarget(id,user);
+    const {service,node}=await this.agentTarget(id,user,"players");
     if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
     const text=await this.playerCommand(service,node,"list");
     try{return parsePlayerList(text);}catch{throw new BadRequestException("Player list is unavailable for this Minecraft software or server language");}
@@ -85,7 +86,7 @@ export class ConsoleFilesController {
   @Get("services/:id/players/:name")
   async player(@Param("id") id:string,@Param("name") name:string,@CurrentUser() user:AuthUser){
     if(!playerName.test(name))throw new BadRequestException("Invalid Minecraft player name");
-    const {service,node}=await this.agentTarget(id,user);
+    const {service,node}=await this.agentTarget(id,user,"players");
     if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
     let list;
     try{list=parsePlayerList(await this.playerCommand(service,node,"list"));}catch{throw new BadRequestException("Player list unavailable");}
@@ -97,7 +98,7 @@ export class ConsoleFilesController {
 
   @Post("services/:id/optimize")
   async optimize(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,["properties","files"]);
     if (service.type !== "minecraft" || !/^minecraft-(vanilla|paper|purpur|spigot|folia|fabric|quilt|forge|neoforge)$/.test(service.software ?? "")) throw new BadRequestException("Optimization supports managed Java Minecraft servers.");
     if (service.status !== "offline") throw new BadRequestException("Stop the server before optimizing.");
     const metrics = await this.nodes.agentCall(node, `/services/${service._id}/metrics`, undefined, "GET");
@@ -118,7 +119,7 @@ export class ConsoleFilesController {
 
 
   private async worldState(id: string, user: AuthUser) {
-    const {service,node}=await this.agentTarget(id,user);
+    const {service,node}=await this.agentTarget(id,user,"worlds");
     if(service.type!=="minecraft")throw new BadRequestException("Minecraft service required");
     const base="/files/"+service._id;
     const original=await this.nodes.agentCall(node,base+"/read?path=%2Fserver.properties",undefined,"GET");
@@ -166,7 +167,7 @@ export class ConsoleFilesController {
     const suffix=randomUUID();
     for(const name of targets){
       try{
-        const current=await this.services.get(id,user);
+        const current=await this.services.get(id,user,"worlds");
         const metrics=await this.nodes.agentCall(node,"/services/"+service._id+"/metrics",undefined,"GET");
         if(current.status!=="offline"||metrics?.running!==false)throw new Error("Server no longer confirmed stopped");
         const to="/"+name+".archive-"+suffix;
@@ -196,7 +197,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Query("path") path = "/",
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,"files");
     return this.nodes.agentCall(node, `/files/${service._id}/list?path=${encodeURIComponent(path)}`, undefined, "GET");
   }
 
@@ -206,13 +207,13 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Query("path") path: string,
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,path==="/server.properties"?["properties","files"]:"files");
     return this.nodes.agentCall(node, `/files/${service._id}/read?path=${encodeURIComponent(path)}`, undefined, "GET");
   }
 
   @Post("services/:id/files/upload")
   async upload(@Param("id") id: string, @CurrentUser() user: AuthUser, @Query("path") path: string, @Req() req: Request) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,path==="/server-icon.png"?["properties","files"]:"files");
     const limit = 100 * 1024 * 1024;
     const size = Number(req.headers["content-length"]);
     if (!path || path === "/" || req.headers["content-type"] !== "application/octet-stream" ||
@@ -228,7 +229,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Body() dto: { path?: string; content?: string },
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,dto.path==="/server.properties"?["properties","files"]:"files");
     const out = await this.nodes.agentCall(node, `/files/${service._id}/write?path=${encodeURIComponent(dto.path ?? "/")}`, { content: dto.content ?? "" });
     await this.audit.log({ actorId: user.id, action: "files.write", targetId: id, detail: dto.path });
     return out;
@@ -240,7 +241,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Body() dto: { path?: string },
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,"files");
     return this.nodes.agentCall(node, `/files/${service._id}/mkdir?path=${encodeURIComponent(dto.path ?? "/")}`, {});
   }
 
@@ -251,7 +252,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Body() dto: { path?: string },
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,"files");
     const out = await this.nodes.agentCall(node, `/files/${service._id}/delete?path=${encodeURIComponent(dto.path ?? "/")}`, {});
     await this.audit.log({ actorId: user.id, action: "files.delete", targetId: id, detail: dto.path, sensitive: true });
     return out;
@@ -263,7 +264,7 @@ export class ConsoleFilesController {
     @CurrentUser() user: AuthUser,
     @Body() dto: { path?: string; to?: string },
   ) {
-    const { service, node } = await this.agentTarget(id, user);
+    const { service, node } = await this.agentTarget(id,user,"files");
     return this.nodes.agentCall(node, `/files/${service._id}/rename?path=${encodeURIComponent(dto.path ?? "/")}`, { to: dto.to });
   }
 }

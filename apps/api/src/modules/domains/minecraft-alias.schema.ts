@@ -6,7 +6,8 @@ export class MinecraftAlias {
   @Prop({ type: Types.ObjectId, required: true, index: true }) ownerId!: Types.ObjectId;
   @Prop({ type: Types.ObjectId, required: true, index: true }) serviceId!: Types.ObjectId;
   @Prop({ type: Types.ObjectId, required: true, index: true }) allocationId!: Types.ObjectId;
-  @Prop({ required: true, enum: [0, 1] }) slot!: number;
+  @Prop({ required: true }) slot!: number;
+  @Prop({default: false}) singlePerService?: boolean;
   @Prop({ required: true, unique: true }) hostname!: string;
   @Prop({ required: true }) target!: string;
   @Prop({ required: true }) port!: number;
@@ -18,4 +19,5 @@ export class MinecraftAlias {
 }
 export type MinecraftAliasDocument = HydratedDocument<MinecraftAlias>;
 export const MinecraftAliasSchema = SchemaFactory.createForClass(MinecraftAlias);
-MinecraftAliasSchema.index({ ownerId: 1, slot: 1 }, { unique: true });
+MinecraftAliasSchema.index({ serviceId: 1, singlePerService: 1 }, { unique: true, partialFilterExpression: { singlePerService: true } });
+

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, ApiError, currentUser } from "@/lib/api";
 import { CopyField, GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
+import { ServiceAccess, SharedLogs } from "@/components/service-access";
 import { ConsoleV2 } from "@/components/console-v2";
 import { FileManager } from "@/components/file-manager";
 import { MinecraftAddresses } from "@/components/minecraft-addresses";
@@ -19,6 +20,7 @@ import { AdminServiceAllocations } from "@/components/allocation-controls";
 import { SoftwareManager } from "@/components/software-manager";
 
 interface ServiceDetail {
+  access?:{delegated:boolean;permissions:string[]};
   _id: string;
   name: string;
   type: string;
@@ -45,7 +47,7 @@ interface Telemetry {
 
 const address = (host: string, port: number) => `${host.includes(":") ? "[" + host + "]" : host}:${port}`;
 
-const TABS = ["Overview", "Console", "Files", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs", "Properties", "Software", "Backups", "Network", "Settings"] as const;
+const TABS = ["Overview", "Console", "Files", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs", "Properties", "Software", "Backups", "Network", "Settings", "Users"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function ServicePage() {
@@ -53,7 +55,12 @@ export default function ServicePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
   const [service, setService] = useState<ServiceDetail | null>(null);
-  const [tab, setTab] = useState<Tab>("Overview");
+  const [requestedTab, setTab] = useState<Tab>("Overview");
+  const shared=service?.access?.delegated===true;
+  const can=(permission:string)=>!shared||service?.access?.permissions.includes(permission)===true;
+  const tabPermissions:Partial<Record<Tab,string>>={Console:"console",Files:"files",Players:"players",Worlds:"worlds",Plugins:"plugins",Mods:"plugins",Logs:"logs",Properties:"properties",Software:"software",Backups:"backups",Network:"overview"};
+  const allowed=(t:Tab)=>t==="Users"?service?.type==="minecraft"&&!shared&&currentUser()?.role==="customer":!shared||t==="Overview"||!!tabPermissions[t]&&can(tabPermissions[t]!);
+  const tab=allowed(requestedTab)?requestedTab:"Overview";
   const [confirm, setConfirm] = useState<"reinstall" | null>(null);
   const [busy, setBusy] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -165,10 +172,10 @@ export default function ServicePage() {
           </p>
         </div>
         <div className="grid grid-cols-4 gap-2">
-          <button className="btn-primary !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("start")}>Start</button>
-          <button className="btn-ghost !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("stop")}>Stop</button>
-          <button className="btn-ghost !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("restart")}>Restart</button>
-          <button className="btn-danger !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => setConfirm("reinstall")}>Reinstall</button>
+          <button className="btn-primary !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("start")}>Start</button>
+          <button className="btn-ghost !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("stop")}>Stop</button>
+          <button className="btn-ghost !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("restart")}>Restart</button>
+          <button className="btn-danger !px-3" disabled={!can("reinstall") || busy || liveStatus === "node-offline"} onClick={() => setConfirm("reinstall")}>Reinstall</button>
         </div>
       </header>
 
@@ -176,7 +183,7 @@ export default function ServicePage() {
       {["unverified","running-unverified","ip-mismatch","unhealthy","paused"].includes(liveStatus) && <p role="status" className="text-sm text-amber-300">Server availability is not verified. Check the node and server health before attempting to join.</p>}
       {/* Tabs */}
       <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
-        {TABS.filter((t) => (!["Properties", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs"].includes(t) || service.type === "minecraft") && !(t === "Settings" && service.type === "minecraft")).map((t) => (
+        {TABS.filter((t) => allowed(t) && (!["Properties", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs"].includes(t) || service.type === "minecraft") && !(t === "Settings" && service.type === "minecraft")).map((t) => (
           <button
             key={t}
             role="tab"
@@ -201,7 +208,7 @@ export default function ServicePage() {
           </div>
           {connection?.host ? <>
             <div className="mt-3">
-              <MinecraftAddresses serviceId={service._id} defaultAddress={address(connection.host, connection.port)} />
+              {shared ? <CopyField label="Server address" value={address(connection.host,connection.port)}/> : <MinecraftAddresses serviceId={service._id} defaultAddress={address(connection.host, connection.port)} />}
             </div>
             <p className="mt-3 text-sm text-muted">{metrics?.running === false ? "Start the server before joining." : mappingVerified ? "Enter this address in Minecraft Java Multiplayer. The port mapping is confirmed; DNS and firewall reachability still need to be checked." : "The address is assigned, but the node has not confirmed the port mapping. Players may not be able to connect yet."}</p>
           </> : <p className="mt-3 text-sm text-muted">{!telemetry ? "Waiting for connection details from the panel." : connection ? "Ask your administrator to configure a public DNS hostname in Admin → Allocations." : "No public TCP allocation is assigned. Contact your administrator to configure a game port."}</p>}
@@ -209,7 +216,7 @@ export default function ServicePage() {
       )}
       {tab === "Overview" && isAdmin && service.replacementAllocationId && !service.installationQueuedAt && <GlassCard className="space-y-2 p-4"><p className="text-sm text-amber-300">Allocation replacement did not finish. Retry the requested port, or choose a different free port below.</p><button className="btn-ghost text-xs" disabled={busy} onClick={async () => { setBusy(true); try { await api.post(`/services/${service._id}/replace-allocation`, { allocationId: service.replacementAllocationId }); show("Replacement queued", "info"); await load(); } catch (e) { show(e instanceof Error ? e.message : "Retry failed", "err"); } finally { setBusy(false); } }}>Retry allocation replacement</button></GlassCard>}
       {tab === "Overview" && isAdmin && <AdminServiceAllocations serviceId={service._id} nodeId={typeof service.nodeId === "string" ? service.nodeId : service.nodeId?._id ?? ""} minecraft={service.type === "minecraft"} />}
-      {tab === "Overview" && service.type === "minecraft" && <MinecraftOptimize serviceId={service._id} stopped={metrics?.running === false && service.status === "offline"} />}
+      {tab === "Overview" && service.type === "minecraft" && (can("properties")||can("files")) && <MinecraftOptimize serviceId={service._id} stopped={metrics?.running === false && service.status === "offline"} />}
       {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
       {tab === "Overview" && (
         <div className="grid gap-4 md:grid-cols-2">
@@ -263,7 +270,7 @@ export default function ServicePage() {
       {tab === "Players" && service.type === "minecraft" && <MinecraftPlayers serviceId={service._id} />}
       {tab === "Worlds" && service.type === "minecraft" && <MinecraftWorlds serviceId={service._id} stopped={service.status === "offline"} browse={(path)=>{setMcFile(path);setTab("Files");}} />}
       {tab === "Mods" && service.type === "minecraft" && <div className="space-y-3"><PluginBrowser mode="mods" serviceId={service._id} software={service.software} game={service.softwareVersion}/><button className="btn-ghost" onClick={()=>{setMcFile("/mods");setTab("Files");}}>Manage installed mods</button></div>}
-      {tab === "Logs" && service.type === "minecraft" && <FileManager key="logs" serviceId={service._id} initialPath="/logs" />}
+      {tab === "Logs" && service.type === "minecraft" && (shared ? <SharedLogs serviceId={service._id}/> : <FileManager key="logs" serviceId={service._id} initialPath="/logs" />)}
 
       {tab === "Properties" && service.type === "minecraft" && <div className="space-y-4">
         <MinecraftProperties serviceId={service._id} />
@@ -413,6 +420,7 @@ export default function ServicePage() {
         </GlassCard>
       )}
 
+      {tab === "Users" && <ServiceAccess serviceId={service._id}/>}
       {tab === "Settings" && (
         <GlassCard className="p-6 text-sm text-muted">
           Service-level settings (startup command, environment variables, recovery policy) are

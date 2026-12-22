@@ -593,12 +593,12 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
   async listServiceOperations(serviceId: string, actor: AuthUser) {
-    await this.services.get(serviceId, actor);
+    await this.services.get(serviceId, actor,"software");
     return this.operations.find({ serviceId }).sort({ createdAt: -1 }).limit(50).lean();
   }
 
   async changeServiceSoftware(serviceId: string, softwareId: string, versionId: string, actor: AuthUser) {
-    const service = await this.services.get(serviceId, actor);
+    const service = await this.services.get(serviceId, actor,"software");
     if (["vps", "vds"].includes(service.type.toLowerCase())) throw new BadRequestException("VPS/VDS operating systems can only be changed by an authorized administrator through the OS management workflow");
     if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" || service.status === "suspended") throw new BadRequestException("This service is not active");
     if (["installing", "updating", "starting", "stopping", "restarting"].includes(service.status)) throw new BadRequestException("Wait for the current service operation to finish first");
@@ -637,7 +637,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       requestedSoftware: software.identifier, requestedVersion: version.version, status: "backing-up", progress: 5, startedAt: new Date(),
     });
     try {
-      const backup = await this.backups.create(serviceId, actor, "pre-update", "local");
+      const backup = await this.backups.create(serviceId, actor, "pre-update", "local", false, "software");
       if (backup.status !== "completed") throw new BadRequestException("Pre-update backup failed; the existing service was not changed");
       operation.backupId = backup._id.toString();
       const stateLock = await service.$model("Service").updateOne({ _id:service._id, status:beforeStatus, deletionPending:{$ne:true} }, { $set: { status: "updating", containerAbsentVerified: false } });
@@ -711,7 +711,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const software = await this.getSoftware(softwareId);
     if (!software.enabled || !software.serviceTypes.includes("minecraft")) throw new BadRequestException("Minecraft software unavailable");
     if (serviceId) {
-      const service = await this.services.get(serviceId, actor);
+      const service = await this.services.get(serviceId, actor,"software");
       if (service.type !== "minecraft" || !customerSoftwareAvailable(software, service.type)) throw new BadRequestException("This Minecraft software is not available for your service");
     }
     const kind = officialMinecraftKind(software);
@@ -729,7 +729,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
 
   private readonly officialGameCache = new Map<string,{expires:number;versions:string[]}>();
   async officialGameVersions(serviceId:string, softwareId:string, actor:AuthUser) {
-    const service=await this.services.get(serviceId,actor);
+    const service=await this.services.get(serviceId,actor,"software");
     const software=await this.getSoftware(softwareId);
     const kind=officialMinecraftKind(software);
     if(service.type!=="minecraft"||!kind||!customerSoftwareAvailable(software,service.type))throw new BadRequestException("Official Minecraft adapter unavailable");
@@ -745,7 +745,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   }
 
   async customerOptions(serviceId: string, actor: AuthUser) {
-    const service = await this.services.get(serviceId, actor);
+    const service = await this.services.get(serviceId, actor,"software");
     if (["vps", "vds"].includes(service.type.toLowerCase())) return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, options: [] };
     const options = (await this.catalog.find({ enabled: true, serviceTypes: service.type, ...(service.type !== "minecraft" ? { customerAvailable: true } : {}) }).lean()).filter(software => customerSoftwareAvailable(software, service.type));
     const [latestSuccess, output] = await Promise.all([
@@ -1148,3 +1148,4 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     throw new BadRequestException("This software uses manual version management; no automatic source is configured");
   }
 }
+
