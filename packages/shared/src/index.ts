@@ -101,6 +101,9 @@ export interface NodeHeartbeat {
   architecture?: string;
   publicIpv4?: string;
   publicIpSource?: "aws-imdsv2" | "https-egress";
+  /** Complete inventory of exact service containers; absent means Docker unavailable. */
+  serviceRuntime?: Record<string, string>;
+  serviceRuntimeComplete?: boolean;
   at: string;
 }
 

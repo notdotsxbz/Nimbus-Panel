@@ -75,6 +75,32 @@ function installationFailure(error: unknown): string {
   return error instanceof BadRequestException ? error.message : "Installation failed; inspect the node container state";
 }
 
+/** A runtime observation is independent of the persisted lifecycle state.
+ * Never turn an unreachable node or an old agent into a green status. */
+export function serviceRuntimeStatus(service: { _id: unknown; status: string; type: string }, node: {
+  status?: string; online?: boolean; lastHeartbeatAt?: Date; ip?: string;
+  lastHeartbeat?: { serviceRuntime?: Record<string, string>; serviceRuntimeComplete?: boolean; publicIpv4?: string; publicIpSource?: string };
+} | null, now = Date.now()): string {
+  if (!["online", "offline"].includes(service.status)) return service.status;
+  if (!node || node.status === "retired" || node.online !== true || !node.lastHeartbeatAt ||
+      !Number.isFinite(new Date(node.lastHeartbeatAt).getTime()) ||
+      now - new Date(node.lastHeartbeatAt).getTime() > 60_000) return "node-offline";
+  if (node.lastHeartbeat?.serviceRuntimeComplete !== true) return "unverified";
+  // MongoDB/Mongoose can omit an empty object. The explicit completion flag
+  // differentiates an empty successful inventory from an unavailable engine.
+  const inventory = node.lastHeartbeat.serviceRuntime ?? {};
+  if (typeof inventory !== "object" || Array.isArray(inventory)) return "unverified";
+  const id = String(service._id);
+  const state = Object.prototype.hasOwnProperty.call(inventory, id) ? inventory[id] : "stopped";
+  if (state === "stopped") return "offline";
+  if (state === "starting" || state === "unhealthy" || state === "paused") return state;
+  if (state !== "healthy" && state !== "running") return "unverified";
+  if (service.type !== "minecraft") return "running";
+  if (!node.lastHeartbeat?.publicIpv4 || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat.publicIpSource ?? "")) return "unverified";
+  if (node.lastHeartbeat.publicIpv4 !== node.ip) return "ip-mismatch";
+  return state === "healthy" ? "healthy" : "running-unverified";
+}
+
 @Injectable()
 export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private expiryTimer?: ReturnType<typeof setInterval>;
@@ -121,6 +147,23 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async listFor(user: AuthUser, filter: Record<string, unknown> = {}) {
     const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { ownerId: new Types.ObjectId(user.id), ...filter };
     return this.services.find(query).populate("nodeId", "name location online").limit(200);
+  }
+
+  /** Public reads attach a fresh, sanitized status without modifying lifecycle records. */
+  private async runtimeViews(rows: ServiceDocument[]) {
+    const nodeIds = rows.map(row => String((row.nodeId as unknown as { _id?: unknown })?._id ?? row.nodeId));
+    const nodes = new Map(await Promise.all([...new Set(nodeIds)].map(async id =>
+      [id, await this.nodes.get(id).catch(() => null)] as const)));
+    return rows.map((row, index) => ({
+      ...row.toObject(),
+      runtimeStatus: serviceRuntimeStatus(row, nodes.get(nodeIds[index]) ?? null),
+    }));
+  }
+
+  async listLive(user: AuthUser) { return this.runtimeViews(await this.listFor(user)); }
+
+  async getLive(id: string, user: AuthUser) {
+    return (await this.runtimeViews([await this.get(id, user)]))[0];
   }
 
   /** Ownership-enforced read — the base for every per-service operation. */
@@ -397,10 +440,14 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (service.status === "suspended" && isStaffRole(actor.role) === false) {
       throw new ForbiddenException("Service is suspended");
     }
-    if (!canTransition(service.status, action)) {
-      throw new BadRequestException(`Cannot ${action} a service that is ${service.status}`);
-    }
     const node = await this.nodes.get((service.nodeId as Types.ObjectId).toString());
+    const observed = serviceRuntimeStatus(service, node);
+    const transitionStatus = ["online", "offline"].includes(service.status)
+      ? observed === "offline" ? "offline" : ["healthy","running","running-unverified","unhealthy"].includes(observed) ? "online" : service.status
+      : service.status;
+    if (!canTransition(transitionStatus, action)) {
+      throw new BadRequestException(`Cannot ${action} a service that is ${transitionStatus}`);
+    }
     const before = service.status;
     if (action === "reinstall" && service.type === "minecraft") {
       if (!isMinecraftImage(service.dockerImage)) throw new BadRequestException("Data-preserving reinstall requires a supported Minecraft image");
@@ -678,12 +725,13 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async stats() {
     const [total, active, expired, suspended, byStatus] = await Promise.all([
       this.services.countDocuments(),
-      this.services.countDocuments({ status: "online" }),
+      this.services.find({ status: { $in: ["online", "offline"] } }).select("_id nodeId type status"),
       this.services.countDocuments({ subscriptionStatus: "expired" }),
       this.services.countDocuments({ status: "suspended" }),
       this.services.aggregate([{ $group: { _id: "$type", count: { $sum: 1 } } }]),
     ]);
-    return { total, active, expired, suspended, byType: byStatus };
+    const runtime = await this.runtimeViews(active);
+    return { total, active: runtime.filter(row => ["healthy", "running"].includes(row.runtimeStatus)).length, expired, suspended, byType: byStatus };
   }
 
   private allocatedRam(nodeId: string, excludeId?: string) {

@@ -155,7 +155,9 @@ body {
 }
 
 /* Status states — subtle, never neon */
-.status-online { background: var(--nb-status-online); box-shadow: 0 0 8px color-mix(in srgb, var(--nb-status-online) 50%, transparent); }
+.status-healthy, .status-running, .status-online { background: var(--nb-status-online); box-shadow: 0 0 8px color-mix(in srgb, var(--nb-status-online) 50%, transparent); }
+.status-node-offline, .status-unhealthy { background: var(--nb-status-error); }
+.status-unverified, .status-ip-mismatch, .status-paused, .status-running-unverified { background: var(--nb-status-pending); }
 .status-offline { background: var(--nb-border-strong); }
 .status-starting,
 .status-restarting,

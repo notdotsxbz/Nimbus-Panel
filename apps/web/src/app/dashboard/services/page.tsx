@@ -10,6 +10,7 @@ interface ServiceRow {
   name: string;
   type: string;
   status: string;
+  runtimeStatus?: string;
 }
 
 export default function MyServices() {
@@ -26,7 +27,16 @@ export default function MyServices() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      if (!document.hidden) await load();
+      if (alive) timer = setTimeout(refresh, 10000);
+    };
+    void refresh();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [load]);
 
   return (
     <div className="space-y-6">
@@ -48,14 +58,14 @@ export default function MyServices() {
           {services.map((s) => (
             <Link key={s._id} href={`/dashboard/services/${s._id}`} aria-label={`Manage ${s.name}`} className="glass flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
               <div className="flex items-center gap-4">
-                <span className={`status-dot status-${s.status}`} aria-hidden />
+                <span className={`status-dot status-${s.runtimeStatus ?? (s.status === "online" ? "unverified" : s.status)}`} aria-hidden />
                 <div>
                   <p className="font-medium">{s.name}</p>
                   <p className="text-xs uppercase tracking-wider text-muted">{s.type}</p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-3">
-                <StatusBadge status={s.status} />
+                <StatusBadge status={s.runtimeStatus ?? (s.status === "online" ? "unverified" : s.status)} />
                 <span className="btn-primary shrink-0 !px-4 !py-2 text-sm">Manage <span aria-hidden>→</span></span>
               </div>
             </Link>

@@ -144,3 +144,14 @@ test("backup download requests ticket with bearer authorization and submits only
  assert.ok(submitted);
  assert.ok(!form.action.includes("example-session"));
 });
+
+test("node-offline runtime status overrides cached online in customer list and detail",()=>{
+ const service={...row,runtimeStatus:"node-offline",ramMb:1024,diskGb:10,cpuPercent:100};
+ const list=renderPage("page.tsx",[[service],null]);
+ assert.match(list,/node-offline/);
+ assert.doesNotMatch(list,/status-online/);
+ const detail=renderPage("[id]/page.tsx",[null,null,service,"Overview"]);
+ assert.match(detail,/The compute node is offline/);
+ assert.match(detail,/node-offline/);
+ assert.doesNotMatch(detail,/Port mapping verified/);
+});

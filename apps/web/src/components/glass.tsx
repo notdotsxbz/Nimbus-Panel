@@ -39,8 +39,16 @@ export function Stat({
   );
 }
 
-const STATUS_LABELS: Record<ServiceStatus, string> = {
+const STATUS_LABELS: Record<string, string> = {
   online: "Online",
+  healthy: "Healthy on node",
+  running: "Running",
+  "node-offline": "Node offline",
+  unverified: "Status unverified",
+  unhealthy: "Unhealthy",
+  paused: "Paused",
+  "running-unverified": "Running · health unverified",
+  "ip-mismatch": "Public IP mismatch",
   offline: "Offline",
   starting: "Starting",
   stopping: "Stopping",

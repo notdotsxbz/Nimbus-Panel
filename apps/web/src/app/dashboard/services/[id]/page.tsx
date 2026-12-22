@@ -18,6 +18,7 @@ interface ServiceDetail {
   name: string;
   type: string;
   status: string;
+  runtimeStatus?: string;
   ramMb: number;
   diskGb: number;
   cpuPercent: number;
@@ -121,7 +122,8 @@ export default function ServicePage() {
     </GlassCard>;
   }
 
-  const metrics = telemetry?.metrics;
+  const liveStatus = loadError ? "unverified" : service.runtimeStatus ?? (service.status === "online" ? "unverified" : service.status);
+  const metrics = liveStatus === "node-offline" || loadError ? null : telemetry?.metrics;
   const connections = (telemetry?.allocations ?? []).map(a => ({
     ...a,
     // Also suppress literal origin addresses from older API versions.
@@ -131,8 +133,8 @@ export default function ServicePage() {
     ?? connections.find(a => a.protocol === "tcp" && a.host)
     ?? connections.find(a => a.protocol === "tcp" && a.published)
     ?? connections.find(a => a.protocol === "tcp");
-  const mappingVerified = connection?.published && metrics?.running !== false;
-  const connectionStatus = !telemetry ? "Checking allocation…" : !connection ? "No TCP allocation"
+  const mappingVerified = connection?.published && metrics?.running === true && liveStatus !== "node-offline";
+  const connectionStatus = liveStatus === "node-offline" ? "Compute node offline" : !telemetry ? "Checking allocation…" : !connection ? "No TCP allocation"
     : !connection.host ? "Hostname not configured" : metrics?.running === false ? "Server stopped"
     : mappingVerified ? "Port mapping verified" : "Assigned · not verified";
   const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
@@ -146,20 +148,22 @@ export default function ServicePage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-semibold">{service.name}</h1>
-            <StatusBadge status={service.status} />
+            <StatusBadge status={liveStatus} />
           </div>
           <p className="mt-1 text-sm text-muted">
             {service.type} · {typeof service.nodeId === "object" ? service.nodeId?.name : ""}
           </p>
         </div>
         <div className="grid grid-cols-4 gap-2">
-          <button className="btn-primary !px-3" disabled={busy} onClick={() => void power("start")}>Start</button>
-          <button className="btn-ghost !px-3" disabled={busy} onClick={() => void power("stop")}>Stop</button>
-          <button className="btn-ghost !px-3" disabled={busy} onClick={() => void power("restart")}>Restart</button>
-          <button className="btn-danger !px-3" disabled={busy} onClick={() => setConfirm("reinstall")}>Reinstall</button>
+          <button className="btn-primary !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("start")}>Start</button>
+          <button className="btn-ghost !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("stop")}>Stop</button>
+          <button className="btn-ghost !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("restart")}>Restart</button>
+          <button className="btn-danger !px-3" disabled={busy || liveStatus === "node-offline"} onClick={() => setConfirm("reinstall")}>Reinstall</button>
         </div>
       </header>
 
+      {liveStatus === "node-offline" && <p role="alert" className="text-sm text-red-300">The compute node is offline or its heartbeat is stale. The server cannot be verified until the node reconnects.</p>}
+      {["unverified","running-unverified","ip-mismatch","unhealthy","paused"].includes(liveStatus) && <p role="status" className="text-sm text-amber-300">Server availability is not verified. Check the node and server health before attempting to join.</p>}
       {/* Tabs */}
       <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
         {TABS.filter((t) => !["Properties", "Minecraft", "Plugins", "Logs"].includes(t) || service.type === "minecraft").map((t) => (
@@ -225,7 +229,7 @@ export default function ServicePage() {
         <ConsoleV2
           serviceId={service._id}
           type={service.type}
-          status={service.status}
+          status={liveStatus}
           fullscreen={fullscreen}
           onToggleFullscreen={() => setFullscreen((f) => !f)}
           initialCommand={mcCommand}
@@ -392,7 +396,7 @@ export default function ServicePage() {
           {service.type === "minecraft" ? "Reinstall recreates the Minecraft container using the selected software and version, keeping existing worlds, files, plan and port allocation. Download a backup first." : "Reinstalling wipes service data. Download a backup first — existing data cannot be recovered afterwards."}
         </p>
         <div className="mt-5 flex gap-2">
-          <button className="btn-danger flex-1" disabled={busy} onClick={() => void power("reinstall")}>
+          <button className="btn-danger flex-1" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("reinstall")}>
             Reinstall now
           </button>
           <button className="btn-ghost flex-1" onClick={() => setConfirm(null)}>Cancel</button>

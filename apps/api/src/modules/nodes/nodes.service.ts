@@ -340,6 +340,8 @@ export class NodesService {
       architecture?: string;
       publicIpv4?: string;
       publicIpSource?: "aws-imdsv2" | "https-egress";
+      serviceRuntime?: Record<string, string>;
+      serviceRuntimeComplete?: boolean;
     },
   ) {
     if (!hb || typeof hb !== "object") throw new BadRequestException("Heartbeat payload is required");
