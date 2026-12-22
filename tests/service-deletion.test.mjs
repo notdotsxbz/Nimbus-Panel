@@ -312,3 +312,80 @@ test("live service list and detail preserve stored status and expose node-offlin
  assert.equal(detail.runtimeStatus,"node-offline");
  assert.equal(row.status,"online");
 });
+
+test("Minecraft custom address names are constrained to the managed suffix",()=>{
+ const {customMinecraftHostname}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ assert.equal(customMinecraftHostname("OakMC","play.cyou"),"oakmc.play.cyou");
+ for(const name of ["other.example","evil/host","x:4001","-bad","bad-","www","panel","a".repeat(64)]){
+  assert.throws(()=>customMinecraftHostname(name,"play.cyou"));
+ }
+});
+
+test("atomic slot reservations cap simultaneous custom addresses at two per account",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const rows=[];
+ const model={createIndexes:async()=>{},create:async data=>{
+  if(rows.some(r=>r.hostname===data.hostname||String(r.ownerId)===String(data.ownerId)&&r.slot===data.slot)) throw Object.assign(Error("duplicate"),{code:11000});
+  rows.push(data);return data;
+ },exists:async query=>rows.some(r=>r.hostname===query.hostname)};
+ const svc=new MinecraftAliasesService(model,{});
+ const ownerId=new Types.ObjectId();
+ const results=await Promise.allSettled(["a","b","c","d"].map(name=>svc.reserve({ownerId,hostname:name+".play.cyou"})));
+ assert.equal(results.filter(x=>x.status==="fulfilled").length,2);
+ assert.equal(rows.length,2);
+ assert.equal((await svc.reserve({ownerId:new Types.ObjectId(),hostname:"e.play.cyou"})).slot,0);
+ await assert.rejects(svc.reserve({ownerId:new Types.ObjectId(),hostname:"a.play.cyou"}),/already allocated/);
+});
+
+test("Minecraft alias removal deletes only CNAME and SRV records carrying its own marker",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const row={_id:new Types.ObjectId(),hostname:"oakmc.play.cyou",zoneId:"zone",serviceId:new Types.ObjectId()};
+ const calls=[];
+ const svc=new MinecraftAliasesService({db:{collection:()=>({updateOne:async()=>{}})},deleteOne:async()=>calls.push("release")},{minecraftDnsCredentials:async()=>({zoneId:"zone",domain:"play.cyou",token:"secret"})});
+ svc.records=async (_cfg,name)=>[
+  {id:"owned-"+name,type:name.startsWith("_")?"SRV":"CNAME",comment:"nimbus-minecraft:"+row._id},
+  {id:"unrelated",type:"CNAME",comment:"different"},
+ ];
+ svc.cf=async (_cfg,path,method)=>calls.push(method+":"+path);
+ await svc.cleanup(row);
+ assert.deepEqual(calls,["DELETE:/owned-oakmc.play.cyou","DELETE:/owned-_minecraft._tcp.oakmc.play.cyou","release"]);
+});
+
+test("Minecraft alias endpoint refuses unowned service before DNS access",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const ownerId=new Types.ObjectId(),serviceId=new Types.ObjectId();
+ const svc=new MinecraftAliasesService({db:{collection:()=>({findOne:async filter=>{
+  assert.equal(String(filter.ownerId),String(ownerId));assert.equal(String(filter._id),String(serviceId));assert.equal(filter.type,"minecraft");return null;
+ }})}},{minecraftDnsCredentials:async()=>assert.fail("must not read credentials")});
+ await assert.rejects(svc.create(String(serviceId),String(ownerId),"oakmc"),/Minecraft service not found/);
+});
+
+test("custom Minecraft alias creates DNS-only CNAME and SRV for the leased port",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const ownerId=new Types.ObjectId(),serviceId=new Types.ObjectId(),nodeId=new Types.ObjectId(),allocationId=new Types.ObjectId(),aliasId=new Types.ObjectId();
+ const sent=[];
+ const service={_id:serviceId,ownerId,nodeId,subscriptionStatus:"active"};
+ const model={updateOne:async()=>({modifiedCount:1}),db:{collection:name=>name==="nodes"?{findOne:async()=>({ip:"192.0.2.10"})}:{updateOne:async()=>({modifiedCount:1})}}};
+ const svc=new MinecraftAliasesService(model,{minecraftDnsCredentials:async()=>({domain:"play.cyou",zoneId:"zone",token:"secret"})});
+ svc.ownedService=async()=>service;
+ svc.allocation=async()=>({_id:allocationId,hostname:"play.example.org",port:4001});
+ svc.resolveTarget=async()=>["192.0.2.10"];
+ svc.reserve=async data=>({...data,_id:aliasId});
+ svc.records=async()=>[];
+ svc.cf=async(_config,path,method,body)=>{assert.equal(method,"POST");sent.push(body);return {...body,id:"record"}};
+ svc.list=async()=>({ok:true});
+ assert.deepEqual(await svc.create(String(serviceId),String(ownerId),"okmc"),{ok:true});
+ assert.deepEqual(sent,[{type:"CNAME",name:"okmc.play.cyou",content:"play.example.org",proxied:false,ttl:60,comment:"nimbus-minecraft:"+aliasId},
+ {type:"SRV",name:"_minecraft._tcp.okmc.play.cyou",data:{priority:0,weight:0,port:4001,target:"play.example.org"},ttl:60,comment:"nimbus-minecraft:"+aliasId}]);
+ svc.resolveTarget=async()=>["192.0.2.99"];
+ await assert.rejects(svc.create(String(serviceId),String(ownerId),"bad"),/does not resolve/);
+});
+
+test("a port with an uncleared custom alias is skipped by automatic Minecraft allocation",async()=>{
+ const blocked=new Types.ObjectId(),free=new Types.ObjectId(),id=new Types.ObjectId(),nodeId=new Types.ObjectId();
+ const updates=[];
+ const pool={findOne:async()=>null,find:()=>({sort:()=>({limit:()=>({toArray:async()=>[{_id:blocked,port:4001},{_id:free,port:4002}]})})}),updateOne:async(filter)=>{updates.push(String(filter._id));return {modifiedCount:1}}};
+ const svc=new ServicesService({db:{collection:name=>name==="minecraft_aliases"?{findOne:async filter=>String(filter.allocationId)===String(blocked)?{}:null}:pool}},{},{},{});
+ assert.equal(await svc.minecraftAllocation({_id:id,nodeId,type:"minecraft",dockerImage:"itzg/minecraft-server:java21"}),4002);
+ assert.deepEqual(updates,[String(free)]);
+});

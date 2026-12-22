@@ -52,6 +52,15 @@ export class IntegrationsController {
     return this.integrations.disconnectCloudflare(user.id);
   }
 
+  @Get("minecraft-dns")
+  minecraftDnsStatus() { return this.integrations.minecraftDnsStatus(); }
+
+  @Post("minecraft-dns")
+  @Roles("owner")
+  saveMinecraftDns(@Body() dto: { domain: string; zoneId: string; apiToken: string }, @CurrentUser() user: AuthUser) {
+    return this.integrations.saveMinecraftDns(dto, user.id);
+  }
+
   @Get("google-drive")
   googleDriveStatus() {
     return this.integrations.googleDriveStatus();

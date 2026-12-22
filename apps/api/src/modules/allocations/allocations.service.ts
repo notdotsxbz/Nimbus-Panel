@@ -87,6 +87,7 @@ export class AllocationsService {
 
   async release(id: string, actorId: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid allocation ID");
+    if (await this.allocations.db.collection("minecraft_aliases").findOne({ allocationId: new Types.ObjectId(id) })) throw new ConflictException("Custom DNS cleanup is pending for this allocation");
     const allocation = await this.allocations.findOneAndDelete({ _id: id, serviceId: null });
     if (!allocation) throw new BadRequestException("Unknown allocation or allocation is in use");
     await this.audit.log({ actorId, action: "allocations.release", targetId: id, sensitive: true });

@@ -7,6 +7,7 @@ import { api, ApiError, currentUser } from "@/lib/api";
 import { CopyField, GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 import { ConsoleV2 } from "@/components/console-v2";
 import { FileManager } from "@/components/file-manager";
+import { MinecraftAddresses } from "@/components/minecraft-addresses";
 import { MinecraftProperties } from "@/components/minecraft-properties";
 import { PluginBrowser } from "@/components/plugin-browser";
 import { ServiceBackupDownload } from "@/components/service-backup-download";
@@ -191,7 +192,7 @@ export default function ServicePage() {
           </div>
           {connection?.host ? <>
             <div className="mt-3">
-              <CopyField label="Server address" value={address(connection.host, connection.port)} />
+              <MinecraftAddresses serviceId={service._id} defaultAddress={address(connection.host, connection.port)} />
             </div>
             <p className="mt-3 text-sm text-muted">{metrics?.running === false ? "Start the server before joining." : mappingVerified ? "Enter this address in Minecraft Java Multiplayer. The port mapping is confirmed; DNS and firewall reachability still need to be checked." : "The address is assigned, but the node has not confirmed the port mapping. Players may not be able to connect yet."}</p>
           </> : <p className="mt-3 text-sm text-muted">{!telemetry ? "Waiting for connection details from the panel." : connection ? "Ask your administrator to configure a public DNS hostname in Admin → Allocations." : "No public TCP allocation is assigned. Contact your administrator to configure a game port."}</p>}

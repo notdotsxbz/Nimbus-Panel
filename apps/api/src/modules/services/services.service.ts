@@ -323,6 +323,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (assigned) return Number(assigned.port);
     const candidates = await pool.find({ nodeId: service.nodeId, protocol: "tcp", serviceId: null, reserved: { $ne: true }, port: { $gte: 1024, $lte: 65535 } }).sort({ port: 1 }).limit(200).toArray();
     for (const candidate of candidates) {
+      // An old DNS alias can still direct players to this port until cleanup.
+      // Keep the allocation out of the available pool until its alias record is removed.
+      if (await this.services.db.collection("minecraft_aliases").findOne({ allocationId: candidate._id })) continue;
       const result = await pool.updateOne({ _id: candidate._id, serviceId: null, reserved: { $ne: true } }, { $set: { serviceId: service._id } });
       if (result.modifiedCount === 1) return Number(candidate.port);
     }

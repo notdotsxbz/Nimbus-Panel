@@ -227,6 +227,55 @@ export class IntegrationsService implements OnModuleInit {
     return JSON.parse(this.decrypt(saved.encryptedValue)) as { token: string; zoneId: string };
   }
 
+  /** Separate managed Minecraft DNS zone; existing website DNS credentials are untouched. */
+  async minecraftDnsCredentials(): Promise<{ domain: string; token: string; zoneId: string } | null> {
+    const saved = await this.settings.findOne({ key: "minecraft-dns" });
+    return saved ? JSON.parse(this.decrypt(saved.encryptedValue)) : null;
+  }
+
+  async minecraftDnsStatus() {
+    const config = await this.minecraftDnsCredentials();
+    return { configured: !!config, domain: config?.domain ?? null, zoneId: config?.zoneId ?? null };
+  }
+
+  async saveMinecraftDns(dto: { domain: string; zoneId: string; apiToken: string }, actorId: string) {
+    const domain = typeof dto.domain === "string" ? dto.domain.toLowerCase().trim().replace(/\.$/, "") : "";
+    const zoneId = typeof dto.zoneId === "string" ? dto.zoneId.trim() : "";
+    const token = typeof dto.apiToken === "string" ? dto.apiToken.trim() : "";
+    if (domain.length > 253 || !domain.includes(".") || !domain.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || !/^[a-f0-9]{32}$/i.test(zoneId) || !token || token.length > 4096)
+      throw new BadRequestException("Enter your managed DNS domain, Cloudflare Zone ID and scoped API token");
+    const old = await this.settings.findOne({ key: "minecraft-dns" }).lean();
+    if (old) {
+      const previous = JSON.parse(this.decrypt(old.encryptedValue));
+      if (previous.domain !== domain || previous.zoneId !== zoneId) throw new ConflictException("Managed DNS domain and zone are fixed; contact the administrator for a managed migration");
+    }
+    const response = await fetch("https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId), {
+      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(10_000),
+    });
+    const result = await response.json() as { success?: boolean; result?: { id?: string; name?: string } };
+    const zoneName = result.result?.name?.toLowerCase();
+    if (!response.ok || !result.success || result.result?.id !== zoneId || !zoneName || !(domain === zoneName || domain.endsWith("." + zoneName)))
+      throw new BadRequestException("The Cloudflare token/zone does not manage the selected suffix");
+    // Confirm read access without touching any DNS records.
+    const dns = await fetch("https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId) + "/dns_records?per_page=1", {
+      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(10_000),
+    });
+    const check = await dns.json() as { success?: boolean };
+    if (!dns.ok || !check.success) throw new BadRequestException("The Cloudflare token cannot read DNS records");
+    try {
+      const saved = await this.settings.updateOne(
+        { key: "minecraft-dns", ...(old ? { encryptedValue: old.encryptedValue } : { encryptedValue: { $exists: false } }) },
+        { $set: { encryptedValue: this.encrypt(JSON.stringify({ domain, zoneId, token })), projectId: zoneId, connectedAt: new Date(), updatedBy: actorId } },
+        { upsert: !old },
+      );
+      if (!saved.modifiedCount && !saved.upsertedCount) throw new ConflictException("Managed DNS settings changed; reload and retry");
+    } catch (error) {
+      if ((error as {code?: number}).code === 11000) throw new ConflictException("Managed DNS settings changed; reload and retry");
+      throw error;
+    }
+    return { configured: true, domain, zoneId };
+  }
+
   async googleDriveStatus() {
     const [saved, config] = await Promise.all([
       this.settings.findOne({ key: "google-drive" }).select("connectedAt").lean(),

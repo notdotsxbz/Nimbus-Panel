@@ -42,6 +42,7 @@ export class Service {
   @Prop() primaryAllocationId?: string;
   @Prop() subdomain?: string;
   @Prop() customDomain?: string;
+  @Prop() minecraftAliasId?: string;
   @Prop() expiresAt?: Date;
   @Prop({ default: "active" }) subscriptionStatus!: "active" | "expired" | "suspended";
   @Prop({ type: Map, of: String, default: {} }) recoveryPolicy!: Map<string, string>;
