@@ -36,7 +36,7 @@ interface ServiceDetail {
 }
 
 interface Telemetry {
-  metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
+  metrics: { running?: boolean; uptimeSeconds?: number; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number } | null;
   allocations: { host: string | null; port: number; protocol: string; published: boolean }[];
 }
 
@@ -107,7 +107,8 @@ export default function ServicePage() {
     try {
       await api.post(`/services/${params.id}/power/${action}`);
       show(action === "reinstall" && service?.type === "minecraft" ? "Reinstall queued. Check installation status in Overview." : `${action} sent — waiting for node confirmation…`, "info");
-      setTimeout(() => void load(), 1500);
+      await load();
+      if(tab==="Overview"||tab==="Network"){try{setTelemetry(await api.get<Telemetry>(`/services/${params.id}/telemetry`));}catch{setTelemetry(null);}}
     } catch (err) {
       show(err instanceof Error ? err.message : "Operation failed", "err");
     }
@@ -142,6 +143,7 @@ export default function ServicePage() {
   const connectionStatus = liveStatus === "node-offline" ? "Compute node offline" : !telemetry ? "Checking allocation…" : !connection ? "No TCP allocation"
     : !connection.host ? "Hostname not configured" : metrics?.running === false ? "Server stopped"
     : mappingVerified ? "Port mapping verified" : "Assigned · not verified";
+  const uptime = metrics?.running === false ? "Stopped" : metrics?.running === true && typeof metrics.uptimeSeconds === "number" && Number.isFinite(metrics.uptimeSeconds) && metrics.uptimeSeconds >= 0 ? Math.floor(metrics.uptimeSeconds/86400)+"d "+Math.floor(metrics.uptimeSeconds%86400/3600)+"h "+Math.floor(metrics.uptimeSeconds%3600/60)+"m "+Math.floor(metrics.uptimeSeconds%60)+"s" : "Unavailable";
   const diskUsage = metrics?.diskBytes === undefined ? "Unavailable" : `${(metrics.diskBytes / 1024 ** 3).toFixed(2)} GiB`;
 
   return (
@@ -223,6 +225,7 @@ export default function ServicePage() {
               <div className="flex justify-between"><dt className="text-muted">Data size / plan</dt><dd>{diskUsage} / {service.diskGb} GB</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Network RX / TX</dt><dd>{metrics?.network ?? "Unavailable"}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Disk read / write</dt><dd>{metrics?.blockIO ?? "Unavailable"}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">Server uptime</dt><dd>{uptime}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Container state</dt><dd>{metrics?.running === undefined ? "Unavailable" : metrics.running ? "Running" : "Stopped"}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Plan time remaining</dt><dd className={daysLeft !== null && daysLeft <= 3 ? "text-amber-300 font-semibold" : "font-semibold"}>{daysLeft === null ? "Unlimited" : daysLeft === 0 ? "Expired" : daysLeft + (daysLeft === 1 ? " day" : " days")}</dd></div>
               {service.expiresAt ? (

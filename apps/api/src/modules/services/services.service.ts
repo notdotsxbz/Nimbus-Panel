@@ -389,7 +389,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async telemetry(id: string, user: AuthUser) {
     const service = await this.get(id, user);
     const allocations = await this.services.db.collection("allocations").find({ serviceId: service._id, nodeId: service.nodeId }).toArray();
-    let metrics: { running?: boolean; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
+    let metrics: { running?: boolean; uptimeSeconds?: number; cpu?: string; memory?: string; network?: string; blockIO?: string; diskBytes?: number; ports?: number[] } | null = null;
     if (service.containerId) {
       try {
         const node = await this.nodes.get(service.nodeId.toString());

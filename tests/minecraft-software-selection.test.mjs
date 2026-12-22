@@ -10,7 +10,7 @@ const axios=require("axios");
 const software={identifier:"minecraft-paper",category:"minecraft",enabled:true,customerAvailable:false,autoPublish:false,serviceTypes:["minecraft"],installationConfig:{method:"docker-image-template",imageTemplate:"itzg/minecraft-server:java21",versionProbe:"minecraft-log",environment:{TYPE:"PAPER",VERSION:"{version}",EULA:"TRUE"}}};
 
 test("enabled built-in Minecraft choices do not require customer access or publication opt-in",()=>{
- for(const [identifier,kind] of [["vanilla","VANILLA"],["paper","PAPER"],["purpur","PURPUR"],["spigot","SPIGOT"],["folia","FOLIA"],["fabric","FABRIC"],["quilt","QUILT"]]){
+ for(const [identifier,kind] of [["vanilla","VANILLA"],["paper","PAPER"],["purpur","PURPUR"],["spigot","SPIGOT"],["folia","FOLIA"],["fabric","FABRIC"],["quilt","QUILT"],["forge","FORGE"],["neoforge","NEOFORGE"]]){
    const preset={...software,identifier:"minecraft-"+identifier,installationConfig:{...software.installationConfig,environment:{TYPE:kind,VERSION:"{version}",EULA:"TRUE"}}};
    assert.equal(officialMinecraftKind(preset),kind);
    assert.equal(customerSoftwareAvailable(preset,"minecraft"),true);
@@ -58,4 +58,35 @@ test("install without version ID automatically downloads verified compatible rel
   await assert.rejects(controller.install("service",{id:"owner"},{projectId:"abcd"}),/No compatible plugin release/);
   assert.equal(uploads,1);
  } finally {axios.get=oldGet;}
+});
+
+test("Forge and NeoForge resolve only exact matching loader coordinates",()=>{
+ const {loaderGameVersion,selectLoader,loaderVersions}=require("../apps/api/dist/modules/software/minecraft-runtime.js");
+ const xml="<metadata><versioning><versions><version>1.21.4-54.0.1</version><version>1.21.4-54.0.10</version><version>1.21.5-55.0.1</version></versions></versioning></metadata>";
+ assert.equal(selectLoader("FORGE","1.21.4",loaderVersions(xml)),"54.0.10");
+ assert.equal(loaderGameVersion("NEOFORGE","21.4.17"),"1.21.4");
+ assert.equal(loaderGameVersion("NEOFORGE","26.1.0.5-beta"),"26.1");
+ assert.equal(selectLoader("NEOFORGE","26.1",["26.1.0.5-beta","26.1.0.4","26.1.1.1"]),"26.1.0.4");
+ assert.throws(()=>selectLoader("FORGE","1.21.3",loaderVersions(xml)),/No compatible/);
+ assert.equal(loaderGameVersion("NEOFORGE","26.1.0.0-alpha.2+snapshot-1"),undefined);
+});
+test("official version list enforces service access and caches source results", async()=>{
+ const catalog={findById:async()=>({...software,_id:"507f1f77bcf86cd799439011"})};
+ const svc=new SoftwareService(catalog,{},{},{},{},{get:async()=>({type:"minecraft"})},{},{},{});
+ let calls=0;svc.fetchSource=async()=>{calls++;return [{version:"1.21.4"},{version:"1.21.4"},{version:"1.21.10"}]};
+ assert.deepEqual((await svc.officialGameVersions("owned","507f1f77bcf86cd799439011",{})).versions,["1.21.10","1.21.4"]);
+ await svc.officialGameVersions("owned","507f1f77bcf86cd799439011",{});
+ assert.equal(calls,1);
+});
+test("maintenance persists state, rejects customers and keeps owner/admin recovery access",async()=>{
+ const {MaintenanceService}=require("../apps/api/dist/modules/maintenance/maintenance.module.js");
+ let row=null;const audit=[];
+ const svc=new MaintenanceService({collection:()=>({findOne:async()=>row,updateOne:async(_query,update)=>{row={...update.$set};}})},{log:async e=>audit.push(e)});
+ await svc.assertAccess("customer");
+ await assert.rejects(svc.set(true,{role:"customer"}),/Administrator required/);
+ await svc.set(true,{role:"admin",id:"actor"});
+ await assert.rejects(svc.assertAccess("customer"),/temporarily under maintenance/);
+ await svc.assertAccess("owner");await svc.assertAccess("admin");
+ await svc.set(false,{role:"owner",id:"actor"});await svc.assertAccess("customer");
+ assert.equal(audit.length,2);
 });

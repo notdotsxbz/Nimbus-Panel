@@ -12,14 +12,21 @@ export default function AdminNetwork() {
   const [ip, setIp] = useState("");
   const { show, node } = useToast();
 
-  const load = async () => {
+  const load = async (silent=false) => {
     try {
       const res = await api.get<{ items?: AllocationRow[] } | AllocationRow[]>("/allocations");
       setRows(Array.isArray(res) ? res : res.items ?? []);
     } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load allocations", "err");
+      if(!silent)show(err instanceof Error ? err.message : "Failed to load allocations", "err");
     }
   };
+  useEffect(()=>{
+    let active=true;let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{if(!document.hidden)await load(true);if(active)timer=setTimeout(refresh,15000);};
+    timer=setTimeout(refresh,15000);
+    return()=>{active=false;clearTimeout(timer);};
+  },[]);
+
 
   useEffect(() => {
     void load();

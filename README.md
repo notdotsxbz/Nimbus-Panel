@@ -503,3 +503,10 @@ The agent (1.1.0+) sends a bounded Docker container inventory in each authentica
 6. DNS records are removed only if marked as owned by that specific alias; orphaned aliases are cleaned in the background after service deletion, reassignment or allocation changes. If DNS removal fails, the slot remains reserved until cleanup succeeds. Service deletion does not wait for Cloudflare. Domain aliases do not hide the origin IP from DNS lookups and are not DDoS protection.
 
 A DNS record being created does not guarantee propagation or public game reachability.
+
+### Live panel operations
+
+- **Admin → Settings → Website maintenance:** blocks customer/staff sign-ins and authenticated panel API requests; owners and administrators retain access. Existing game containers continue running. The toggle is persisted in MongoDB.
+- **Admin → Activity:** paginated, automatically refreshed audit events (action, actor, target and timestamp; diagnostic details are not exposed).
+- Customer/admin tickets, service lists and overview, backups, domains, allocations and notifications refresh in place. Server uptime is measured from the Docker container's actual start time; upgrade the compute node agent to obtain this metric.
+- The Minecraft Software tab discovers available game versions from official provider metadata, including PaperMC, Purpur, Fabric, Forge and NeoForge. Installation still confirms the specific game version, available runtime and loader compatibility. Unsupported historical/pre-release loader coordinates are not guessed. Software switching retains the pre-upgrade backup requirement.

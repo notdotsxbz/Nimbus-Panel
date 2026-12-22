@@ -34,18 +34,27 @@ export default function AdminTickets() {
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const { show, node } = useToast();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent=false) => {
     try {
       const res = await api.get<{ items?: TicketRow[] } | TicketRow[]>(`/tickets${statusFilter ? `?status=${statusFilter}` : ""}`);
       setTickets(Array.isArray(res) ? res : res.items ?? []);
     } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load tickets", "err");
+      if(!silent)show(err instanceof Error ? err.message : "Failed to load tickets", "err");
     }
   }, [statusFilter, show]);
 
   useEffect(() => {
-    void load();
+    let active=true; let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{if(!document.hidden) await load(true);if(active)timer=setTimeout(refresh,7000);};
+    void load().finally(()=>{if(active)timer=setTimeout(refresh,7000);});return()=>{active=false;clearTimeout(timer);};
   }, [load]);
+  const detailId=detail?._id;
+  useEffect(()=>{
+    if(!detailId)return;
+    let active=true;let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{try{if(!document.hidden){const row=await api.get<TicketDetail>(`/tickets/${detailId}`);if(active)setDetail(previous=>previous?._id===detailId&&Date.parse(row.updatedAt)>=Date.parse(previous.updatedAt)?row:previous);}}catch{}finally{if(active)timer=setTimeout(refresh,5000);}};
+    timer=setTimeout(refresh,5000);return()=>{active=false;clearTimeout(timer);};
+  },[detailId]);
 
   const openDetail = async (id: string) => {
     try {
@@ -58,10 +67,12 @@ export default function AdminTickets() {
   const reply = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!detail) return;
-    const body = String(new FormData(e.currentTarget).get("body") ?? "").trim();
+    const form=e.currentTarget;
+    const body = String(new FormData(form).get("body") ?? "").trim();
     if (!body) return;
     try {
       setDetail(await api.post<TicketDetail>(`/tickets/${detail._id}/reply`, { body }));
+      form.reset();
       show("Reply sent", "ok");
       void load();
     } catch (err) {
@@ -165,3 +176,4 @@ export default function AdminTickets() {
     </div>
   );
 }
+

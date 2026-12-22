@@ -54,7 +54,7 @@ export function AdminServiceAllocations({ serviceId, nodeId, minecraft }: { serv
   const [rows, setRows] = useState<AllocationRow[]>([]);
   const [error, setError] = useState("");
   const load = () => { void api.get<AllocationRow[]>("/allocations").then(data => { setRows(data); setError(""); }).catch(e => setError(e.message)); };
-  useEffect(() => { load(); }, [serviceId]);
+  useEffect(() => { load(); const timer=setInterval(()=>{if(!document.hidden)load();},10000);return()=>clearInterval(timer); }, [serviceId]);
   const assigned = rows.filter(a => idOf(a.serviceId) === serviceId);
   return <GlassCard className="space-y-3 p-5">
     <div className="flex items-center justify-between"><h2 className="font-semibold">Manage allocations</h2><button className="btn-ghost text-xs" onClick={load}>Refresh</button></div>

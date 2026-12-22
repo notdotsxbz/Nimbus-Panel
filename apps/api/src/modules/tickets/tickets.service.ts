@@ -71,6 +71,7 @@ export class TicketsService {
       ticket.status = "open";
     }
     await ticket.save();
+    await this.audit.log({actorId:user.id,action:"tickets.reply",targetType:"ticket",targetId:id});
     return ticket;
   }
 
@@ -118,3 +119,4 @@ export class TicketsService {
     return { open, inProgress, waiting, closed, total: open + inProgress + waiting + closed };
   }
 }
+

@@ -22,7 +22,7 @@ export default function AdminBackups() {
   const [busy, setBusy] = useState(false);
   const { show, node } = useToast();
 
-  const load = async () => {
+  const load = async (silent=false) => {
     try {
       const [backupRows, serviceRows] = await Promise.all([
         api.get<BackupRow[]>("/backups"),
@@ -30,11 +30,18 @@ export default function AdminBackups() {
       ]);
       setRows(backupRows);
       setServices(serviceRows);
-      if (!serviceId && serviceRows.length) setServiceId(serviceRows[0]._id);
+      if(serviceRows.length)setServiceId(current=>current||serviceRows[0]._id);
     } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load backups", "err");
+      if(!silent)show(err instanceof Error ? err.message : "Failed to load backups", "err");
     }
   };
+  useEffect(()=>{
+    let active=true;let timer:ReturnType<typeof setTimeout>;
+    const refresh=async()=>{if(!document.hidden)await load(true);if(active)timer=setTimeout(refresh,15000);};
+    timer=setTimeout(refresh,15000);
+    return()=>{active=false;clearTimeout(timer);};
+  },[]);
+
 
   useEffect(() => { void load(); }, []);
 
