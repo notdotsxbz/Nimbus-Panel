@@ -58,7 +58,7 @@ export class AuthController {
     @Body() body: { email?: string; password?: string; captchaToken?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
-    await verifyCaptcha(body?.captchaToken, "login");
+    await verifyCaptcha(body?.captchaToken, "login", fetch, await this.integrations.captchaCredentials());
     const status = await this.integrations.firebaseStatus();
     if (status.connected && status.webConfigured) throw new NotFoundException();
 
@@ -108,7 +108,7 @@ export class AuthController {
 
   @Public()
   @Get("captcha")
-  captcha() { return captchaConfig(); }
+  async captcha() { return captchaConfig(await this.integrations.captchaCredentials()); }
 
   @Public()
   @Get("firebase-config")
@@ -122,7 +122,7 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
   async register(@Body() body: { idToken?: string; username?: string; captchaToken?: string }, @Res({ passthrough: true }) res: Response) {
-    await verifyCaptcha(body?.captchaToken, "register");
+    await verifyCaptcha(body?.captchaToken, "register", fetch, await this.integrations.captchaCredentials());
     await this.maintenance.assertAccess("customer");
     if (!body?.idToken) throw new UnauthorizedException("Firebase ID token is required");
     const decoded = await this.integrations.verifyIdToken(body.idToken);
@@ -160,7 +160,7 @@ export class AuthController {
     @Body() body: { idToken: string; captchaToken?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
-    await verifyCaptcha(body?.captchaToken, "login");
+    await verifyCaptcha(body?.captchaToken, "login", fetch, await this.integrations.captchaCredentials());
     const decoded = await this.integrations.verifyIdToken(body.idToken);
     let user = await this.users.findByFirebaseUid(decoded.uid);
     if (!user && decoded.email) user = await this.users.findByEmail(decoded.email);
@@ -276,5 +276,6 @@ export class AuthController {
     };
   }
 }
+
 
 

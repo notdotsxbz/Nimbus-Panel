@@ -141,3 +141,52 @@ test("optimization route checks service ownership and confirmed stop before back
  running=false;const result=await ctl.optimize("owned",{});assert.equal(result.changes["view-distance"],5);
  assert.match(calls.at(-2).path,/pre-optimize/);assert.equal(calls.at(-2).body.content,"view-distance=12\nsimulation-distance=10\n");assert.match(calls.at(-1).body.content,/view-distance=5/);
 });
+
+
+test("CAPTCHA settings encrypt keys, validate before enabling, and override environment fallback",async()=>{
+ const {IntegrationsService}=require("../apps/api/dist/modules/integrations/integrations.service.js");
+ const {captchaConfig,verifyCaptcha}=require("../apps/api/dist/modules/auth/captcha.js");
+ let row=null;
+ const settings={findOne:()=>({lean:async()=>row}),updateOne:async(_query,update)=>{row={...update.$set};return {modifiedCount:1};}};
+ const service=new IntegrationsService(settings);
+ const oldFetch=global.fetch;
+ const envKeys=["TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY","TURNSTILE_EMERGENCY_DISABLE"];
+ const previous=envKeys.map(k=>process.env[k]);
+ try {
+  process.env.TURNSTILE_SITE_KEY="environment-site"; process.env.TURNSTILE_SECRET_KEY="environment-secret";
+  delete process.env.TURNSTILE_EMERGENCY_DISABLE;
+  assert.equal((await service.captchaStatus()).source,"environment");
+  const dto={enabled:true,siteKey:"new-site",secretKey:"new-secret",testToken:"token"};
+  await assert.rejects(service.saveCaptcha({...dto,testToken:undefined},"owner"),/Complete/);
+  assert.equal(row,null);
+  const host=new URL(require("../apps/api/dist/config/env.js").env.webUrl).hostname;
+  global.fetch=async(_url,opts)=>{assert.equal(JSON.parse(opts.body).secret,"new-secret");return {ok:true,json:async()=>({success:true,action:"captcha-settings",hostname:host})};};
+  const result=await service.saveCaptcha(dto,"owner");
+  assert.equal(result.enabled,true);
+  assert.equal(result.siteKey,"new-site");
+  assert.equal(result.source,"settings");
+  assert.equal(result.secretKey,undefined);
+  assert.equal(result.secret,undefined);
+  assert.doesNotMatch(JSON.stringify(row),/new-secret/);
+  assert.deepEqual(captchaConfig(await service.captchaCredentials()),{enabled:true,siteKey:"new-site"});
+  await assert.rejects(verifyCaptcha(undefined,"login",global.fetch,await service.captchaCredentials()),/Complete/);
+  await service.saveCaptcha({enabled:false},"owner");
+  assert.equal((await service.captchaCredentials()).enabled,false);
+  assert.equal((await service.captchaStatus()).configured,true);
+  await service.saveCaptcha({enabled:true,testToken:"token"},"owner");
+  process.env.TURNSTILE_EMERGENCY_DISABLE="true";
+  assert.equal((await service.captchaCredentials()).enabled,false);
+  assert.equal((await service.captchaStatus()).emergencyDisabled,true);
+  await assert.rejects(service.saveCaptcha({enabled:true,testToken:"token"},"owner"),/emergency-disable/);
+ } finally {
+  global.fetch=oldFetch;
+  envKeys.forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i]});
+ }
+});
+
+test("CAPTCHA integration write route is owner-only",()=>{
+ const {IntegrationsController}=require("../apps/api/dist/modules/integrations/integrations.controller.js");
+ const {ROLES_KEY}=require("../apps/api/dist/common/auth.decorators.js");
+ assert.deepEqual(Reflect.getMetadata(ROLES_KEY,IntegrationsController.prototype.captchaSave),["owner"]);
+ assert.deepEqual(Reflect.getMetadata(ROLES_KEY,IntegrationsController),["owner","admin"]);
+});

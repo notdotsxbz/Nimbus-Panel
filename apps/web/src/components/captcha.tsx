@@ -8,7 +8,7 @@ type Turnstile = {
 };
 const widget = () => (window as Window & { turnstile?: Turnstile }).turnstile;
 
-export function Captcha({ action, onToken, attempt }: { action: "login" | "register"; onToken: (token: string | undefined) => void; attempt: number }) {
+export function Captcha({ action, onToken, attempt, siteKey }: { action: "login" | "register" | "captcha-settings"; onToken: (token: string | undefined) => void; attempt: number; siteKey?: string }) {
   const target = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const callback = useRef(onToken);
@@ -20,7 +20,7 @@ export function Captcha({ action, onToken, attempt }: { action: "login" | "regis
     const fail = (message: string) => { if (live) { callback.current(undefined); setError(message); } };
     const load = async () => {
       try {
-        const config = await api.get<{enabled:boolean;siteKey:string}>("/auth/captcha");
+        const config = siteKey ? {enabled:true,siteKey} : await api.get<{enabled:boolean;siteKey:string}>("/auth/captcha");
         if (!live) return;
         if (!config.enabled) { callback.current(""); return; }
         const src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
@@ -47,6 +47,6 @@ export function Captcha({ action, onToken, attempt }: { action: "login" | "regis
     };
     void load();
     return () => { live = false; clearTimeout(timer); if (id) widget()?.remove(id); };
-  }, [action, attempt]);
+  }, [action, attempt, siteKey]);
   return <div><div ref={target} />{error && <p role="alert" className="text-xs text-amber-300">{error}</p>}</div>;
 }

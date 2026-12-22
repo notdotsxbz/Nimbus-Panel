@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, useToast } from "@/components/glass";
+import { CaptchaSettings } from "@/components/captcha-settings";
 import { MaintenanceSettings } from "@/components/maintenance-settings";
 
 type FirebaseStatus = { connected: boolean; projectId: string | null; webConfigured?: boolean; connectedAt: string | null };
@@ -133,6 +134,7 @@ export default function AdminSettings() {
         <p className="mt-1 text-sm text-muted">Connect the services used by your Nimbus installation.</p>
       </header>
       <MaintenanceSettings />
+      <CaptchaSettings canEdit={discordOwner} />
       <div className="grid gap-4 md:grid-cols-2">
         {discordOwner&&<GlassCard className="p-6"><h2 className="font-semibold">Minecraft software choices</h2>
           <p className="mt-2 text-sm text-muted">Verified built-in Minecraft adapters are automatically available to customers while enabled. Customers can verify exact versions on demand without manually publishing them. Disabled adapters remain unavailable.</p>
@@ -319,3 +321,4 @@ export default function AdminSettings() {
     </div>
   );
 }
+
