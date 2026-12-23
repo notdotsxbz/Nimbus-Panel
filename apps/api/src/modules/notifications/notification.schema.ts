@@ -8,6 +8,7 @@ export class Notification {
   @Prop({ required: true, trim: true, maxlength: 600 }) body!: string;
   @Prop({ enum: ["info", "service", "node", "backup", "deployment", "ticket", "security"], default: "info", index: true })
   type!: string;
+  @Prop({ type: Types.ObjectId, index: true }) ticketId?: Types.ObjectId;
   @Prop({ index: true }) readAt?: Date;
   @Prop({ default: false, index: true }) archived!: boolean;
   @Prop() createdAt!: Date;
@@ -17,3 +18,4 @@ export class Notification {
 export type NotificationDocument = HydratedDocument<Notification>;
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
 NotificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 });
+

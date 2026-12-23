@@ -53,6 +53,24 @@ export class NotificationsService {
     });
   }
 
+  async ticketAlert(ticketId: string, title: string, body: string, recipient?: string, exclude?: string) {
+    const users = recipient ? [{_id:new Types.ObjectId(recipient)}] : await this.notifications.db.collection("users")
+      .find({role:{$in:["owner","admin","staff"]},deletedAt:{$exists:false},suspended:{$ne:true}}, {projection:{_id:1}}).toArray();
+    const rows=users.filter(u=>String(u._id)!==exclude).map(u=>({userId:u._id,type:"ticket",ticketId:new Types.ObjectId(ticketId),title:title.slice(0,140),body:body.slice(0,600)}));
+    if(rows.length) await this.notifications.insertMany(rows);
+  }
+  async unreadTickets(userId:string){
+    const ids=await this.notifications.distinct("ticketId",{userId:new Types.ObjectId(userId),type:"ticket",ticketId:{$exists:true},readAt:{$exists:false},archived:{$ne:true}});
+    return ids.map(String);
+  }
+  async readTicket(userId:string,ticketId:string,through:Date){
+    await this.notifications.updateMany({userId:new Types.ObjectId(userId),ticketId:new Types.ObjectId(ticketId),createdAt:{$lte:through},readAt:{$exists:false}},{$set:{readAt:new Date()}});
+  }
+
+  async archiveTicket(ticketId:string,userId?:string){
+    await this.notifications.updateMany({ticketId:new Types.ObjectId(ticketId),...(userId?{userId:new Types.ObjectId(userId)}:{})},{$set:{archived:true}});
+  }
+
   /** Admin broadcast to every active account. */
   async broadcast(actorId: string, dto: { title?: unknown; body?: unknown; type?: unknown }) {
     const title = typeof dto.title === "string" ? dto.title.trim() : "";
@@ -74,3 +92,4 @@ export class NotificationsService {
     return { delivered: users.length };
   }
 }
+

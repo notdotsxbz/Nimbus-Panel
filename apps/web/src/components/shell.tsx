@@ -66,6 +66,7 @@ export function Shell({
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [ticketUnread,setTicketUnread]=useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifs, setNotifs] = useState<{ _id: string; title: string; body: string; readAt?: string; createdAt: string }[]>([]);
   const { lowBandwidth, toggleLowBandwidth } = useNimbusClient();
@@ -104,13 +105,14 @@ export function Shell({
       setNotifs(Array.isArray(res) ? res : []);
       const c = await api.get<{ count: number }>("/notifications/unread-count");
       setUnread(c.count);
+      const t=await api.get<{count:number}>("/notifications/unread-tickets");setTicketUnread(t.count);
     } catch {
       /* notifications are non-critical */
     }
   }, []);
   useEffect(() => {
     void loadNotifs();
-    const t = setInterval(() => { if(!document.hidden)void loadNotifs(); }, 15_000);
+    const t = setInterval(() => { if(!document.hidden)void loadNotifs(); }, 7_000);
     return () => clearInterval(t);
   }, [loadNotifs]);
 
@@ -136,6 +138,7 @@ export function Shell({
                 return <li key={item.href}><SidebarNavLink href={item.href} active={active} animated={navMotion} onClick={()=>setDrawer(false)}>
                   <span className="nimbus-nav-icon"><NavIcon href={item.href}/></span>
                   <span className="flex-1 truncate">{item.label}</span>
+                  {ticketUnread>0&&["/admin/tickets","/dashboard/support"].includes(item.href)&&<span className="nimbus-ticket-alert" aria-label={ticketUnread+" unread tickets"}>{ticketUnread}</span>}
                   {active && <span className="nimbus-nav-indicator" aria-hidden="true"/>}
                 </SidebarNavLink></li>;
               })}
@@ -203,6 +206,7 @@ export function Shell({
                 </span>
               ) : null}
             </button>
+            {user&&<HostingAssistant/>}
             <Link href="/account" className="btn-ghost !px-3 text-xs">
               Account
             </Link>
@@ -212,7 +216,6 @@ export function Shell({
         <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
 
-      {user&&<HostingAssistant/>}
       {/* Notifications dropdown */}
       {notifOpen ? (
         <div className="fixed right-4 top-16 z-40 w-80 sm:right-8">

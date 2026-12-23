@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Query } from "@nestjs/commo
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { Roles } from "../../common/auth.decorators";
 import { TicketsService } from "./tickets.service";
+import { Throttle } from "@nestjs/throttler";
 
 @Controller("tickets")
 export class TicketsController {
@@ -9,9 +10,10 @@ export class TicketsController {
 
   /** Any authenticated customer can create a support ticket. */
   @Post()
+  @Throttle({default:{ttl:60000,limit:5}})
   create(
     @CurrentUser() user: AuthUser,
-    @Body() dto: { subject?: string; body?: string; priority?: string },
+    @Body() dto: { subject?: string; body?: string; priority?: string; aiConsent?: boolean },
   ) {
     return this.tickets.create(user.id, user.role, dto);
   }
@@ -29,17 +31,22 @@ export class TicketsController {
   }
 
   @Get(":id")
-  get(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.tickets.get(id, user);
+  async get(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    const readThrough=new Date().toISOString();
+    return {...(await this.tickets.get(id, user)).toObject(),readThrough};
   }
 
   @Delete(":id")
-  @Roles("owner", "admin", "staff")
   delete(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     return this.tickets.delete(id, user);
   }
 
+  @Post(":id/read")
+  read(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{through?:string}){return this.tickets.read(id,user,dto.through);}
+  @Post(":id/ai")
+  toggleAI(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{enabled?:boolean}){return this.tickets.toggleAI(id,user,dto.enabled);}
   @Post(":id/reply")
+  @Throttle({default:{ttl:60000,limit:12}})
   reply(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: { body?: string }) {
     return this.tickets.reply(id, user, dto.body);
   }
@@ -50,3 +57,4 @@ export class TicketsController {
     return this.tickets.setStatus(id, user, dto.status);
   }
 }
+

@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { MongooseModule } from "@nestjs/mongoose";
+import { PortalModule } from "../portal/portal.module";
 import { AuditModule } from "../audit/audit.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { Ticket, TicketSchema } from "./ticket.schema";
@@ -10,6 +11,7 @@ import { TicketsService } from "./tickets.service";
   imports: [
     MongooseModule.forFeature([{ name: Ticket.name, schema: TicketSchema }]),
     AuditModule,
+    PortalModule,
     NotificationsModule,
   ],
   controllers: [TicketsController],
@@ -17,3 +19,4 @@ import { TicketsService } from "./tickets.service";
   exports: [TicketsService],
 })
 export class TicketsModule {}
+

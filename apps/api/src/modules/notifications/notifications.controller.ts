@@ -11,6 +11,9 @@ export class NotificationsController {
     return this.notifications.list(user.id, Math.min(parseInt(limit, 10) || 50, 100));
   }
 
+  @Get("unread-tickets")
+  async unreadTickets(@CurrentUser() user:AuthUser){return {count:(await this.notifications.unreadTickets(user.id)).length};}
+
   @Get("unread-count")
   unreadCount(@CurrentUser() user: AuthUser) {
     return this.notifications.unreadCount(user.id).then((count) => ({ count }));
@@ -33,3 +36,4 @@ export class NotificationsController {
     return this.notifications.broadcast(actor.id, dto);
   }
 }
+
