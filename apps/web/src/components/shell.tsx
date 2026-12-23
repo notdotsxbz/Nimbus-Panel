@@ -1,4 +1,5 @@
 "use client";
+import { SidebarNavLink, useNimbusMotion } from "@/components/react-bits-navigation";
 import { BrandName } from "@/components/branding";
 
 import Link from "next/link";
@@ -54,6 +55,7 @@ export function Shell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const navMotion=useNimbusMotion();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [maintenance,setMaintenance]=useState(false);
@@ -128,12 +130,11 @@ export function Shell({
             <ul className="space-y-1">
               {section.items.map(item => {
                 const active = activeHref === item.href;
-                return <li key={item.href}><Link href={item.href} aria-current={active ? "page" : undefined}
-                  className="nimbus-nav-link" onClick={()=>setDrawer(false)}>
+                return <li key={item.href}><SidebarNavLink href={item.href} active={active} animated={navMotion} onClick={()=>setDrawer(false)}>
                   <span className="nimbus-nav-icon"><NavIcon href={item.href}/></span>
                   <span className="flex-1 truncate">{item.label}</span>
                   {active && <span className="nimbus-nav-indicator" aria-hidden="true"/>}
-                </Link></li>;
+                </SidebarNavLink></li>;
               })}
             </ul>
           </div>

@@ -218,6 +218,32 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
+  /** Change advertised allocation metadata only, including leased ports.
+   * Preserve leases, ports, hostnames, and reservations; no Docker/DNS migration.
+   * Manual edits opt affected rows out of automatic DNS reconciliation. */
+  async bulkEditIp(ids:unknown,value:unknown,actorId:string) {
+    if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=="string"||!/^[a-f0-9]{24}$/i.test(id)))throw new BadRequestException("Select 1–500 valid allocation IDs");
+    if(typeof value!=="string"||!isIP(value.trim()))throw new BadRequestException("Enter a valid IPv4 or IPv6 address");
+    const ip=value.trim(), updated:string[]=[], unchanged:string[]=[], skipped:{id:string;reason:string}[]=[];
+    for(const id of new Set<string>(ids.map(id=>id.toLowerCase()))){
+      try{
+        const row=await this.allocations.findById(id);
+        if(!row)throw new BadRequestException("Unknown allocation");
+        if(row.ip===ip){unchanged.push(id);continue;}
+        // The IP is advertised metadata. A mismatch with the node does not
+        // change its bind address; the administrator must configure routing.
+        const result=await this.allocations.updateOne({_id:row._id,ip:row.ip,managedDns:row.managedDns??null}, {
+          $set:{ip,managedDns:false},
+          $push:{history:{at:new Date(),action:"bulk-ip",byUserId:actorId}},
+        });
+        if(!result.matchedCount)throw new ConflictException("Allocation changed; refresh and retry");
+        updated.push(id);
+      }catch(error){skipped.push({id,reason:error instanceof BadRequestException||error instanceof ConflictException?error.message:"Could not change allocation IP"});}
+    }
+    await this.audit.log({actorId,action:"allocations.bulkIp",targetType:"allocation",detail:updated.length+" IP addresses changed; "+skipped.length+" skipped",sensitive:true});
+    return {updated,unchanged,skipped};
+  }
+
   async bulkRelease(ids:unknown,actorId:string) {
     if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=="string"||!/^[a-f0-9]{24}$/i.test(id)))throw new BadRequestException("Select 1–500 valid allocation IDs");
     const deleted:string[]=[], skipped:{id:string;reason:string}[]=[];

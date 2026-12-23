@@ -284,3 +284,23 @@ code, pre, .font-mono { font-family: ui-monospace, monospace; }
 @keyframes nimbus-drawer-enter { from { transform:translateX(-100%); } to { transform:translateX(0); } }
 html.low-bandwidth .nimbus-sidebar { backdrop-filter:none; background:var(--nb-sidebar-bg); }
 html.low-bandwidth .nimbus-nav *, html.low-bandwidth .nimbus-drawer { animation:none!important; transition:none!important; }
+
+/* React Bits navigation integration and accessible static fallbacks. */
+.nimbus-nav-link.star-border { display:flex; justify-content:flex-start; padding:5px 10px; min-height:42px; background:color-mix(in srgb,var(--nb-primary) 12%,transparent); border-radius:9px; }
+.nimbus-nav-link.star-border .star-border__light { pointer-events:none; }
+.nimbus-pill-scroll { overflow-x:auto; padding:5px 2px 8px; scrollbar-width:thin; }
+.nimbus-pill-scroll .nimbus-reactbits-pills { max-width:none; width:max-content; }
+.nimbus-pill-nav { display:flex; gap:5px; overflow-x:auto; padding:6px; border:1px solid var(--nb-border); border-radius:24px; background:color-mix(in srgb,var(--nb-surface) 88%,transparent); scrollbar-width:thin; }
+.nimbus-pill-tab { position:relative; isolation:isolate; flex:none; white-space:nowrap; padding:9px 16px; border-radius:999px; font-size:13px; font-weight:550; color:var(--nb-text-muted); transition:color .2s ease; }
+.nimbus-pill-tab::before { content:""; position:absolute; inset:0; z-index:-1; border-radius:inherit; background:var(--nb-primary); transform:scale(.75); opacity:0; transition:transform .26s cubic-bezier(.2,.8,.2,1),opacity .2s ease; }
+.nimbus-pill-tab:hover { color:var(--nb-text); background:color-mix(in srgb,var(--nb-primary) 12%,transparent); }
+.nimbus-pill-tab[aria-selected="true"] { color:var(--nb-primary-text); font-weight:650; }
+.nimbus-pill-tab[aria-selected="true"]::before { transform:scale(1); opacity:1; }
+.nimbus-pill-tab:focus-visible { outline:2px solid var(--nb-primary); outline-offset:-2px; }
+.nimbus-plan-counter { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; text-align:center; min-width:0; }
+.nimbus-plan-unit { min-width:0; display:flex; flex-direction:column; gap:5px; padding:8px 3px; border:1px solid var(--nb-border); border-radius:10px; background:color-mix(in srgb,var(--nb-surface-raised) 75%,transparent); }
+.nimbus-plan-digits { display:flex; justify-content:center; font-variant-numeric:tabular-nums; font-size:clamp(16px,2.1vw,27px); font-weight:700; line-height:1.15; }
+.nimbus-plan-label { font-size:10px; color:var(--nb-text-muted); }
+.nimbus-plan-counter-soon .nimbus-plan-digits { color:#fcd34d; }
+@media(prefers-reduced-motion:reduce) { .nimbus-pill-tab::before { transition:none; } }
+html[data-animations="off"] .nimbus-pill-tab::before { transition:none!important; }

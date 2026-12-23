@@ -12,6 +12,8 @@ export default function AdminNetwork() {
   const [selected,setSelected]=useState<string[]>([]);
   const [domains,setDomains]=useState<string[]>([]);
   const [deleteBusy,setDeleteBusy]=useState(false);
+  const [editBusy,setEditBusy]=useState(false);
+  const [bulkIp,setBulkIp]=useState("");
   const canManage=["owner","admin"].includes(currentUser()?.role??"");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [ip, setIp] = useState("");
@@ -53,9 +55,23 @@ export default function AdminNetwork() {
   };
 
   const selectable=rows.filter(r=>!r.serviceId&&!r.reserved).map(r=>r._id);
+  const selectedRows=rows.filter(r=>selected.includes(r._id));
   const selectedFree=selected.filter(id=>selectable.includes(id));
+  const editSelected=async(e:FormEvent<HTMLFormElement>)=>{
+    e.preventDefault();
+    if(!selectedRows.length||editBusy||deleteBusy)return;
+    const used=selectedRows.filter(r=>r.serviceId).length;
+    if(!window.confirm("Change the advertised IP of "+selectedRows.length+" allocations ("+used+" in use)? Ports, leases and domains stay unchanged. DNS must be updated separately; managed DNS will be disabled for changed rows. This does not migrate servers."))return;
+    setEditBusy(true);
+    try{
+      const result=await api.post<{updated:string[];unchanged:string[];skipped:{id:string;reason:string}[]}>("/allocations/bulk-ip",{ids:selectedRows.map(r=>r._id),ip:bulkIp.trim()});
+      setSelected(result.skipped.map(x=>x.id));
+      show(result.updated.length+" updated; "+result.unchanged.length+" unchanged; "+result.skipped.length+" skipped"+(result.skipped[0]?" · "+result.skipped[0].reason:""),result.skipped.length?"err":"ok");
+      await load();
+    }catch(e){show(e instanceof Error?e.message:"Bulk IP change failed","err");}finally{setEditBusy(false);}
+  };
   const deleteSelected=async()=>{
-    if(!selectedFree.length||deleteBusy||!window.confirm("Delete "+selectedFree.length+" unused allocations? Assigned ports and DNS claims will be preserved."))return;
+    if(!selectedFree.length||deleteBusy||editBusy||!window.confirm("Delete "+selectedFree.length+" unused allocations? Assigned ports and DNS claims will be preserved."))return;
     setDeleteBusy(true);
     try{
       const result=await api.post<{deleted:string[];skipped:{id:string;reason:string}[]}>("/allocations/bulk-delete",{ids:selectedFree});
@@ -144,7 +160,12 @@ export default function AdminNetwork() {
       </GlassCard>
 
       <GlassCard className="overflow-x-auto">
-        {canManage&&<div className="flex flex-wrap items-center gap-3 p-4"><span className="text-sm text-muted">{selectedFree.length} selected</span><button className="btn-ghost" disabled={deleteBusy} onClick={()=>setSelected(selectable.slice(0,500))}>Select free ports (up to 500)</button><button className="btn-ghost" onClick={()=>setSelected([])}>Clear</button><button className="btn-danger" disabled={!selectedFree.length||deleteBusy} onClick={()=>void deleteSelected()}>{deleteBusy?"Deleting…":"Delete selected"}</button></div>}
+        {canManage&&<div className="flex flex-wrap items-center gap-3 p-4"><span className="text-sm text-muted">{selectedRows.length} selected · {selectedFree.length} deletable</span><button className="btn-ghost" disabled={deleteBusy||editBusy} onClick={()=>setSelected(selectable.slice(0,500))}>Select free ports (up to 500)</button><button className="btn-ghost" disabled={deleteBusy||editBusy} onClick={()=>setSelected(rows.slice(0,500).map(r=>r._id))}>Select all (up to 500)</button><button className="btn-ghost" disabled={deleteBusy||editBusy} onClick={()=>setSelected([])}>Clear</button><button className="btn-danger" disabled={!selectedFree.length||deleteBusy||editBusy} onClick={()=>void deleteSelected()}>{deleteBusy?"Deleting…":"Delete selected"}</button></div>}
+        {canManage&&<form onSubmit={editSelected} className="flex flex-wrap items-end gap-3 border-t border-white/10 px-4 pb-4 pt-3">
+          <label className="text-sm">New allocation IP<input className="input mt-1" value={bulkIp} onChange={e=>setBulkIp(e.target.value)} placeholder="IPv4 or IPv6" required disabled={editBusy}/></label>
+          <button className="btn-primary" disabled={!selectedRows.length||!bulkIp.trim()||editBusy||deleteBusy}>{editBusy?"Updating…":"Change selected IPs"}</button>
+          <p className="w-full text-xs text-muted">Assigned allocations can be edited without unassigning them. This changes advertised metadata only; verify the node, routing and DNS separately. Changed rows become manually managed.</p>
+        </form>}
         <table className="w-full min-w-[560px] text-sm">
           <thead>
             <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wider text-muted">
@@ -159,7 +180,7 @@ export default function AdminNetwork() {
           <tbody>
             {rows.map((r) => (
               <tr key={r._id} className="border-b border-white/5 last:border-0">
-                {canManage&&<td className="px-4 py-3"><input type="checkbox" aria-label={"Select port "+r.port} disabled={!!r.serviceId||r.reserved||deleteBusy} checked={selectedFree.includes(r._id)} onChange={e=>setSelected(v=>e.target.checked&&v.length<500?[...v,r._id]:v.filter(id=>id!==r._id))}/></td>}
+                {canManage&&<td className="px-4 py-3"><input type="checkbox" aria-label={"Select port "+r.port} disabled={deleteBusy||editBusy||(!selected.includes(r._id)&&selected.length>=500)} checked={selected.includes(r._id)} onChange={e=>setSelected(v=>e.target.checked&&v.length<500?[...v,r._id]:v.filter(id=>id!==r._id))}/></td>}
                 <td className="tnum px-5 py-3 font-mono">{r.hostname ?? r.ip}:{r.port}{r.hostname && <div className="text-xs text-muted">{r.ip}</div>}</td>
                 <td className="px-5 py-3 text-muted">{typeof r.nodeId === "object" ? r.nodeId?.name : "—"}</td>
                 <td className="px-5 py-3 uppercase text-xs">{r.protocol}</td>

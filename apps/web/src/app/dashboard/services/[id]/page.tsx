@@ -17,6 +17,8 @@ import { PluginBrowser } from "@/components/plugin-browser";
 import { ServiceBackupDownload } from "@/components/service-backup-download";
 import { ServiceResourceGraphs } from "@/components/service-resource-graphs";
 import { AdminServiceAllocations } from "@/components/allocation-controls";
+import { ServicePillNavigation } from "@/components/react-bits-navigation";
+import { PlanCountdown } from "@/components/plan-countdown";
 import { SoftwareManager } from "@/components/software-manager";
 
 interface ServiceDetail {
@@ -63,16 +65,27 @@ export default function ServicePage() {
   const tab=allowed(requestedTab)?requestedTab:"Overview";
   const [confirm, setConfirm] = useState<"reinstall" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingPower,setPendingPower]=useState<"starting"|"stopping"|"restarting"|"installing"|null>(null);
+  const powerLock=useRef(false);
+  const requestVersion=useRef(0);
+  const activeService=useRef(params.id);
+  activeService.current=params.id;
+  useEffect(()=>{powerLock.current=false;setPendingPower(null);setBusy(false);},[params.id]);
   const [fullscreen, setFullscreen] = useState(false);
   const [mcCommand, setMcCommand] = useState<string | null>(null);
   const [mcFile, setMcFile] = useState<string | null>(null);
   const { show, node } = useToast();
 
   const load = useCallback(async () => {
+    const version=++requestVersion.current;
+    const current=()=>version===requestVersion.current&&activeService.current===params.id;
     try {
-      setService(await api.get<ServiceDetail>(`/services/${params.id}`));
+      const next=await api.get<ServiceDetail>(`/services/${params.id}`);
+      if(!current())return;
+      setService(next);
       setLoadError(null);
     } catch (err) {
+      if(!current())return;
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
         setService(null);
         setLoadError("This service is no longer available to your account.");
@@ -82,17 +95,20 @@ export default function ServicePage() {
     }
   }, [params.id]);
 
+  const transitioning=busy||!!pendingPower||["starting","stopping","restarting","installing","updating","running-unverified"].includes(service?.runtimeStatus??service?.status??"");
   useEffect(() => {
     if (!currentUser()) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       if (!document.hidden) await load();
-      if (!cancelled) timer = setTimeout(refresh, 7000);
+      if (!cancelled) timer = setTimeout(refresh, transitioning ? 2000 : 7000);
     };
     void refresh();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [load]);
+    const onVisible=()=>{if(!document.hidden){clearTimeout(timer);void refresh();}};
+    document.addEventListener("visibilitychange",onVisible);
+    return () => { cancelled = true; clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible); };
+  }, [load,transitioning]);
 
   useEffect(() => {
     setTelemetry(null);
@@ -113,17 +129,33 @@ export default function ServicePage() {
   }, [params.id, tab]);
 
   const power = async (action: "start" | "stop" | "restart" | "reinstall") => {
+    if(powerLock.current)return;
+    powerLock.current=true;
+    const id=params.id;
+    const transition={start:"starting",stop:"stopping",restart:"restarting",reinstall:"installing"} as const;
+    setPendingPower(transition[action]);
     setBusy(true);
+    ++requestVersion.current;
+    show(action==="reinstall"?"Reinstall requested…":action[0].toUpperCase()+action.slice(1)+" requested…","info");
     try {
-      await api.post(`/services/${params.id}/power/${action}`);
-      show(action === "reinstall" && service?.type === "minecraft" ? "Reinstall queued. Check installation status in Overview." : `${action} sent — waiting for node confirmation…`, "info");
-      await load();
-      if(tab==="Overview"||tab==="Network"){try{setTelemetry(await api.get<Telemetry>(`/services/${params.id}/telemetry`));}catch{setTelemetry(null);}}
+      const result=await api.post<{status:string}>(`/services/${id}/power/${action}`);
+      if(activeService.current!==id)return;
+      ++requestVersion.current;
+      // The response confirms the lifecycle state, not Minecraft health.
+      setService(row=>row?{...row,status:result.status,runtimeStatus:result.status==="online"?"running-unverified":result.status}:row);
+      setPendingPower(null);
+      show(action==="reinstall"?"Reinstall queued. Check installation status in Overview.":"Node confirmed "+action+"; checking live server state.","info");
     } catch (err) {
-      show(err instanceof Error ? err.message : "Operation failed", "err");
+      if(activeService.current===id)show(err instanceof Error ? err.message : "Operation failed", "err");
+    } finally {
+      if(activeService.current===id){
+        await load();
+        setPendingPower(null);
+        setBusy(false);
+        setConfirm(null);
+        powerLock.current=false;
+      }
     }
-    setBusy(false);
-    setConfirm(null);
   };
 
   if (!service) {
@@ -137,8 +169,8 @@ export default function ServicePage() {
   }
 
   const isAdmin = ["owner", "admin"].includes(currentUser()?.role ?? "");
-  const daysLeft = service.expiresAt ? Math.max(0, Math.ceil((Date.parse(service.expiresAt) - Date.now()) / 86_400_000)) : null;
-  const liveStatus = loadError ? "unverified" : service.runtimeStatus ?? (service.status === "online" ? "unverified" : service.status);
+  const liveStatus = pendingPower ?? (loadError ? "unverified" : service.runtimeStatus ?? (service.status === "online" ? "unverified" : service.status));
+  const powerDisabled=busy||["starting","stopping","restarting","installing","updating","node-offline"].includes(liveStatus);
   const metrics = liveStatus === "node-offline" || loadError ? null : telemetry?.metrics;
   const connections = (telemetry?.allocations ?? []).map(a => ({
     ...a,
@@ -165,38 +197,24 @@ export default function ServicePage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-semibold">{service.name}</h1>
-            <StatusBadge status={liveStatus} />
+            <span role="status" aria-live="polite"><StatusBadge status={liveStatus} /></span>
           </div>
           <p className="mt-1 text-sm text-muted">
             {service.type} · {typeof service.nodeId === "object" ? service.nodeId?.name : ""}
           </p>
         </div>
         <div className="grid grid-cols-4 gap-2">
-          <button className="btn-primary !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("start")}>Start</button>
-          <button className="btn-ghost !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("stop")}>Stop</button>
-          <button className="btn-ghost !px-3" disabled={!can("power") || busy || liveStatus === "node-offline"} onClick={() => void power("restart")}>Restart</button>
-          <button className="btn-danger !px-3" disabled={!can("reinstall") || busy || liveStatus === "node-offline"} onClick={() => setConfirm("reinstall")}>Reinstall</button>
+          <button className="btn-primary !px-3" disabled={!can("power") || powerDisabled} onClick={() => void power("start")}>{pendingPower==="starting"?"Starting…":"Start"}</button>
+          <button className="btn-ghost !px-3" disabled={!can("power") || powerDisabled} onClick={() => void power("stop")}>{pendingPower==="stopping"?"Stopping…":"Stop"}</button>
+          <button className="btn-ghost !px-3" disabled={!can("power") || powerDisabled} onClick={() => void power("restart")}>{pendingPower==="restarting"?"Restarting…":"Restart"}</button>
+          <button className="btn-danger !px-3" disabled={!can("reinstall") || powerDisabled} onClick={() => setConfirm("reinstall")}>Reinstall</button>
         </div>
       </header>
 
       {liveStatus === "node-offline" && <p role="alert" className="text-sm text-red-300">The compute node is offline or its heartbeat is stale. The server cannot be verified until the node reconnects.</p>}
       {["unverified","running-unverified","ip-mismatch","unhealthy","paused"].includes(liveStatus) && <p role="status" className="text-sm text-amber-300">Server availability is not verified. Check the node and server health before attempting to join.</p>}
       {/* Tabs */}
-      <div role="tablist" aria-label="Service sections" className="glass-soft flex overflow-x-auto rounded-xl p-1">
-        {TABS.filter((t) => allowed(t) && (!["Properties", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs"].includes(t) || service.type === "minecraft") && !(t === "Settings" && service.type === "minecraft")).map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm transition-colors ${
-              tab === t ? "bg-white/10 font-medium text-white" : "text-muted hover:text-white"
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      <ServicePillNavigation tabs={TABS.filter((t) => allowed(t) && (!["Properties", "Minecraft", "Players", "Worlds", "Plugins", "Mods", "Logs"].includes(t) || service.type === "minecraft") && !(t === "Settings" && service.type === "minecraft"))} active={tab} onSelect={value=>setTab(value as Tab)}/>
 
       {tab === "Overview" && service.status === "installing" && <GlassCard className="p-4"><p className="text-sm text-muted">Installation is in progress. Wait for the node to confirm completion before using power controls.</p></GlassCard>}
       {tab === "Overview" && service.status === "error" && <GlassCard className="p-4"><p role="alert" className="text-sm text-red-300">{[...(service.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "Installation failed. Contact your administrator for the node diagnostics."}</p></GlassCard>}
@@ -238,7 +256,7 @@ export default function ServicePage() {
               <div className="flex justify-between"><dt className="text-muted">Disk read / write</dt><dd>{metrics?.blockIO ?? "Unavailable"}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Server uptime</dt><dd>{uptime}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Container state</dt><dd>{metrics?.running === undefined ? "Unavailable" : metrics.running ? "Running" : "Stopped"}</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">Plan time remaining</dt><dd className={daysLeft !== null && daysLeft <= 3 ? "text-amber-300 font-semibold" : "font-semibold"}>{daysLeft === null ? "Unlimited" : daysLeft === 0 ? "Expired" : daysLeft + (daysLeft === 1 ? " day" : " days")}</dd></div>
+              <div className="space-y-2 border-t border-white/10 pt-3"><dt className="text-muted">Plan time remaining</dt><dd><PlanCountdown expiresAt={service.expiresAt}/></dd></div>
               {service.expiresAt ? (
                 <div className="flex justify-between"><dt className="text-muted">Expires</dt><dd>{new Date(service.expiresAt).toLocaleDateString()}</dd></div>
               ) : null}
@@ -434,7 +452,7 @@ export default function ServicePage() {
           {service.type === "minecraft" ? "Reinstall recreates the Minecraft container using the selected software and version, keeping existing worlds, files, plan and port allocation. Download a backup first." : "Reinstalling wipes service data. Download a backup first — existing data cannot be recovered afterwards."}
         </p>
         <div className="mt-5 flex gap-2">
-          <button className="btn-danger flex-1" disabled={busy || liveStatus === "node-offline"} onClick={() => void power("reinstall")}>
+          <button className="btn-danger flex-1" disabled={powerDisabled} onClick={() => void power("reinstall")}>
             Reinstall now
           </button>
           <button className="btn-ghost flex-1" onClick={() => setConfirm(null)}>Cancel</button>

@@ -480,3 +480,31 @@ test("direct address deletion retries a partial Cloudflare failure without delet
  assert.equal(exists,false);assert.deepEqual(calls,["/cname","/srv","/srv"]);
  assert.deepEqual(records.map(r=>r.id),["manual"]);
 });
+
+test("bulk IP editing preserves assigned ports, leases, hostnames and reservations",async()=>{
+ const {AllocationsService}=await import("../apps/api/dist/modules/allocations/allocations.service.js");
+ const id="6b28fee8670d33e45ff9aec4", id2="6b28fee8670d33e45ff9aec5";
+ const record={_id:id,ip:"192.0.2.1",nodeId:"node",port:4001,serviceId:"leased",hostname:"play.example.com",managedDns:true,reserved:false};
+ const model={findById:async id=>id===record._id?record:null,updateOne:async(filter,update)=>{
+  assert.equal(filter._id,id);assert.deepEqual(update.$set,{ip:"192.0.2.2",managedDns:false});
+  assert.equal(update.$push.history.action,"bulk-ip");
+  Object.assign(record,update.$set);return {matchedCount:1};
+ }};
+ const svc=new AllocationsService(model,{log:async()=>{}},{});
+ const result=await svc.bulkEditIp([id,id,id2],"192.0.2.2","admin");
+ assert.deepEqual(result.updated,[id]);assert.equal(result.skipped[0].id,id2);
+ assert.equal(record.serviceId,"leased");assert.equal(record.port,4001);assert.equal(record.hostname,"play.example.com");
+ assert.deepEqual((await svc.bulkEditIp([id],"192.0.2.2","admin")).unchanged,[id]);
+ await assert.rejects(svc.bulkEditIp([id],"bad-ip","admin"),/valid IPv4/);
+ await assert.rejects(svc.bulkEditIp(["invalid"],"192.0.2.2","admin"),/valid allocation IDs/);
+});
+test("previous heartbeat cannot override a newer confirmed start or stop",async()=>{
+ const {serviceRuntimeStatus}=await import("../apps/api/dist/modules/services/services.service.js");
+ const now=Date.now(),id="abc";
+ const node={status:"active",online:true,lastHeartbeatAt:new Date(now-5000),ip:"192.0.2.1",lastHeartbeat:{serviceRuntimeComplete:true,serviceRuntime:{[id]:"healthy"},publicIpv4:"192.0.2.1",publicIpSource:"aws-imdsv2"}};
+ const service={_id:id,type:"minecraft",status:"offline",activity:[{at:new Date(now-1000),action:"stop.confirmed",ok:true}]};
+ assert.equal(serviceRuntimeStatus(service,node,now),"offline");
+ const start={...service,status:"online",activity:[{at:new Date(now-1000),action:"start.confirmed",ok:true}]};
+ assert.equal(serviceRuntimeStatus(start,{...node,lastHeartbeat:{...node.lastHeartbeat,serviceRuntime:{}}},now),"running-unverified");
+ assert.equal(serviceRuntimeStatus(start,{...node,lastHeartbeatAt:new Date(now)},now),"healthy");
+});

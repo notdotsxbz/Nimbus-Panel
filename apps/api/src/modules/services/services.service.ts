@@ -80,7 +80,7 @@ function installationFailure(error: unknown): string {
 
 /** A runtime observation is independent of the persisted lifecycle state.
  * Never turn an unreachable node or an old agent into a green status. */
-export function serviceRuntimeStatus(service: { _id: unknown; status: string; type: string }, node: {
+export function serviceRuntimeStatus(service: { _id: unknown; status: string; type: string; activity?: {at:Date;action:string;ok:boolean}[] }, node: {
   status?: string; online?: boolean; lastHeartbeatAt?: Date; ip?: string;
   lastHeartbeat?: { serviceRuntime?: Record<string, string>; serviceRuntimeComplete?: boolean; publicIpv4?: string; publicIpSource?: string };
 } | null, now = Date.now()): string {
@@ -88,6 +88,14 @@ export function serviceRuntimeStatus(service: { _id: unknown; status: string; ty
   if (!node || node.status === "retired" || node.online !== true || !node.lastHeartbeatAt ||
       !Number.isFinite(new Date(node.lastHeartbeatAt).getTime()) ||
       now - new Date(node.lastHeartbeatAt).getTime() > 60_000) return "node-offline";
+  // A heartbeat captured before the latest confirmed power action describes
+  // the previous container state. Do not display it as fresh verification.
+  const confirmed = [...(service.activity??[])].reverse().find(a=>a.ok&&["start.confirmed","stop.confirmed","restart.confirmed"].includes(a.action));
+  if(confirmed&&new Date(confirmed.at).getTime()>new Date(node.lastHeartbeatAt).getTime()){
+    if(confirmed.action==="stop.confirmed"&&service.status==="offline")return "offline";
+    if(confirmed.action!=="stop.confirmed"&&service.status==="online")return "running-unverified";
+    return "unverified";
+  }
   if (node.lastHeartbeat?.serviceRuntimeComplete !== true) return "unverified";
   // MongoDB/Mongoose can omit an empty object. The explicit completion flag
   // differentiates an empty successful inventory from an unavailable engine.
