@@ -59,6 +59,22 @@ export default function AdminServices() {
   const [catalog, setCatalog] = useState<SoftwareCatalogRow[]>([]);
   const [catalogVersions, setCatalogVersions] = useState<SoftwareVersionRow[]>([]);
   const [serviceType, setServiceType] = useState("minecraft");
+  const [vmMode, setVmMode] = useState<"clone" | "attach">("clone");
+  const [vmProviderReady, setVmProviderReady] = useState(false);
+  const [vmTemplates, setVmTemplates] = useState<{vmid:number;name:string}[]>([]);
+  const [vmLoading, setVmLoading] = useState(false);
+  const [vmError, setVmError] = useState("");
+  const loadVmProvider = async () => {
+    setVmLoading(true); setVmProviderReady(false); setVmTemplates([]); setVmError("");
+    try {
+      const provider = await api.get<{configured:boolean;templates:number[]}>("/virtual-machines/provider");
+      if (!provider.configured) { setVmError("Connect a Proxmox KVM provider first."); return; }
+      const available = await api.get<{vmid:number;name:string}[]>("/virtual-machines/provider/templates");
+      setVmTemplates(available.filter(t => provider.templates.includes(t.vmid)));
+      setVmProviderReady(true);
+    } catch (e) { setVmError(e instanceof Error ? e.message : "Could not verify the VPS provider."); }
+    finally { setVmLoading(false); }
+  };
   const [exactVersion,setExactVersion]=useState("");
   const [softwareId, setSoftwareId] = useState("");
   const [versionId, setVersionId] = useState("");
@@ -119,6 +135,7 @@ export default function AdminServices() {
   const changeServiceType = async (type: string) => {
     setServiceType(type);
     setExactVersion("");
+    if (type === "vps") { setVmMode("clone"); await loadVmProvider(); return; }
     const first = (type === "minecraft" ? catalog.find(item => item.enabled && item.identifier === "minecraft-vanilla" && item.installationConfig?.method === "docker-image-template") : undefined) ?? catalog.find(item => item.enabled && item.serviceTypes.includes(type) && item.installationConfig?.method === "docker-image-template");
     setSoftwareId(first?._id ?? "");
     setVersionId("");
@@ -131,6 +148,7 @@ export default function AdminServices() {
 
   const openWizard = async () => {
     setOpen(true);
+    setServiceType("minecraft");
     setExactVersion("");
     setWizardLoading(true);
     setNodes([]);
@@ -140,11 +158,14 @@ export default function AdminServices() {
     setSoftwareId("");
     setVersionId("");
     try {
-      const [u, n, softwareRows] = await Promise.all([
+      const [userResult, nodeResult, softwareResult] = await Promise.allSettled([
         api.get<{ items: { _id: string; username: string; role?: string }[] }>("/users"),
         api.get<NodeOption[]>("/nodes/capacity"),
         api.get<SoftwareCatalogRow[]>("/software"),
       ]);
+      if (userResult.status === "rejected") throw userResult.reason;
+      const u = userResult.value, n = nodeResult.status === "fulfilled" ? nodeResult.value : [];
+      const softwareRows = softwareResult.status === "fulfilled" ? softwareResult.value : [];
       setUsers((u.items ?? []).filter(user => user.role === "customer"));
       setNodes(n);
       setNodeId(n.length === 1 ? n[0].nodeId : "");
@@ -178,6 +199,20 @@ export default function AdminServices() {
     const f = new FormData(e.currentTarget);
     setCreating(true);
     try {
+      if (serviceType === "vps") {
+        if (!vmProviderReady || vmLoading) return;
+        const templateId = Number(f.get("templateId"));
+        if (vmMode === "clone" && !vmTemplates.some(t => t.vmid === templateId)) {
+          show("Select an approved OS template.", "err"); return;
+        }
+        await api.post("/virtual-machines/" + vmMode, {
+          ownerId: f.get("ownerId"), vmid: Number(f.get("vmid")),
+          ...(vmMode === "clone" ? { name: String(f.get("name")).trim(), templateId } : {}),
+        });
+        setOpen(false);
+        show(vmMode === "clone" ? "VPS clone requested. Check Virtual Machines for confirmation." : "Existing VPS assigned to customer.", "ok");
+        return;
+      }
       if (!nodes.length) {
         show("No healthy compute node available. Verify the node agent heartbeat under Admin → Nodes.", "err");
         return;
@@ -216,7 +251,7 @@ export default function AdminServices() {
     } catch (err) {
       if (err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 504)) {
         setOpen(false);
-        show("Creation response was interrupted. Check All Services before creating again.", "info");
+        show(serviceType === "vps" ? "VPS response interrupted. Check Virtual Machines and Proxmox before retrying." : "Creation response was interrupted. Check All Services before creating again.", "info");
         await load();
       } else show(err instanceof Error ? err.message : "Assignment failed", "err");
     } finally { setCreating(false); }
@@ -301,7 +336,7 @@ export default function AdminServices() {
           <h1 className="text-2xl font-semibold">All Services</h1>
           <p className="mt-1 text-sm text-muted">Assign and manage every hosted service.</p>
         </div>
-        <button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button>
+        <div className="flex flex-wrap gap-2"><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
       </header>
 
       <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>
@@ -351,7 +386,7 @@ export default function AdminServices() {
         <form onSubmit={create} className="grid grid-cols-2 gap-4">
           <p className="col-span-2 text-sm text-muted">Choose a customer, software and node. The recommended version is selected automatically. Review the resource limits, then create the service.</p>
           {wizardLoading && <p className="col-span-2 text-sm text-muted" role="status">Checking nodes, customers and available software…</p>}
-          {!wizardLoading && !nodes.length && <p className="col-span-2 text-sm text-amber-300">No healthy node found. <a className="underline" href="/admin/nodes">Set up a compute node</a> first.</p>}
+          {serviceType !== "vps" && !wizardLoading && !nodes.length && <p className="col-span-2 text-sm text-amber-300">No healthy node found. <a className="underline" href="/admin/nodes">Set up a compute node</a> first.</p>}
           <div className="col-span-2">
             <label className="label" htmlFor="s-owner">Customer</label>
             <select id="s-owner" name="ownerId" required className="input" defaultValue={users.length === 1 ? users[0]._id : ""}>
@@ -361,14 +396,15 @@ export default function AdminServices() {
               ))}
             </select>
           </div>
-          <div>
+          {(serviceType !== "vps" || vmMode === "clone") && <div>
             <label className="label" htmlFor="s-name">Service name</label>
-            <input id="s-name" name="name" required className="input" placeholder="mc-survival" />
-          </div>
+            <input id="s-name" name="name" required className="input" placeholder={serviceType==="vps"?"ubuntu-vps":"mc-survival"} pattern={serviceType==="vps"?"[A-Za-z0-9][A-Za-z0-9-]{0,62}":undefined} />
+          </div>}
           <div>
             <label className="label" htmlFor="s-type">Type</label>
             <select id="s-type" name="type" className="input" value={serviceType} onChange={event => void changeServiceType(event.target.value)}>
               <option value="minecraft">Minecraft</option>
+              <option value="vps">VPS (KVM / Ubuntu)</option>
               <option value="discord">Discord Bot</option>
               <option value="website">Website</option>
               <option value="backend">Backend</option>
@@ -381,6 +417,20 @@ export default function AdminServices() {
               <option value="docker">Docker</option>
             </select>
           </div>
+          {serviceType === "vps" ? <div className="col-span-2 space-y-3">
+            <p className="text-sm text-muted">Real virtual machines use Proxmox KVM, not Docker. CPU, RAM, disk and network come from the template and can be managed in Virtual Machines.</p>
+            {vmLoading && <p role="status">Checking Proxmox provider…</p>}
+            {vmError && <p role="alert" className="text-sm text-amber-300">{vmError}</p>}
+            <Link className="underline text-sm" href="/admin/virtual-machines">Configure provider / manage virtual machines</Link>
+            {vmProviderReady && <>
+              <label className="label">Provisioning method<select className="input" value={vmMode} onChange={e=>setVmMode(e.target.value as "clone"|"attach")}><option value="clone">Deploy an OS template</option><option value="attach">Assign an existing VM</option></select></label>
+              <label className="label">VM ID<input className="input" type="number" name="vmid" required min={100} max={999999999} step={1} placeholder="Unused ID for a new VM" /></label>
+              {vmMode === "clone" && <label className="label">Approved operating system<select className="input" name="templateId" required defaultValue=""><option value="">Choose an OS (e.g. Ubuntu)</option>{vmTemplates.map(t=><option key={t.vmid} value={t.vmid}>{t.name} (#{t.vmid})</option>)}</select></label>}
+              {vmMode==="clone" && !vmTemplates.length && <p className="text-sm text-amber-300">Create and approve an Ubuntu QEMU template in the provider settings first.</p>}
+              <p className="text-xs text-muted">VM plan expiry is not managed by Docker service expiry. Cloning creates a new VM with the selected template; it does not overwrite another VM.</p>
+              <button className="btn-primary w-full" disabled={creating || vmLoading || (vmMode==="clone"&&!vmTemplates.length)}>{creating?"Submitting…":vmMode==="clone"?"Deploy VPS":"Assign VPS"}</button>
+            </>}
+          </div> : <>
           <div className="col-span-2">
             <label className="label" htmlFor="s-node">Node (only healthy nodes with capacity are listed)</label>
             <select id="s-node" name="nodeId" required className="input" value={nodeId} onChange={event => setNodeId(event.target.value)}>
@@ -431,6 +481,7 @@ export default function AdminServices() {
           <div className="col-span-2">
             <button className="btn-primary w-full disabled:opacity-50" disabled={creating || wizardLoading || !nodes.length || !softwareId || (!versionId && !(serviceType === "minecraft" && exactVersion.trim()))}>{creating ? "Installing service… do not submit again" : "Create & install service"}</button>
           </div>
+          </>}
         </form>
       </Modal>
 
