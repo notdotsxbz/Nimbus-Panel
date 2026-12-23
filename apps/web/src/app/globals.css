@@ -304,3 +304,25 @@ html.low-bandwidth .nimbus-nav *, html.low-bandwidth .nimbus-drawer { animation:
 .nimbus-plan-counter-soon .nimbus-plan-digits { color:#fcd34d; }
 @media(prefers-reduced-motion:reduce) { .nimbus-pill-tab::before { transition:none; } }
 html[data-animations="off"] .nimbus-pill-tab::before { transition:none!important; }
+
+/* Theme-native ticket, sign-in and assistant transitions. */
+.nimbus-ticket-alert { border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 700; background: var(--nb-status-error); color: #111; white-space: nowrap; }
+.nimbus-specular { position: relative; isolation: isolate; overflow: hidden; }
+.nimbus-specular::after { content:""; position:absolute; inset:-50%; pointer-events:none; background: linear-gradient(115deg,transparent 38%,rgba(255,255,255,.22) 48%,transparent 58%); transform: translateX(-100%); transition:transform .65s ease; }
+.nimbus-specular:hover::after,.nimbus-specular:focus-visible::after { transform:translateX(100%); }
+.nimbus-auth-layout { overflow-x:clip; }
+.nimbus-auth-art { isolation:isolate; overflow:hidden; mask-image:linear-gradient(90deg,#000 0%,#000 70%,transparent 100%); background:color-mix(in srgb,var(--nb-bg) 76%,transparent); }
+.nimbus-auth-art::after { content:""; position:absolute; inset:0; pointer-events:none; background:linear-gradient(0deg,var(--nb-bg),transparent 65%); }
+.nimbus-auth-caption { background:linear-gradient(0deg,var(--nb-bg),transparent); }
+.nimbus-spiral { position:absolute; inset:0; perspective:900px; overflow:hidden; }
+.nimbus-spiral img { position:absolute; top:39%; left:44%; width:clamp(180px,24vw,340px); aspect-ratio:16/10; object-fit:cover; border-radius:20px; border:1px solid var(--nb-border-strong); box-shadow:0 14px 40px #0007; opacity:.72; animation:nimbus-spiral 22s linear infinite; animation-delay:calc(var(--spiral-index)*-1.8333s); }
+@keyframes nimbus-spiral { 0% {transform:translate(-50%,-50%) rotate(0deg) translateX(35px) scale(.22);opacity:0} 15%{opacity:.75} 75%{opacity:.65} 100%{transform:translate(-50%,-50%) rotate(350deg) translateX(420px) scale(1.1);opacity:0} }
+.nimbus-assistant-menu { animation:nimbus-assistant-in .32s cubic-bezier(.2,.8,.2,1) both; }
+.nimbus-assistant-menu > * { animation:nimbus-assistant-in .3s ease both; }
+.nimbus-assistant-menu > :nth-child(2){animation-delay:.04s}.nimbus-assistant-menu > :nth-child(3){animation-delay:.08s}.nimbus-assistant-menu > :nth-child(4){animation-delay:.12s}
+@keyframes nimbus-assistant-in { from { opacity:0; transform:translateX(22px); } to { opacity:1; transform:translateX(0); } }
+.nimbus-rocket-loader { background:var(--nb-bg); color:var(--nb-text); }
+.nimbus-rocket { filter:drop-shadow(0 0 18px color-mix(in srgb,var(--nb-primary) 30%,transparent)); }
+.nimbus-rocket-powered { color:var(--nb-text-muted); }.nimbus-rocket-powered strong{color:var(--nb-text)}
+@media(prefers-reduced-motion:reduce){.nimbus-specular::after,.nimbus-assistant-menu,.nimbus-assistant-menu>*{animation:none!important;transition:none!important}}
+html[data-animations="off"] .nimbus-assistant-menu,html[data-animations="off"] .nimbus-assistant-menu>*,html.low-bandwidth .nimbus-assistant-menu,html.low-bandwidth .nimbus-assistant-menu>*{animation:none!important}

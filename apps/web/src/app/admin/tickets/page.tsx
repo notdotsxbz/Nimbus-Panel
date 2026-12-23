@@ -10,6 +10,11 @@ interface TicketRow {
   status: "open" | "in_progress" | "waiting" | "closed";
   priority: string;
   updatedAt: string;
+  unread?: boolean;
+  aiEnabled?: boolean;
+  aiConsent?: boolean;
+  handoffSummary?: string;
+  customerArchived?: boolean;
   ownerId?: { username?: string; email?: string } | null;
 }
 
@@ -21,6 +26,7 @@ interface Message {
 
 interface TicketDetail extends TicketRow {
   messages: Message[];
+  readThrough?:string;
 }
 
 const STATUSES = ["open", "in_progress", "waiting", "closed"] as const;
@@ -32,6 +38,7 @@ export default function AdminTickets() {
   const [tickets, setTickets] = useState<TicketRow[] | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [sending,setSending]=useState(false);
   const { show, node } = useToast();
 
   const load = useCallback(async (silent=false) => {
@@ -52,13 +59,14 @@ export default function AdminTickets() {
   useEffect(()=>{
     if(!detailId)return;
     let active=true;let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{try{if(!document.hidden){const row=await api.get<TicketDetail>(`/tickets/${detailId}`);if(active)setDetail(previous=>previous?._id===detailId&&Date.parse(row.updatedAt)>=Date.parse(previous.updatedAt)?row:previous);}}catch{}finally{if(active)timer=setTimeout(refresh,5000);}};
+    const refresh=async()=>{try{if(!document.hidden){const row=await api.get<TicketDetail>(`/tickets/${detailId}`);if(active){setDetail(previous=>previous?._id===detailId&&Date.parse(row.updatedAt)>=Date.parse(previous.updatedAt)?row:previous);if(row.readThrough)await api.post(`/tickets/${detailId}/read`,{through:row.readThrough});}}}catch{}finally{if(active)timer=setTimeout(refresh,5000);}};
     timer=setTimeout(refresh,5000);return()=>{active=false;clearTimeout(timer);};
   },[detailId]);
 
   const openDetail = async (id: string) => {
     try {
-      setDetail(await api.get<TicketDetail>(`/tickets/${id}`));
+      const row=await api.get<TicketDetail>(`/tickets/${id}`);setDetail(row);
+      if(row.readThrough)await api.post(`/tickets/${id}/read`,{through:row.readThrough});void load(true);
     } catch (err) {
       show(err instanceof Error ? err.message : "Failed to load ticket", "err");
     }
@@ -69,7 +77,8 @@ export default function AdminTickets() {
     if (!detail) return;
     const form=e.currentTarget;
     const body = String(new FormData(form).get("body") ?? "").trim();
-    if (!body) return;
+    if (!body||sending) return;
+    setSending(true);
     try {
       setDetail(await api.post<TicketDetail>(`/tickets/${detail._id}/reply`, { body }));
       form.reset();
@@ -77,7 +86,7 @@ export default function AdminTickets() {
       void load();
     } catch (err) {
       show(err instanceof Error ? err.message : "Reply failed", "err");
-    }
+    }finally{setSending(false);}
   };
 
   const deleteTicket = async (ticket: TicketRow) => {
@@ -103,6 +112,13 @@ export default function AdminTickets() {
     }
   };
 
+  async function toggleAI(enabled:boolean){
+    if(!detail||sending)return;setSending(true);
+    try{setDetail(await api.post<TicketDetail>(`/tickets/${detail._id}/ai`,{enabled}));void load(true);}
+    catch(e){show(e instanceof Error?e.message:"Could not update support mode","err");}
+    finally{setSending(false);}
+  }
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -125,15 +141,15 @@ export default function AdminTickets() {
           {tickets.map((t) => (
             <GlassCard key={t._id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
-                <p className="font-medium">{t.subject}</p>
+                <p className="flex items-center gap-2 font-medium">{t.subject}{t.unread&&<span className="nimbus-ticket-alert" aria-label="Unread message">● New</span>}{t.customerArchived&&<span className="text-xs text-muted">Archived by customer</span>}</p>
                 <p className="text-xs text-muted">
                   {typeof t.ownerId === "object" ? t.ownerId?.username ?? "unknown" : "unknown"} · {t.priority} · updated {new Date(t.updatedAt).toLocaleString()}
                 </p>
               </div>
               <div className="flex items-center gap-3">
                 <span className="glass-soft rounded-lg px-2.5 py-1 text-xs">{STATUS_LABELS[t.status]}</span>
-                <button className="btn-ghost !px-3 !py-1.5 text-xs" onClick={() => void openDetail(t._id)}>Open</button>
-                <button className="btn-danger !px-3 !py-1.5 text-xs" onClick={() => void deleteTicket(t)}>Delete</button>
+                <button className="btn-ghost nimbus-specular !px-3 !py-1.5 text-xs" onClick={() => void openDetail(t._id)}>Open</button>
+                <button className="btn-danger nimbus-specular !px-3 !py-1.5 text-xs" onClick={() => void deleteTicket(t)}>Delete</button>
               </div>
             </GlassCard>
           ))}
@@ -154,11 +170,13 @@ export default function AdminTickets() {
                 </button>
               ))}
             </div>
+            <div className="glass-soft flex flex-wrap items-center justify-between gap-2 p-3"><span className="text-sm">{detail.aiEnabled?"AI handling ticket":"Human support"}</span><button className="btn-ghost nimbus-specular text-xs" disabled={sending||detail.status==="closed"||(!detail.aiEnabled&&!detail.aiConsent)} onClick={()=>void toggleAI(!detail.aiEnabled)}>{detail.aiEnabled?"Disable AI / take over":"Enable AI"}</button></div>
+            {detail.handoffSummary&&<div className="glass-soft p-3"><p className="font-medium text-xs">Handoff summary</p><p className="mt-2 whitespace-pre-wrap text-xs">{detail.handoffSummary}</p></div>}
             <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
               {detail.messages.map((m, i) => (
                 <div key={i} className={`glass-soft p-3 text-sm ${m.authorRole !== "customer" ? "border border-white/20" : ""}`}>
                   <p className="text-[10px] uppercase tracking-wider text-muted">
-                    {m.authorRole === "customer" ? "Customer" : "Support"} · {new Date(m.at).toLocaleString()}
+                    {m.authorRole === "ai" ? "Nimbus AI" : m.authorRole === "customer" ? "Customer" : "Support"} · {new Date(m.at).toLocaleString()}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap">{m.body}</p>
                 </div>
@@ -166,7 +184,7 @@ export default function AdminTickets() {
             </div>
             <form onSubmit={reply} className="flex gap-2">
               <input name="body" required maxLength={4000} className="input" placeholder="Reply to customer…" aria-label="Staff reply" />
-              <button className="btn-primary !px-4 text-xs" type="submit">Send</button>
+              <button className="btn-primary !px-4 text-xs" disabled={sending} type="submit">Send</button>
             </form>
           </div>
         ) : null}

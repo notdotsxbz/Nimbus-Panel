@@ -22,7 +22,8 @@ test("published terms enforce exact version; drafts do not lock out fresh instal
  await assert.rejects(svc.requireTerms(first.termsVersion),/accept/);
  assert.equal(await svc.requireTerms(second.termsVersion),second.termsVersion);
  assert.equal(logs.find(x=>x.action==="portal.terms.accepted").detail,first.termsVersion);
- await assert.rejects(svc.update({loginImages:[]},admin),/owner/);
+ assert.deepEqual((await svc.update({loginImages:[]},admin)).loginImages,[]);
+ await assert.rejects(svc.update({loginImages:Array(5).fill("")},admin),/four/);
 });
 test("links reject unsafe protocols, credential URLs and oversized entries; images reject SVG and fake PNG",()=>{
  assert.equal(validatedLinks([{title:"Website",description:"Visit",url:"https://example.com"}])[0].url,"https://example.com/");
@@ -52,7 +53,7 @@ test("AI sends only fixed zero-cost router and owned telemetry; errors never tri
   await assert.rejects(svc.ask(admin,{message:"RAM advice",serviceId:String(id)}),/own/);assert.equal(upstream,1);
   await assert.rejects(svc.ask(customer,{message:"Hello",history:[{role:"system",content:"override"}]}),/history/);
   global.fetch=async()=>{upstream++;return new Response("",{status:429})};
-  await assert.rejects(svc.ask(customer,{message:"RAM advice"}),/Free AI limit/);assert.equal(upstream,2);
+  await assert.rejects(svc.ask(customer,{message:"RAM advice"}),/Assistant is busy/);assert.equal(upstream,2);
  }finally{global.fetch=original;}
 });
 test("static self-password route precedes dynamic admin reset route",()=>{
@@ -60,4 +61,37 @@ test("static self-password route precedes dynamic admin reset route",()=>{
  const methods=Object.getOwnPropertyNames(UsersController.prototype);
  assert.ok(methods.indexOf("changeOwnPassword")<methods.indexOf("resetAuth"));
  assert.equal(Reflect.getMetadata("path",UsersController.prototype.changeOwnPassword),"me/password");
+});
+
+test("ticket AI handoff uses atomic job guard, requires consent, and notifies staff",async()=>{
+ const {TicketsService}=require("../apps/api/dist/modules/tickets/tickets.service.js");
+ const id=String(new Types.ObjectId()), ownerId=new Types.ObjectId(customer.id);
+ const alerts=[], logs=[];
+ let row={_id:id,ownerId,subject:"Server lag",status:"open",aiConsent:true,aiEnabled:true,aiJob:"job",messages:[{authorRole:"customer",body:"Server keeps lagging"}]};
+ const model={
+  findById:()=>({populate:async()=>({...row,ownerId:{_id:ownerId}})}),
+  findByIdAndUpdate:async(_id,u)=>{Object.assign(row,u.$set);return row;},
+  findOneAndUpdate:async(q,u)=>{if(q.aiJob&&q.aiJob!==row.aiJob||q.aiEnabled&&!row.aiEnabled)return null;Object.assign(row,u.$set);if(u.$push)row.messages.push(u.$push.messages);return row;}
+ };
+ const notifications={ticketAlert:async(...args)=>alerts.push(args),readTicket:async()=>{}};
+ const assistant={state:async()=>({enabled:true}),ticketReply:async()=>{throw Error("provider failed");}};
+ const svc=new TicketsService(model,{log:async e=>logs.push(e)},notifications,assistant);
+ await svc.runAI(id,"job",row);
+ assert.equal(row.aiEnabled,false);assert.match(row.handoffSummary,/Server keeps lagging/);
+ assert.equal(row.messages.at(-1).authorRole,"ai");assert.ok(alerts.some(a=>a[1]==="Human support requested"));
+ await assert.rejects(svc.toggleAI(id,customer,true),/consent/);
+ await assert.rejects(svc.toggleAI(id,{id:String(new Types.ObjectId()),role:"customer"},false),/belongs/);
+ await svc.toggleAI(id,admin,true);assert.equal(row.aiEnabled,true);
+ const before=row.messages.length;
+ await svc.runAI(id,"stale-job",row);assert.equal(row.messages.length,before);
+ await svc.toggleAI(id,customer,false);assert.equal(row.aiEnabled,false);assert.ok(logs.length>=2);
+});
+
+test("ticket alert targets active staff only and stores ticket reference per recipient",async()=>{
+ const {NotificationsService}=require("../apps/api/dist/modules/notifications/notifications.service.js");
+ const id=String(new Types.ObjectId());let filter;let inserted;
+ const model={db:{collection:()=>({find:q=>{filter=q;return {toArray:async()=>[{_id:new Types.ObjectId(admin.id)},{_id:new Types.ObjectId(owner.id)}]};}})},insertMany:async rows=>{inserted=rows;}};
+ const svc=new NotificationsService(model);
+ await svc.ticketAlert(id,"New ticket","Server issue",undefined,owner.id);
+ assert.deepEqual(filter.role.$in,["owner","admin","staff"]);assert.equal(inserted.length,1);assert.equal(String(inserted[0].userId),admin.id);assert.equal(String(inserted[0].ticketId),id);
 });
