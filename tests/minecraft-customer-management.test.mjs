@@ -109,3 +109,47 @@ test("only service owner can grant validated permissions, using an atomic capped
  const result=await svc.grantAccess(String(id),owner,"delegate@example.com",["logs"]);
  assert.deepEqual(result[0].permissions,["overview","logs"]);assert.equal(writes,1);
 });
+
+test("player controls only accept exact names and allowlisted game actions; inventory includes ender chest",()=>{
+ const {parsePlayerData,playerActionCommand,playerRoster}=require("../apps/api/dist/modules/console-files/minecraft-players.js");
+ assert.equal(playerActionCommand("Alex","op"),"op Alex");
+ assert.equal(playerActionCommand("@a","op"),null);
+ assert.equal(playerActionCommand("Alex\nstop","heal"),null);
+ assert.equal(playerActionCommand("Alex\n","heal"),null);
+ assert.equal(playerActionCommand("Alex","constructor"),null);
+ assert.deepEqual(playerRoster('[{"name":"Alex","ip":"secret"}]'),["Alex"]);
+ assert.equal(playerRoster("broken"),null);
+ const data=parsePlayerData({EnderItems:'Alex has the following entity data: [{Slot: 3b, id: "minecraft:stone", count: 2}]'});
+ assert.deepEqual(data.enderChest,[{slot:3,id:"minecraft:stone",count:2}]);
+ assert.equal(data.inventory,null);
+});
+test("delegated player inspection does not grant command access",async()=>{
+ let agentCalls=0;
+ const controller=new ConsoleFilesController({get:async(id,user,permission)=>{if(permission==="console")throw Error("denied");return {_id:"service",nodeId:"node",type:"minecraft"};}},{get:async()=>({}),agentCall:async()=>{agentCalls++;}},{});
+ await assert.rejects(controller.playerAction("service","Alex",{id:"viewer"},{action:"op"}),/denied/);
+ assert.equal(agentCalls,0);
+});
+test("mod catalog rejects plugin-mode queries on mod loaders",async()=>{
+ const {pluginInstallDirectory}=require("../apps/api/dist/modules/console-files/minecraft-plugins.controller.js");
+ assert.equal(pluginInstallDirectory("fabric"),"/mods/");
+ const controller=new MinecraftPluginsController({get:async()=>({type:"minecraft",software:"minecraft-fabric",softwareVersion:"1.21.4"})},{},{modrinthToken:()=>assert.fail("wrong catalog requested")},{});
+ await assert.rejects(controller.search("id",actor,"","0","plugins"),/does not support/);
+});
+
+test("dashboard counts unique customers with owned current services or ready VMs, not every registered user",async()=>{
+ const {ServicesService}=require("../apps/api/dist/modules/services/services.service.js");
+ const services={countDocuments:async()=>0,find:()=>({select:async()=>[]}),aggregate:async()=>[]};
+ const users={aggregate:async pipeline=>{
+  assert.deepEqual(pipeline[0].$match,{role:"customer",deletedAt:null});
+  assert.equal(pipeline[1].$lookup.from,"services");
+  assert.equal(pipeline[1].$lookup.localField,"_id");
+  assert.equal(pipeline[1].$lookup.pipeline[0].$match.deletionPending.$ne,true);
+  assert.equal(pipeline[1].$lookup.pipeline[0].$match.subscriptionStatus.$ne,"expired");
+  assert.equal(pipeline[2].$lookup.from,"virtual_machines");
+  assert.deepEqual(pipeline.at(-1),{$count:"count"});
+  return [{count:3}];
+ }};
+ const svc=new ServicesService(services,users,{},{},{});
+ svc.runtimeViews=async()=>[];
+ assert.equal((await svc.stats()).customerCount,3);
+});

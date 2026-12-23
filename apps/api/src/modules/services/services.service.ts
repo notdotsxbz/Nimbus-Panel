@@ -839,15 +839,22 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   }
 
   async stats() {
-    const [total, active, expired, suspended, byStatus] = await Promise.all([
+    const [total, active, expired, suspended, byStatus, customers] = await Promise.all([
       this.services.countDocuments(),
       this.services.find({ status: { $in: ["online", "offline"] } }).select("_id nodeId type status"),
       this.services.countDocuments({ subscriptionStatus: "expired" }),
       this.services.countDocuments({ status: "suspended" }),
       this.services.aggregate([{ $group: { _id: "$type", count: { $sum: 1 } } }]),
+      this.users.aggregate<{count:number}>([
+        {$match:{role:"customer",deletedAt:null}},
+        {$lookup:{from:"services",localField:"_id",foreignField:"ownerId",pipeline:[{$match:{deletionPending:{$ne:true},subscriptionStatus:{$ne:"expired"},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]}},{$limit:1},{$project:{_id:1}}],as:"ownedServices"}},
+        {$lookup:{from:"virtual_machines",localField:"_id",foreignField:"ownerId",pipeline:[{$match:{state:"ready"}},{$limit:1},{$project:{_id:1}}],as:"ownedVms"}},
+        {$match:{$or:[{"ownedServices.0":{$exists:true}},{"ownedVms.0":{$exists:true}}]}},
+        {$count:"count"},
+      ]),
     ]);
     const runtime = await this.runtimeViews(active);
-    return { total, active: runtime.filter(row => ["healthy", "running"].includes(row.runtimeStatus)).length, expired, suspended, byType: byStatus };
+    return { total, customerCount: customers[0]?.count ?? 0, active: runtime.filter(row => ["healthy", "running"].includes(row.runtimeStatus)).length, expired, suspended, byType: byStatus };
   }
 
   private allocatedRam(nodeId: string, excludeId?: string) {

@@ -6,8 +6,7 @@ import { currentUser } from "@/lib/api";
 import { GlassCard, Stat, StatusBadge } from "@/components/glass";
 
 interface DashboardData {
-  users: number;
-  services: { total: number; active: number; expired: number; suspended: number };
+  services: { customerCount: number; total: number; active: number; expired: number; suspended: number };
   nodes: { online: number; offline: number; ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number };
 }
 
@@ -29,14 +28,12 @@ export default function AdminDashboard() {
           api.get<{ items?: { connection?: { status: string }; ramTotalMb: number }[] } | { connection?: { status: string }; ramTotalMb: number }[]>("/nodes"),
           api.get<{ ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number }[]>("/nodes/capacity"),
         ]);
-        const usersRes = await api.get<{ total: number }>("/users");
         // /nodes returns a plain array; tolerate both shapes defensively
         const nodeList = Array.isArray(nodesRaw) ? nodesRaw : nodesRaw.items ?? [];
         const online = nodeList.filter((n) => n.connection?.status === "online").length;
         if (!alive) return;
         setError(null);
         setData({
-          users: usersRes.total,
           services,
           nodes: {
             online,
@@ -74,7 +71,7 @@ export default function AdminDashboard() {
       </header>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-        <Stat label="Customers" value={data?.users ?? "—"} />
+        <Stat label="Customers" value={data?.services.customerCount ?? "—"} hint="Unique customers with a current service or ready VM" />
         <Stat label="Services" value={data?.services.total ?? "—"} />
         <Stat label="Active" value={data?.services.active ?? "—"} />
         <Stat label="Expired" value={data?.services.expired ?? "—"} />
