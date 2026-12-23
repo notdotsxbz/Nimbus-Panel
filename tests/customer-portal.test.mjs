@@ -95,3 +95,19 @@ test("ticket alert targets active staff only and stores ticket reference per rec
  await svc.ticketAlert(id,"New ticket","Server issue",undefined,owner.id);
  assert.deepEqual(filter.role.$in,["owner","admin","staff"]);assert.equal(inserted.length,1);assert.equal(String(inserted[0].userId),admin.id);assert.equal(String(inserted[0].ticketId),id);
 });
+
+
+test("public portal metadata contains only versioned artwork URLs; bytes are separately served and removed images are not available",async()=>{
+ const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII=";
+ let row={terms:"Terms",termsVersion:"current",links:[],loginImages:[png]};
+ const svc=new PortalContentService({collection:()=>({findOne:async()=>row})},{log:async()=>{}});
+ const result=await svc.publicContent();
+ assert.equal(result.termsVersion,"current");
+ assert.match(result.loginImages[0],/^\/api\/v1\/portal\/artwork\/[a-f0-9]{64}$/);
+ assert.doesNotMatch(JSON.stringify(result),/base64/);
+ const hash=result.loginImages[0].split("/").at(-1);
+ const art=await svc.artwork(hash);assert.equal(art.type,"image/png");assert.deepEqual(art.bytes,Buffer.from(png.split(",")[1],"base64"));
+ await assert.rejects(svc.artwork("../private"),/Not Found/);
+ row={...row,loginImages:[]};
+ await assert.rejects(svc.artwork(hash),/Not Found/);
+});
