@@ -19,12 +19,20 @@ test("production Next proxy gates direct panel and login routes and allows verif
   try{
     let ready=false;for(let i=0;i<100;i++){try{await get("/security-check");ready=true;break;}catch{await new Promise(r=>setTimeout(r,100));}}
     assert.equal(ready,true);
-    assert.equal((await get("/login")).status,200);
+    const login=await get("/login");
+    assert.equal(login.status,200);
+    assert.match(await login.text(), /<link[^>]*rel="icon"[^>]*href="\/icon\.svg"/);
     enabled=true;
     for(const path of ["/login","/register","/dashboard/services","/admin/settings"]){
       const response=await get(path);assert.equal(response.status,307);assert.match(response.headers.get("location"),/\/security-check\?next=/);
     }
-    assert.equal((await get("/security-check")).status,200);
+    const security=await get("/security-check");
+    assert.equal(security.status,200);
+    assert.match(await security.text(), /<link[^>]*rel="icon"[^>]*href="\/icon\.svg"/);
+    const icon=await get("/icon.svg");
+    assert.equal(icon.status,200);
+    assert.match(icon.headers.get("content-type"), /image\/svg\+xml/);
+    assert.match(await icon.text(), /<svg/);
     assert.equal((await get("/admin/settings",{cookie:"nimbus_clearance=valid"})).status,200);
     enabled=false;assert.equal((await get("/login")).status,200);
     failure=true;assert.equal((await get("/login")).status,503);
