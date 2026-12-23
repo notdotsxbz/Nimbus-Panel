@@ -91,6 +91,8 @@ export default function AdminNodes() {
   const [allocs, setAllocs] = useState<AllocationRow[] | null>(null);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [checkingAgent, setCheckingAgent] = useState(false);
+  const [poolBusy,setPoolBusy]=useState(false);
+  const [poolResult,setPoolResult]=useState<{nodeId:string;hostname:string|null;created:number;skipped:number}|null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteMode, setDeleteMode] = useState<"safe" | "force">("safe");
@@ -167,6 +169,22 @@ export default function AdminNodes() {
     }
   };
 
+  const createGamePool=async(e:FormEvent<HTMLFormElement>)=>{
+    e.preventDefault();
+    if(!detail||poolBusy||nodesLoadError||detail.connection?.status!=="online"||detail.connection.publicIpStatus!=="matched")return;
+    const nodeId=detail._id;
+    const form=new FormData(e.currentTarget);
+    setPoolBusy(true);setPoolResult(null);
+    try{
+      const result=await api.post<{created:number;skipped:number;hostname:string|null}>("/allocations/bulk",{nodeId,start:Number(form.get("start")),end:Number(form.get("end")),managedDns:true});
+      setPoolResult({nodeId,...result});
+      const allocations=await api.get<AllocationRow[]>(`/nodes/${nodeId}/allocations`);
+      setAllocs(allocations);
+      show("Game port pool saved. Check DNS propagation and game firewall before assigning services.","ok");
+    }catch(error){show(error instanceof Error?error.message:"Could not create game port pool","err");}
+    finally{setPoolBusy(false);}
+  };
+
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (creating) return;
@@ -190,7 +208,7 @@ export default function AdminNodes() {
       // Show the saved node immediately, even if the subsequent list refresh fails.
       setNodes((existing) => existing.some((n) => n._id === res.node._id) ? existing : [...existing, res.node]);
       setOpen(false);
-      setEnroll({ name: res.node.name, token: res.enrollmentToken, forceReenroll: true });
+      setEnroll({ name: res.node.name, token: res.enrollmentToken });
       show("Node registered. Install the agent to bring it online.", "ok");
       void load();
     } catch (err) {
@@ -348,7 +366,7 @@ export default function AdminNodes() {
       <Modal open={open} title="Add Node" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="grid grid-cols-2 gap-4">
           <p className="col-span-2 text-xs text-muted">1. Enter your VPS details below. 2. Copy the generated installation command. 3. Run it on your compute VPS and check that both its heartbeat and command connection are verified.</p>
-          <div className="col-span-2"><label className="label">Server provider</label><select className="input" value={provider} onChange={e => setProvider(e.target.value === "aws" ? "aws" : "vps")}><option value="vps">Normal VPS / dedicated server</option><option value="aws">AWS EC2</option></select><p className="mt-2 text-xs text-muted">{provider === "aws" ? "Use an existing Ubuntu or Debian EC2 instance. Enter its reachable IPv4 address. In its security group allow TCP 7443 from the panel server only, plus the required customer service ports. Connect using EC2 Instance Connect or your configured SSH access, then run the generated enrollment command. No AWS access keys are needed." : "Use an existing Ubuntu or Debian VPS. Allow TCP 7443 from the panel server and required customer service ports in the provider firewall. Connect over SSH and run the generated enrollment command."}</p></div>
+          <div className="col-span-2"><label className="label">Server provider</label><select className="input" value={provider} onChange={e => setProvider(e.target.value === "aws" ? "aws" : "vps")}><option value="vps">Normal VPS / dedicated server</option><option value="aws">AWS EC2</option></select><p className="mt-2 text-xs text-muted">{provider === "aws" ? "Use an existing Ubuntu or Debian EC2 instance. Reuse a dedicated compute security group for nodes in the same VPC: inbound TCP 7443 from the panel security group (or its verified private IP /32), and your approved game ports. Enter the EC2 public IPv4 and, if privately routed, its private IPv4. Connect via SSH or EC2 Instance Connect, then run the enrollment command. No AWS access keys are needed." : "Use an existing Ubuntu or Debian VPS. Allow TCP 7443 from the panel server and required customer service ports in the provider firewall. Connect over SSH and run the generated enrollment command."}</p></div>
           <div className="col-span-2"><label className="label" htmlFor="n-name">Node name</label><input id="n-name" name="name" required className="input" placeholder="minecraft-1" /></div>
           <div><label className="label" htmlFor="n-ip">Public / allocation IP</label><input id="n-ip" name="ip" required className="input" placeholder="103.45.67.89" autoComplete="off" /></div>
           <div><label className="label">AWS game load balancer DNS (optional)<input name="gameIngressHostname" className="input" placeholder="name.elb.region.amazonaws.com"/></label><p className="text-xs text-muted">Deploy and verify the AWS NLB first. This does not enable DDoS protection by itself.</p></div>
@@ -376,6 +394,7 @@ export default function AdminNodes() {
         <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-black/60 p-4 font-mono text-xs leading-relaxed">{enrollCommand(enroll?.token ?? "", enroll?.forceReenroll === true)}</pre>
         <p className="mt-3 text-xs text-muted">Run the command on the separate node VPS, not on the panel VPS. Keep this command private: it contains a single-use token.</p>
         <button className="btn-ghost mt-4 w-full text-xs" onClick={() => void navigator.clipboard.writeText(enrollCommand(enroll?.token ?? "", enroll?.forceReenroll === true))}>Copy installation command</button>
+        <p className="mt-3 text-xs text-muted">After installation, open this node’s Details, test the agent connection and use Quick game setup below to create DNS and allocations without visiting the Allocations page.</p>
       </Modal>
 
       {/* Node details */}
@@ -433,6 +452,18 @@ export default function AdminNodes() {
               ) : <p className="text-muted">{workloads ? "No services on this node." : "Loading…"}</p>}
             </div>
 
+            {(role==="owner"||role==="admin")&&<div className="glass-soft space-y-3 p-3 text-xs">
+              <h3 className="font-medium">Quick game setup</h3>
+              <p className="text-muted">Create a managed DNS-only node hostname and unused TCP allocations using the active Minecraft DNS zone in Settings. Existing ports are kept unchanged.</p>
+              <form onSubmit={createGamePool} className="grid grid-cols-2 gap-2">
+                <label className="label">First port<input name="start" type="number" min={1024} max={65535} defaultValue={4001} required className="input"/></label>
+                <label className="label">Last port<input name="end" type="number" min={1024} max={65535} defaultValue={4050} required className="input"/></label>
+                <button className="btn-primary col-span-2" disabled={poolBusy||nodesLoadError||detail.connection?.status!=="online"||detail.connection.publicIpStatus!=="matched"}>{poolBusy?"Creating…":"Create managed DNS & ports"}</button>
+              </form>
+              {(nodesLoadError||detail.connection?.status!=="online"||detail.connection.publicIpStatus!=="matched")&&<p className="text-amber-300">Verify the heartbeat, command connection and public IP first.</p>}
+              {poolResult?.nodeId===detail._id&&<p role="status" className="break-all">{poolResult.created} created, {poolResult.skipped} existing kept. Hostname: {poolResult.hostname??"not configured"}. DNS may take time to propagate; allow the chosen TCP range in the node firewall. Existing allocations with incorrect domains must be corrected separately.</p>}
+              <p className="text-muted">AWS: reuse the compute security group for additional nodes; never open TCP 7443 to all sources. This action does not modify AWS or UFW firewalls.</p>
+            </div>}
             <div className="glass-soft p-3 text-xs">
               <p className="mb-1 font-medium">Allocations ({allocs?.length ?? "…"})</p>
               {allocs?.length ? (
