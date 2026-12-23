@@ -147,8 +147,8 @@ test("optimization route checks service ownership and confirmed stop before back
 test("CAPTCHA settings encrypt keys, validate before enabling, and override environment fallback",async()=>{
  const {IntegrationsService}=require("../apps/api/dist/modules/integrations/integrations.service.js");
  const {captchaConfig,verifyCaptcha}=require("../apps/api/dist/modules/auth/captcha.js");
- let row=null;
- const settings={findOne:()=>({lean:async()=>row}),updateOne:async(_query,update)=>{row={...update.$set};return {modifiedCount:1};}};
+ let row=null, attackEnabled=false;
+ const settings={db:{collection:()=>({findOne:async()=>({enabled:attackEnabled})})},findOne:()=>({lean:async()=>row}),updateOne:async(_query,update)=>{row={...update.$set};return {modifiedCount:1};}};
  const service=new IntegrationsService(settings);
  const oldFetch=global.fetch;
  const envKeys=["TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY","TURNSTILE_EMERGENCY_DISABLE"];
@@ -171,6 +171,9 @@ test("CAPTCHA settings encrypt keys, validate before enabling, and override envi
   assert.doesNotMatch(JSON.stringify(row),/new-secret/);
   assert.deepEqual(captchaConfig(await service.captchaCredentials()),{enabled:true,siteKey:"new-site"});
   await assert.rejects(verifyCaptcha(undefined,"login",global.fetch,await service.captchaCredentials()),/Complete/);
+  attackEnabled=true;
+  await assert.rejects(service.saveCaptcha({enabled:false},"owner"),/Disable Under Attack Mode/);
+  attackEnabled=false;
   await service.saveCaptcha({enabled:false},"owner");
   assert.equal((await service.captchaCredentials()).enabled,false);
   assert.equal((await service.captchaStatus()).configured,true);

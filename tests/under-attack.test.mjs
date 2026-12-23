@@ -94,3 +94,14 @@ test("Cloudflare updates only Nimbus rule; preserve unrelated rules",async()=>{
   assert.match(calls[1].url,/\/rulesets\/r\/rules\/n$/);
   const body=JSON.parse(calls[1].init.body);assert.equal(body.enabled,false);assert.match(body.expression,/panel\.example\.com/);
 });
+test("Cloudflare rejects DNS-only or mismatched panel host before writing rules",async()=>{
+  let writes=0;
+  const mock=async(url,init)=>{
+    if(init.method!=="GET")writes++;
+    if(String(url).endsWith("/zones/z"))return Response.json({success:true,result:{name:"example.com"}});
+    return Response.json({success:true,result:[{name:"panel.example.com",proxied:false,type:"A"}]});
+  };
+  await assert.rejects(syncCloudflareProtection({token:"t",zoneId:"z"},"panel.example.com",true,mock),/proxied Cloudflare DNS/);
+  await assert.rejects(syncCloudflareProtection({token:"t",zoneId:"z"},"panel.other.com",true,mock),/not in the connected/);
+  assert.equal(writes,0);
+});

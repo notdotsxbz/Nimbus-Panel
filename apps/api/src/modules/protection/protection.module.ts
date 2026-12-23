@@ -12,11 +12,11 @@ import { AuditService } from "../audit/audit.service";
 import { IntegrationsModule } from "../integrations/integrations.module";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { verifyCaptcha } from "../auth/captcha";
-import { syncCloudflareProtection } from "./cloudflare";
+import { syncCloudflareProtection, CloudflareProtectionError } from "./cloudflare";
 
 const COOKIE = "nimbus_clearance";
 const TTL = 2 * 60 * 60 * 1000;
-type State = {_id:string; enabled:boolean; epoch:string; edge:"active"|"disabled"|"pending"|"error"; updatedAt?:Date; updatedBy?:string};
+type State = {_id:string; enabled:boolean; epoch:string; edge:"active"|"disabled"|"pending"|"error"; updatedAt?:Date; updatedBy?:string; edgeError?:string};
 const initial: State = {_id:"under-attack",enabled:false,epoch:"",edge:"disabled"};
 const sign = (value: string) => createHmac("sha256", env.jwtSecret).update("nimbus-under-attack:" + value).digest("base64url");
 export function issueClearance(epoch:string, now=Date.now()) { const value = epoch + "." + (now + TTL); return value + "." + sign(value); }
@@ -50,7 +50,7 @@ export class ProtectionService {
   private async credentials(){return await this.integrations.cloudflareCredentials() ?? (env.cloudflareApiToken && env.cloudflareZoneId ? {token:env.cloudflareApiToken,zoneId:env.cloudflareZoneId}:null);}
   async adminStatus() {
     const [state, captcha, cf]=await Promise.all([this.state(),this.integrations.captchaCredentials(),this.credentials()]);
-    return {enabled:state.enabled,edge:state.edge,ready:!!(captcha.enabled&&captcha.siteKey&&captcha.secret&&cf)};
+    return {enabled:state.enabled,edge:state.edge,edgeError:state.edgeError??"",ready:!!(captcha.enabled&&captcha.siteKey&&captcha.secret&&cf)};
   }
   async verify(token:unknown,res:Response) {
     const state=await this.state();
@@ -79,15 +79,16 @@ export class ProtectionService {
       }
       // Activate origin enforcement before the edge change; on edge failure keep it active.
       const epoch=state.enabled ? state.epoch : randomUUID();
-      await this.collection().updateOne({_id:initial._id},{$set:{enabled:state.enabled||enabled,epoch,edge:"pending",updatedAt:new Date(),updatedBy:actor.id}},{upsert:true});
+      await this.collection().updateOne({_id:initial._id},{$set:{enabled:state.enabled||enabled,epoch,edge:"pending",edgeError:"",updatedAt:new Date(),updatedBy:actor.id}},{upsert:true});
       await this.audit.log({actorId:actor.id,action:enabled?"platform.protection.enable.requested":"platform.protection.disable.requested",sensitive:true});
       try {await syncCloudflareProtection(cf,new URL(env.webUrl).hostname,enabled);}
-      catch {
-        await this.collection().updateOne({_id:initial._id},{$set:{edge:"error"}});
+      catch (error) {
+        const edgeError=error instanceof CloudflareProtectionError ? error.message : "Cloudflare request unavailable";
+        await this.collection().updateOne({_id:initial._id},{$set:{edge:"error",edgeError}});
         await this.audit.log({actorId:actor.id,action:"platform.protection.edge.failed",sensitive:true});
-        throw new ServiceUnavailableException("Cloudflare rule update failed. Origin protection remains active if enabled. Verify the token permissions and retry.");
+        throw new ServiceUnavailableException("Cloudflare rule update failed. Origin protection remains active if enabled. Verify the token permissions and retry. "+edgeError);
       }
-      await this.collection().updateOne({_id:initial._id},{$set:{enabled,edge:enabled?"active":"disabled",epoch:enabled?epoch:randomUUID(),updatedAt:new Date(),updatedBy:actor.id}});
+      await this.collection().updateOne({_id:initial._id},{$set:{enabled,edge:enabled?"active":"disabled",edgeError:"",epoch:enabled?epoch:randomUUID(),updatedAt:new Date(),updatedBy:actor.id}});
       await this.audit.log({actorId:actor.id,action:enabled?"platform.protection.enabled":"platform.protection.disabled",sensitive:true});
       return this.adminStatus();
     }finally{this.changing=false;}
