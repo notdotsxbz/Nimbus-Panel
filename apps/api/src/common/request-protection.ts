@@ -10,7 +10,8 @@ export function requestProtection(maxActive = 200, maxPerMinute = 6000) {
     if (now - windowStart >= 60000) { requests = 0; clients.clear(); windowStart = now; }
     const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
     // Without a configured trusted proxy, loopback is shared by all clients.
-    const sharedProxy = process.env.NIMBUS_TRUST_LOCAL_PROXY !== "true" && /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(ip);
+    const loopback = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(ip);
+    const sharedProxy = loopback && (process.env.NIMBUS_TRUST_LOCAL_PROXY !== "true" || (req.path === "/api/v1/protection/status" && !req.headers["x-forwarded-for"]));
     const clientCount = clients.get(ip) ?? 0;
     if (active >= maxActive || requests >= maxPerMinute || (!sharedProxy && clientCount >= 600)) {
       res.setHeader("Retry-After", active >= maxActive ? "5" : "60");

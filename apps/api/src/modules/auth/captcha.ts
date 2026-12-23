@@ -15,7 +15,7 @@ export function captchaConfig(credentials = environmentCaptcha()) {
   return { enabled: credentials.enabled, siteKey: credentials.enabled ? credentials.siteKey : "" };
 }
 
-export async function verifyCaptcha(token: unknown, action: "login" | "register" | "captcha-settings", request = fetch, credentials = environmentCaptcha()) {
+export async function verifyCaptcha(token: unknown, action: "login" | "register" | "captcha-settings" | "under-attack", request = fetch, credentials = environmentCaptcha()) {
   if (!captchaConfig(credentials).enabled) return;
   if (typeof token !== "string" || !token || token.length > 2048) throw new BadRequestException("Complete the security verification.");
   let result: { success?: boolean; action?: string; hostname?: string };

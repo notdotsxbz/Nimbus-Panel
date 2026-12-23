@@ -23,6 +23,10 @@ function normalizeNetworkError(err: unknown): ApiError {
   return new ApiError(0, "Cannot reach the NIMBUS API server. Check your connection or try again shortly.");
 }
 
+export function redirectForProtection() {
+  if(typeof window!=="undefined" && window.location.pathname!=="/security-check") window.location.replace("/security-check?next="+encodeURIComponent(window.location.pathname+window.location.search));
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = typeof window !== "undefined" ? localStorage.getItem("nimbus.token") : null;
   const controller = new AbortController();
@@ -41,6 +45,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (body?.code==="UNDER_ATTACK") redirectForProtection();
       throw new ApiError(res.status, (body as { message?: string }).message ?? res.statusText, (body as { code?: string }).code);
     }
     if (typeof window !== "undefined" && ["/auth/firebase", "/auth/register", "/auth/owner-local-bootstrap-login", "/auth/login"].includes(path) && body?.mfaRequired === true && typeof body.challengeId === "string") {
@@ -76,7 +81,7 @@ export const api = {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...init.headers,
       },
-    });
+    }).then(async res=>{if(res.status===403){const body=await res.clone().json().catch(()=>null);if(body?.code==="UNDER_ATTACK")redirectForProtection();}return res;});
   },
 };
 

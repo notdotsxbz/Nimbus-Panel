@@ -8,7 +8,7 @@ type Turnstile = {
 };
 const widget = () => (window as Window & { turnstile?: Turnstile }).turnstile;
 
-export function Captcha({ action, onToken, attempt, siteKey }: { action: "login" | "register" | "captcha-settings"; onToken: (token: string | undefined) => void; attempt: number; siteKey?: string }) {
+export function Captcha({ action, onToken, attempt, siteKey }: { action: "login" | "register" | "captcha-settings" | "under-attack"; onToken: (token: string | undefined) => void; attempt: number; siteKey?: string }) {
   const target = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const callback = useRef(onToken);
