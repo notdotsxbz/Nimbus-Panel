@@ -9,7 +9,7 @@ import {normalizeLoginArtwork,readLoginArtwork,writeLoginArtwork} from "@/lib/lo
 export type PortalContent={terms:string;termsVersion:string;termsUpdatedAt?:string;links:{title:string;description:string;url:string}[];loginImages:string[]};
 export function usePortalContent(){
   const [content,setContent]=useState<PortalContent>();const [error,setError]=useState("");
-  useEffect(()=>{let active=true;const load=()=>api.get<PortalContent>("/portal/content").then(c=>{if(active){setContent(c);setError("");}}).catch(()=>{if(active)setError("Could not load panel settings. Please retry.");});void load();return()=>{active=false;};},[]);
+  useEffect(()=>{let active=true;const load=()=>api.get<PortalContent>("/portal/public-content").then(c=>{if(active){setContent(c);setError("");}}).catch(()=>{if(active)setError("Could not load panel settings. Please retry.");});void load();return()=>{active=false;};},[]);
   return {content,error};
 }
 export function TermsConsent({content,error,accepted,onChange}:{content?:PortalContent;error:string;accepted:string|undefined;onChange:(v:string|undefined)=>void}){
@@ -22,6 +22,7 @@ export const termsReady=(content:PortalContent|undefined,accepted:string|undefin
 export function AuthArtwork({content}:{content?:PortalContent}){
   const [images,setImages]=useState<string[]>([]);
   const [motion,setMotion]=useState(false);
+  const [wideScreen,setWideScreen]=useState(false);
   // Paint cached public artwork on returning visits, while the real settings request remains fresh.
   useLayoutEffect(()=>{
     if(content!==undefined){
@@ -35,7 +36,7 @@ export function AuthArtwork({content}:{content?:PortalContent}){
   useLayoutEffect(()=>{
     const media=window.matchMedia("(prefers-reduced-motion: reduce)");
     const wide=window.matchMedia("(min-width: 1024px)");
-    const update=()=>setMotion(wide.matches&&!media.matches&&document.documentElement.dataset.animations!=="off"&&!document.documentElement.classList.contains("low-bandwidth"));
+    const update=()=>{setWideScreen(wide.matches);setMotion(wide.matches&&!media.matches&&document.documentElement.dataset.animations!=="off"&&!document.documentElement.classList.contains("low-bandwidth"));};
     update();
     const observer=new MutationObserver(update);
     observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-animations","class"]});
@@ -45,7 +46,7 @@ export function AuthArtwork({content}:{content?:PortalContent}){
   const items=useMemo(()=>images.length?Array.from({length:12},(_,i)=>({image:images[i%images.length],title:"",href:undefined})):[],[images]);
   return <aside className="nimbus-auth-art relative hidden min-w-0 min-h-dvh lg:flex lg:flex-col lg:justify-end" aria-label="Nimbus hosting artwork">
     
-    {images.length>0&&(motion?<div className="absolute inset-0 pointer-events-none" aria-hidden><DriftWall items={items} columns={4} tileWidth={252} tileHeight={164} gap={16} tilt={10} turn={-12} roll={-9} speed={22} dim={0.72} fade={0.2} parallax={0} lift={0} overlayColor="var(--nb-bg)" eagerImages style={{height:"100%"}}/></div>:<div className="absolute inset-0 bg-cover bg-center nimbus-art-static" style={{backgroundImage:"url("+images[0]+")"}}/>)}
+    {wideScreen&&images.length>0&&(motion?<div className="absolute inset-0 pointer-events-none" aria-hidden><DriftWall items={items} columns={4} tileWidth={252} tileHeight={164} gap={16} tilt={10} turn={-12} roll={-9} speed={22} dim={0.72} fade={0.2} parallax={0} lift={0} overlayColor="var(--nb-bg)" eagerImages style={{height:"100%"}}/></div>:<div className="absolute inset-0 bg-cover bg-center nimbus-art-static" style={{backgroundImage:"url("+images[0]+")"}}/>)}
     {!images.length&&<div aria-hidden className="absolute inset-0 grid place-items-center"><div className="grid w-3/4 rotate-[-9deg] grid-cols-2 gap-5 opacity-80">{["Minecraft","Virtual machines","Backups","Applications","Domains","Monitoring"].map((name,i)=><div key={name} className={"grid aspect-[1.6] place-items-center rounded-3xl border border-white/15 text-lg font-medium shadow-2xl "+(i%2?"bg-[var(--nb-surface)]":"bg-[var(--nb-surface-raised)]")}>{name}</div>)}</div></div>}
     <div className="relative z-10 nimbus-auth-caption px-10 pb-12 pt-32 xl:px-16"><p className="text-xs font-semibold uppercase tracking-[.22em] text-muted">Nimbus hosting</p><h2 className="mt-4 max-w-lg text-4xl font-semibold tracking-tight xl:text-5xl">Your infrastructure, in focus.</h2><p className="mt-4 max-w-md text-sm leading-relaxed text-muted">Manage servers, monitor resources, and keep your worlds and applications running from one place.</p></div>
   </aside>;
