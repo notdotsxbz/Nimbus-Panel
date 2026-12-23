@@ -226,7 +226,7 @@ test("login artwork cache is limited to four public images and expires; clearing
  const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}});
  const mod={exports:{}};new Function("module","exports",outputText)(mod,mod.exports);
  const {readLoginArtwork,writeLoginArtwork,normalizeLoginArtwork}=mod.exports;
- const image="data:image/webp;base64,AAAA";
+ const image="/api/v1/portal/artwork/"+"a".repeat(64);
  const rows=new Map();
  const storage={getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)};
  assert.deepEqual(normalizeLoginArtwork([image,"javascript:alert(1)",image,image,image]),[image,image,image]);
