@@ -220,3 +220,39 @@ test("pending power action immediately renders transition and disables conflicti
  assert.match(html,/<button[^>]*disabled=""[^>]*>Stop<\/button>/);
  assert.match(html,/aria-live="polite"><span>starting/);
 });
+
+test("login artwork cache is limited to four public images and expires; clearing artwork invalidates cache",()=>{
+ const source=readFileSync(new URL("../apps/web/src/lib/login-artwork.ts",import.meta.url),"utf8");
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}});
+ const mod={exports:{}};new Function("module","exports",outputText)(mod,mod.exports);
+ const {readLoginArtwork,writeLoginArtwork,normalizeLoginArtwork}=mod.exports;
+ const image="data:image/webp;base64,AAAA";
+ const rows=new Map();
+ const storage={getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)};
+ assert.deepEqual(normalizeLoginArtwork([image,"javascript:alert(1)",image,image,image]),[image,image,image]);
+ writeLoginArtwork(storage,Array(5).fill(image),100);
+ assert.deepEqual(readLoginArtwork(storage,101),Array(4).fill(image));
+ assert.deepEqual(Object.keys(JSON.parse([...rows.values()][0])).sort(),["at","images"]);
+ assert.deepEqual(readLoginArtwork(storage,3600101),[]);
+ assert.equal(rows.size,0);
+ writeLoginArtwork(storage,[image],100);
+ writeLoginArtwork(storage,[],101);
+ assert.equal(rows.size,0);
+ assert.doesNotThrow(()=>writeLoginArtwork({setItem:()=>{throw Error("quota");}},[image],100));
+});
+
+test("login art restores alternating DriftWall motion with eager images and static reduced-motion fallback",()=>{
+ const source=readFileSync(new URL("../apps/web/src/components/portal-content.tsx",import.meta.url),"utf8");
+ const wall=readFileSync(new URL("../apps/web/src/components/react-bits/DriftWall.jsx",import.meta.url),"utf8");
+ const css=readFileSync(new URL("../apps/web/src/app/globals.css",import.meta.url),"utf8");
+ assert.match(source,/<DriftWall items=\{items\} columns=\{4\}/);
+ assert.match(source,/eagerImages/);
+ assert.match(source,/prefers-reduced-motion/);
+ assert.match(source,/low-bandwidth/);
+ assert.match(source,/nimbus-art-static/);
+ assert.match(wall,/c % 2 === 0 \? 1 : -1/);
+ assert.match(wall,/loading=\{eagerImages \? "eager" : "lazy"\}/);
+ assert.match(wall,/useLayoutEffect\(\(\) => \{\s*applyPlaneTransform\(0, 0\)/);
+ assert.match(css,/\.nimbus-auth-art[^\n]+mask-image:linear-gradient/);
+ assert.doesNotMatch(css,/nimbus-spiral/);
+});

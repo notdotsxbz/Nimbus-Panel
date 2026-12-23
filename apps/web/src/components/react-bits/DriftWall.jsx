@@ -36,6 +36,7 @@ const DriftWall = ({
   dim = 0.55,
   grayscale = false,
   overlayColor = '#060010',
+  eagerImages = false,
   className = '',
   style
 }) => {
@@ -82,6 +83,7 @@ const DriftWall = ({
 
   useLayoutEffect(() => {
     if (!containerRef.current) return;
+    setContainerHeight(containerRef.current.clientHeight || 600);
     const ro = new ResizeObserver(([entry]) => {
       setContainerHeight(entry.contentRect.height || 600);
     });
@@ -97,11 +99,6 @@ const DriftWall = ({
     });
   }, [columnItems, speed, direction, variance]);
 
-  useEffect(() => {
-    offsetsRef.current = columnMeta.map((meta, c) => meta.copyHeight * ((c * 0.37) % 1));
-    velocitiesRef.current = columnItems.map(() => 0);
-  }, [columnMeta, columnItems]);
-
   const applyPlaneTransform = useCallback(
     (px, py) => {
       const plane = planeRef.current;
@@ -113,6 +110,16 @@ const DriftWall = ({
     },
     [tilt, turn, roll, depth]
   );
+
+  // Position the wall before paint; avoid a blank or shifted first frame.
+  useLayoutEffect(() => {
+    applyPlaneTransform(0, 0);
+    offsetsRef.current = columnMeta.map((meta, c) => meta.copyHeight * ((c * 0.37) % 1));
+    velocitiesRef.current = baseVelocities.slice();
+    trackRefs.current.forEach((el, c) => {
+      if (el) el.style.transform = `translate3d(0, ${-(offsetsRef.current[c] ?? 0)}px, 0)`;
+    });
+  }, [columnMeta, baseVelocities, applyPlaneTransform]);
 
   useEffect(() => {
     const animate = ts => {
@@ -156,7 +163,7 @@ const DriftWall = ({
       rafRef.current = requestAnimationFrame(animate);
     };
 
-    rafRef.current = requestAnimationFrame(animate);
+    if (!reduced) rafRef.current = requestAnimationFrame(animate);
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -223,7 +230,7 @@ const DriftWall = ({
   const renderTile = (item, id, colIndex) => {
     const inner = (
       <span className="drift-wall__inner">
-        <img src={item.image} alt={item.title ?? ''} loading="lazy" decoding="async" draggable={false} />
+        <img src={item.image} alt={item.title ?? ''} loading={eagerImages ? "eager" : "lazy"} decoding="async" draggable={false} />
         <span className="drift-wall__overlay" aria-hidden="true" />
       </span>
     );
