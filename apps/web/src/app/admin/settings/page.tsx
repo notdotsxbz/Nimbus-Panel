@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, currentUser } from "@/lib/api";
@@ -140,6 +141,7 @@ export default function AdminSettings() {
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="mt-1 text-sm text-muted">Connect the services used by your Nimbus installation.</p>
       </header>
+      <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5"><div><h2 className="font-semibold">Customer experience</h2><p className="text-sm text-muted">Terms, links, login artwork and free AI assistant.</p></div><Link href="/admin/portal" className="btn-ghost">Manage customer experience →</Link></GlassCard>
       <MaintenanceSettings />
       <ProtectionSettings />
       <CaptchaSettings canEdit={discordOwner} />

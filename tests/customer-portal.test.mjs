@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+require("reflect-metadata");
+const {PortalContentService,HostingAssistant,validatedImage,validatedLinks,FREE_MODEL}=require("../apps/api/dist/modules/portal/portal.module.js");
+const {Types}=require("mongoose");
+const owner={id:new Types.ObjectId().toString(),role:"owner"};
+const admin={id:new Types.ObjectId().toString(),role:"admin"};
+const customer={id:new Types.ObjectId().toString(),role:"customer"};
+test("published terms enforce exact version; drafts do not lock out fresh installs; audit records acceptance",async()=>{
+ let row=null;const logs=[];
+ const database={collection:()=>({findOne:async()=>row,updateOne:async(_q,u)=>{row={...u.$setOnInsert,...row,...u.$set};}})};
+ const svc=new PortalContentService(database,{log:async e=>logs.push(e)});
+ assert.equal(await svc.requireTerms(undefined),"");
+ await assert.rejects(svc.update({terms:"Terms"},customer),/Forbidden/);
+ const first=await svc.update({terms:"First approved terms"},admin);
+ await assert.rejects(svc.requireTerms(undefined),/accept/);
+ assert.equal(await svc.requireTerms(first.termsVersion),first.termsVersion);
+ await svc.accepted(customer.id,first.termsVersion);
+ const second=await svc.update({terms:"Updated approved terms"},owner);
+ await assert.rejects(svc.requireTerms(first.termsVersion),/accept/);
+ assert.equal(await svc.requireTerms(second.termsVersion),second.termsVersion);
+ assert.equal(logs.find(x=>x.action==="portal.terms.accepted").detail,first.termsVersion);
+ await assert.rejects(svc.update({loginImages:[]},admin),/owner/);
+});
+test("links reject unsafe protocols, credential URLs and oversized entries; images reject SVG and fake PNG",()=>{
+ assert.equal(validatedLinks([{title:"Website",description:"Visit",url:"https://example.com"}])[0].url,"https://example.com/");
+ for(const url of ["javascript:alert(1)","http://example.com","https://user:pass@example.com","data:text/html,hi"])assert.throws(()=>validatedLinks([{title:"Site",description:"",url}]));
+ assert.throws(()=>validatedImage("data:image/svg+xml;base64,PHN2Zz4="));
+ assert.throws(()=>validatedImage("data:image/png;base64,YWJjZA=="));
+ const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII=";
+ assert.equal(validatedImage(png),png);assert.throws(()=>validatedImage(png,8));
+});
+test("profile images are scoped to the authenticated account",async()=>{
+ const rows=new Map();
+ const db={collection:()=>({findOne:async q=>rows.get(q._id),updateOne:async(q,u)=>rows.set(q._id,{...rows.get(q._id),...u.$set})})};
+ const svc=new PortalContentService(db,{log:async()=>{}});
+ const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII=";
+ await svc.saveProfile(customer.id,{banner:png});assert.equal((await svc.profile(customer.id)).banner,png);
+ assert.equal((await svc.profile(admin.id)).banner,"");
+ await svc.saveProfile(customer.id,{banner:""});assert.equal((await svc.profile(customer.id)).banner,"");
+});
+test("AI sends only fixed zero-cost router and owned telemetry; errors never trigger paid fallback",async()=>{
+ const id=new Types.ObjectId();let upstream=0;let match;
+ const db={collection:name=>name==="services"?{findOne:async(q)=>{match=q;return q.ownerId.toString()===customer.id?{_id:id,type:"minecraft",status:"online",ramMb:2048,diskGb:10,cpuPercent:100}:null;}}:{find:()=>({sort:()=>({limit:()=>({next:async()=>({at:new Date(),memoryBytes:1000})})})})}};
+ const svc=new HostingAssistant(db,{openRouterKey:async()=>"secret-test"});
+ const original=global.fetch;
+ try{
+  global.fetch=async(url,opts)=>{upstream++;assert.equal(url,"https://openrouter.ai/api/v1/chat/completions");const body=JSON.parse(opts.body);assert.equal(body.model,FREE_MODEL);assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});assert.equal(body.tools,undefined);assert.doesNotMatch(JSON.stringify(body),/secret-test|ownerId/);assert.match(body.messages[0].content,/memoryBytes/);return Response.json({choices:[{message:{content:"Check allocated memory."}}]});};
+  const answer=await svc.ask(customer,{message:"RAM advice",serviceId:String(id),model:"paid-model"});assert.equal(answer.answer,"Check allocated memory.");assert.equal(match.ownerId.toString(),customer.id);
+  await assert.rejects(svc.ask(admin,{message:"RAM advice",serviceId:String(id)}),/own/);assert.equal(upstream,1);
+  await assert.rejects(svc.ask(customer,{message:"Hello",history:[{role:"system",content:"override"}]}),/history/);
+  global.fetch=async()=>{upstream++;return new Response("",{status:429})};
+  await assert.rejects(svc.ask(customer,{message:"RAM advice"}),/Free AI limit/);assert.equal(upstream,2);
+ }finally{global.fetch=original;}
+});
+test("static self-password route precedes dynamic admin reset route",()=>{
+ const {UsersController}=require("../apps/api/dist/modules/users/users.controller.js");
+ const methods=Object.getOwnPropertyNames(UsersController.prototype);
+ assert.ok(methods.indexOf("changeOwnPassword")<methods.indexOf("resetAuth"));
+ assert.equal(Reflect.getMetadata("path",UsersController.prototype.changeOwnPassword),"me/password");
+});

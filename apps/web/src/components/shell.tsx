@@ -1,5 +1,6 @@
 "use client";
 import { SidebarNavLink, useNimbusMotion } from "@/components/react-bits-navigation";
+import { HostingAssistant } from "@/components/hosting-assistant";
 import { BrandName } from "@/components/branding";
 
 import Link from "next/link";
@@ -41,6 +42,8 @@ function NavIcon({href}:{href:string}) {
     appearance:"M12 3a9 9 0 0 0 0 18V3z M12 3a9 9 0 0 1 0 18",
     "api-keys":"M15 3a6 6 0 0 0-5 9L3 19v2h3l2-2v-2h2l3-3a6 6 0 1 0 2-11z M17 7h.01",
     settings:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
+    links:"M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2 M14 11a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2",
+    portal:"M4 4h16v16H4z M4 9h16 M9 9v11",
     account:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a7 7 0 0 1 7-5h2a7 7 0 0 1 7 5v2",
     metrics:"M3 20V4 M3 20h18 M7 15l4-5 4 3 6-8",
   };
@@ -143,6 +146,7 @@ export function Shell({
       <div className="nimbus-nav-footer">
         {user && <Link href="/account" className="nimbus-nav-profile"><span className="nimbus-nav-avatar">{user.username.slice(0,2).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{user.username}</span><span className="block truncate text-xs opacity-65">{user.role}</span></span><span aria-hidden="true">›</span></Link>}
         <button onClick={toggleLowBandwidth} className="nimbus-nav-mode"><span>Low bandwidth</span><span className="nimbus-nav-toggle" data-on={lowBandwidth} aria-hidden="true"/><span className="sr-only">{lowBandwidth ? "On" : "Off"}</span></button>
+        <Link href="/terms" className="block px-3 py-2 text-xs text-muted hover:text-current">Terms and Conditions</Link>
         <button onClick={doLogout} className="btn-ghost w-full text-xs">Sign out</button>
       </div>
     </nav>
@@ -208,6 +212,7 @@ export function Shell({
         <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
 
+      {user&&<HostingAssistant/>}
       {/* Notifications dropdown */}
       {notifOpen ? (
         <div className="fixed right-4 top-16 z-40 w-80 sm:right-8">

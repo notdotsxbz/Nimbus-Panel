@@ -1,4 +1,5 @@
 "use client";
+import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
@@ -21,6 +22,10 @@ type GoogleIdentity = {
 
 export default function LoginPage() {
   const router = useRouter();
+  const {content,error:termsError}=usePortalContent();
+  const [accepted,setAccepted]=useState<string>();
+  const consent=useRef<string|undefined>(undefined);
+  const allowed=useRef(false); allowed.current=termsReady(content,accepted); consent.current=accepted;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -46,11 +51,12 @@ export default function LoginPage() {
         client_id: clientId,
         callback: async (response) => {
           if (!response.credential) return;
+          if (!allowed.current) { setError("Please accept the terms first."); return; }
           if (captcha.current === undefined) { setError("Complete security verification first."); return; }
           setBusy(true);
           setError(null);
           try {
-            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current);
+            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current);
             router.replace(session.redirect);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Google sign-in failed");
@@ -95,11 +101,11 @@ export default function LoginPage() {
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (captcha.current === undefined) return;
+    if (captcha.current === undefined || !allowed.current) return;
     setBusy(true);
     setError(null);
     try {
-      const session = await firebaseLogin(email.trim(), password, captcha.current);
+      const session = await firebaseLogin(email.trim(), password, captcha.current, accepted);
       router.replace(session.redirect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
@@ -108,7 +114,9 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4">
+    <main className="relative grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
+      <AuthArtwork content={content}/>
+      <div className="relative flex min-h-dvh items-center justify-center px-5 py-10">
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-[-20%] h-[60vh] w-[80vw] -translate-x-1/2 rounded-full bg-white/[0.04] blur-3xl" />
       <div className="glass-raised animate-rise w-full max-w-sm p-8">
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
@@ -125,14 +133,15 @@ export default function LoginPage() {
             <input id="password" type="password" className="input" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
           </div>
           {error ? <p id="login-error" role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
+          <TermsConsent content={content} error={termsError} accepted={accepted} onChange={setAccepted}/>
           <Captcha action="login" attempt={attempt} onToken={onCaptcha} />
-          <button type="submit" className="btn-primary w-full" disabled={busy || !ready}>{busy ? "Signing in…" : "Sign in"}</button>
+          <button type="submit" className="btn-primary w-full" disabled={busy || !ready || !termsReady(content,accepted)}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
 
         {googleClientId ? (
           <>
             <div className="my-5 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-            <div id="google-signin" className={`flex justify-center ${!ready || busy ? "pointer-events-none opacity-50" : ""}`} />
+            <div id="google-signin" className={`flex justify-center ${!ready || busy || !termsReady(content,accepted) ? "pointer-events-none opacity-50" : ""}`} />
           </>
         ) : null}
 
@@ -141,6 +150,7 @@ export default function LoginPage() {
           Protected by rate limiting and audit logging.<br />
           New customers start with no service access. The owner assigns services after registration.
         </p>
+      </div>
       </div>
     </main>
   );

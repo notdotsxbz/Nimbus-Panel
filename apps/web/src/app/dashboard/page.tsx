@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { PortalLinks } from "@/components/portal-content";
 import { api } from "@/lib/api";
 import { GlassCard, Stat, StatusBadge, EmptyState } from "@/components/glass";
 
@@ -47,6 +48,7 @@ export default function CustomerDashboard() {
         <p className="mt-1 text-sm text-muted">Your services at a glance.</p>
       </header>
 
+      <PortalLinks compact/>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Active Services" value={active} />
         <Stat label="Offline" value={offline} />

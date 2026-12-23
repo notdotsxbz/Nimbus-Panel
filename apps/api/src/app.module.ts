@@ -6,6 +6,7 @@ import { APP_GUARD } from "@nestjs/core";
 import { env } from "./config/env";
 import { JwtAuthGuard, RolesGuard } from "./common/guards";
 import { ProtectionModule } from "./modules/protection/protection.module";
+import { PortalModule } from "./modules/portal/portal.module";
 import { MaintenanceModule } from "./modules/maintenance/maintenance.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
@@ -38,6 +39,7 @@ import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.
       },
     ]),
     MaintenanceModule,
+    PortalModule,
     ProtectionModule,
     AuthModule,
     UsersModule,
