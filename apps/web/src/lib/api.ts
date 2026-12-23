@@ -30,6 +30,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     const res = await fetch(`${API}${path}`, {
       ...init,
+      cache: "no-store",
       signal: controller.signal,
       headers: {
         "content-type": "application/json",

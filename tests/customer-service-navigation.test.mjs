@@ -23,6 +23,8 @@ function renderPage(path, state, overrides = {}) {
     "next/link": ({ children, ...props }) => React.createElement("a", props, children),
     "next/navigation": { useParams: () => ({ id }) },
     "@/lib/api": { currentUser: () => ({ role: "customer" }) },
+    "@/components/plan-countdown": { PlanCountdown: ({expiresAt}) => React.createElement("p",null,"Plan countdown: "+expiresAt) },
+    "@/components/react-bits-navigation": { ServicePillNavigation: ({tabs,active}) => React.createElement("div",{role:"tablist"},tabs.map(t=>React.createElement("button",{key:t,role:"tab","aria-selected":active===t},t))) },
     "@/components/allocation-controls": { AdminServiceAllocations: () => React.createElement("p", null, "Admin allocation management") },
     "@/components/glass": { GlassCard: Box, StatusBadge: ({ status }) => React.createElement("span", null, status),
       EmptyState: ({ title }) => React.createElement("p", null, title), CopyField: Box, Modal: () => null,
@@ -166,7 +168,7 @@ test("node-offline runtime status overrides cached online in customer list and d
 test("service overview shows plan days and hides allocation administration from customers", () => {
   const service = {...row, ramMb: 1024, diskGb: 10, cpuPercent: 100, expiresAt: new Date(Date.now() + 2.5 * 86400000).toISOString()};
   const customer = renderPage("[id]/page.tsx", [null, null, service, "Overview"]);
-  assert.match(customer, /3 days/);
+  assert.ok(customer.includes("Plan countdown: "+service.expiresAt));
   assert.doesNotMatch(customer, /Admin allocation management/);
   const admin = renderPage("[id]/page.tsx", [null, null, service, "Overview"], {"@/lib/api": {currentUser: () => ({role:"admin"})}});
   assert.match(admin, /Admin allocation management/);
@@ -196,4 +198,25 @@ test("delegated overview does not show ungranted tabs or access management",()=>
  assert.match(html,/>Logs<\/button>/);
  assert.doesNotMatch(html,/>Console<\/button>|>Users<\/button>|>Files<\/button>/);
  assert.doesNotMatch(html,/console component/);
+});
+
+test("plan countdown computes actual elapsed seconds and clamps expiry",()=>{
+ const source=readFileSync(new URL("../apps/web/src/components/plan-countdown.tsx",import.meta.url),"utf8");
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}});
+ const mod={exports:{}};
+ new Function("require","module","exports",outputText)(name=>name.startsWith("./")?{}:require(name),mod,mod.exports);
+ const remaining=mod.exports.remainingPlanSeconds, now=Date.parse("2026-12-23T00:00:00Z"), end="2026-12-24T00:00:00Z";
+ assert.equal(remaining(end,now),86400);
+ assert.equal(remaining(end,now+1000),86399);
+ assert.equal(remaining(end,now+86399900),1);
+ assert.equal(remaining(end,now+86400001),0);
+ assert.equal(remaining(undefined,now),null);
+});
+
+test("pending power action immediately renders transition and disables conflicting controls",()=>{
+ const service={...row,ramMb:1024,diskGb:10,cpuPercent:100,runtimeStatus:"offline"};
+ const html=renderPage("[id]/page.tsx",[null,null,service,"Overview",null,true,"starting"]);
+ assert.match(html,/Starting…/);
+ assert.match(html,/<button[^>]*disabled=""[^>]*>Stop<\/button>/);
+ assert.match(html,/aria-live="polite"><span>starting/);
 });
