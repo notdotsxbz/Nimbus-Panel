@@ -78,6 +78,7 @@ export class IntegrationsService implements OnModuleInit {
   }
 
   async saveCaptcha(dto: { enabled?: boolean; siteKey?: string; secretKey?: string; testToken?: string }, actorId: string) {
+    if ((await this.settings.db.collection<{_id:string;enabled:boolean}>("platform_settings").findOne({_id:"under-attack"}))?.enabled) throw new ConflictException("Disable Under Attack Mode before changing security credentials.");
     if (typeof dto?.enabled !== "boolean") throw new BadRequestException("Choose whether CAPTCHA is enabled");
     const { row, credentials: previous } = await this.storedCaptcha();
     // Blank fields retain the stored values; keys are never returned by the status API.
@@ -259,6 +260,8 @@ export class IntegrationsService implements OnModuleInit {
   }
 
   async connectCloudflare(token: string, zoneId: string, actorId: string) {
+    const protection = await this.settings.db.collection<{_id:string;enabled:boolean}>("platform_settings").findOne({_id:"under-attack"});
+    if (protection?.enabled && zoneId !== ((await this.cloudflareCredentials())?.zoneId ?? env.cloudflareZoneId)) throw new ConflictException("Disable Under Attack Mode before changing the Cloudflare zone. You can rotate the token for the existing zone.");
     if (!token || !zoneId || token.length > 4096 || zoneId.length > 128) throw new BadRequestException("Cloudflare API token and Zone ID are required");
     const response = await fetch("https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(zoneId), {
       headers: { authorization: "Bearer " + token },
@@ -629,6 +632,7 @@ export class IntegrationsService implements OnModuleInit {
   }
 
   async disconnectCloudflare(actorId: string) {
+    if ((await this.settings.db.collection<{_id:string;enabled:boolean}>("platform_settings").findOne({_id:"under-attack"}))?.enabled) throw new ConflictException("Disable Under Attack Mode before changing security credentials.");
     await this.settings.deleteOne({ key: "cloudflare" });
     this.logger.warn("Cloudflare integration disconnected by " + actorId);
     return { connected: false };
@@ -645,5 +649,6 @@ export class IntegrationsService implements OnModuleInit {
     return { connected: false };
   }
 }
+
 
 

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, useToast } from "@/components/glass";
 import { CaptchaSettings } from "@/components/captcha-settings";
+import { ProtectionSettings } from "@/components/protection-settings";
 import { MaintenanceSettings } from "@/components/maintenance-settings";
 
 type FirebaseStatus = { connected: boolean; projectId: string | null; webConfigured?: boolean; connectedAt: string | null };
@@ -140,6 +141,7 @@ export default function AdminSettings() {
         <p className="mt-1 text-sm text-muted">Connect the services used by your Nimbus installation.</p>
       </header>
       <MaintenanceSettings />
+      <ProtectionSettings />
       <CaptchaSettings canEdit={discordOwner} />
       <div className="grid gap-4 md:grid-cols-2">
         {discordOwner&&<GlassCard className="p-6"><h2 className="font-semibold">Minecraft software choices</h2>

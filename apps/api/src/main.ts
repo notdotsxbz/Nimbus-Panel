@@ -4,6 +4,7 @@ import { ValidationPipe, Logger } from "@nestjs/common";
 import { WsAdapter } from "@nestjs/platform-ws";
 import { json, urlencoded } from "express";
 import type { NextFunction, Request, Response } from "express";
+import { ProtectionService } from "./modules/protection/protection.module";
 import { requestProtection } from "./common/request-protection";
 import { AppModule } from "./app.module";
 import { env, isProduction } from "./config/env";
@@ -13,6 +14,7 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   if (process.env.NIMBUS_TRUST_LOCAL_PROXY === "true") app.getHttpAdapter().getInstance().set("trust proxy", "loopback");
   app.use(requestProtection());
+  app.use(app.get(ProtectionService).middleware());
   // Allow small, validated image data URLs for the global panel background upload.
   app.use(json({ limit: "2mb" }));
   app.use(urlencoded({ extended: true, limit: "2mb" }));

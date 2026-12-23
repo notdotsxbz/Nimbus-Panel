@@ -9,6 +9,7 @@ import { env } from "../../config/env";
 import { JWT_COOKIE } from "../../common/constants";
 import { VirtualizationService } from "./virtualization.service";
 import { ProxmoxClient } from "./proxmox.client";
+import { ProtectionService } from "../protection/protection.module";
 import { UsersService } from "../users/users.service";
 
 @Injectable()
@@ -42,16 +43,17 @@ export class VmConsoleController{
 @WebSocketGateway({path:"/api/v1/vm-console",maxPayload:4*1024*1024})
 export class VmConsoleGateway implements OnGatewayConnection {
   private active=new Map<string,WebSocket>();
-  constructor(private readonly jwt:JwtService,private readonly tickets:VmConsoleTickets,private readonly users:UsersService,private readonly vms:VirtualizationService,private readonly pve:ProxmoxClient){}
+  constructor(private readonly jwt:JwtService,private readonly tickets:VmConsoleTickets,private readonly users:UsersService,private readonly vms:VirtualizationService,private readonly pve:ProxmoxClient,private readonly protection:ProtectionService){}
   async handleConnection(client:WebSocket,req:IncomingMessage){
     client.on("error",()=>client.close());
     try{
+      if(!await this.protection.allowed(req.headers.cookie))throw new Error("Security verification required");
       if(req.headers.origin!==new URL(env.webUrl).origin)throw new Error("Origin rejected");
       const match=(req.headers.cookie??"").match(new RegExp("(?:^|;\\s*)"+JWT_COOKIE+"=([^;]+)"));
       if(!match)throw new Error("Missing session");
       const payload=await this.jwt.verifyAsync<{sub:string;tokenVersion?:number}>(decodeURIComponent(match[1]),{secret:env.jwtSecret});
       const user=await this.users.findById(payload.sub);
-      const valid=async()=>{const current=await this.users.findById(payload.sub);return Boolean(current&&!current.suspended&&!current.deletedAt&&await this.users.getTokenVersion(payload.sub)===(payload.tokenVersion??0));};
+      const valid=async()=>{const current=await this.users.findById(payload.sub);return Boolean(await this.protection.allowed(req.headers.cookie)&&current&&!current.suspended&&!current.deletedAt&&await this.users.getTokenVersion(payload.sub)===(payload.tokenVersion??0));};
       if(!user||!await valid())throw new Error("Session revoked");
       const nonce=new URL(req.url??"/","http://local").searchParams.get("nonce")??"";
       const ticket=this.tickets.take(nonce,user._id.toString());
@@ -74,3 +76,4 @@ export class VmConsoleGateway implements OnGatewayConnection {
     }catch{client.close(1008,"Console authorization failed");}
   }
 }
+

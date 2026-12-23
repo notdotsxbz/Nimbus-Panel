@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { ProtectionMonitor } from "@/components/protection-monitor";
 import { BrandingSync } from "@/components/branding";
 import { AppearanceSync } from "@/components/appearance-sync";
 import { BackgroundImage } from "@/components/background-image";
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script id="nimbus-theme-noflash" dangerouslySetInnerHTML={{ __html: NO_FLASH_SCRIPT }} />
       </head>
       <body className="font-sans">
+        <ProtectionMonitor />
         <BackgroundImage />
         <AppearanceSync />
         <BrandingSync />
@@ -37,3 +39,4 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     </html>
   );
 }
+

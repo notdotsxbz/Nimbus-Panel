@@ -1,8 +1,8 @@
 /* NIMBUS service worker — app shell only.
  * NEVER caches API responses, tokens or private service data.
  * The panel must never claim service operations work while offline. */
-const SHELL = "nimbus-shell-v2";
-const SHELL_ASSETS = ["/", "/login", "/manifest.webmanifest", "/icon.svg"];
+const SHELL = "nimbus-shell-v3";
+const SHELL_ASSETS = ["/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
