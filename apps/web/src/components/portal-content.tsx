@@ -1,7 +1,9 @@
 "use client";
-import {useEffect,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useState} from "react";
 import Link from "next/link";
 import {api} from "@/lib/api";
+import DriftWall from "@/components/react-bits/DriftWall";
+import {normalizeLoginArtwork,readLoginArtwork,writeLoginArtwork} from "@/lib/login-artwork";
 
 
 export type PortalContent={terms:string;termsVersion:string;termsUpdatedAt?:string;links:{title:string;description:string;url:string}[];loginImages:string[]};
@@ -18,11 +20,32 @@ export function TermsConsent({content,error,accepted,onChange}:{content?:PortalC
 }
 export const termsReady=(content:PortalContent|undefined,accepted:string|undefined)=>!!content&&(!content.termsVersion||accepted===content.termsVersion);
 export function AuthArtwork({content}:{content?:PortalContent}){
-  const images=(content?.loginImages??[]).slice(0,4);const [motion,setMotion]=useState(false);
-  useEffect(()=>{const media=window.matchMedia("(prefers-reduced-motion: reduce)");const wide=window.matchMedia("(min-width: 1024px)");const update=()=>setMotion(wide.matches&&!media.matches&&document.documentElement.dataset.animations!=="off");update();const observer=new MutationObserver(update);observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-animations"]});media.addEventListener("change",update);wide.addEventListener("change",update);return()=>{observer.disconnect();media.removeEventListener("change",update);wide.removeEventListener("change",update);};},[]);
+  const [images,setImages]=useState<string[]>([]);
+  const [motion,setMotion]=useState(false);
+  // Paint cached public artwork on returning visits, while the real settings request remains fresh.
+  useLayoutEffect(()=>{
+    if(content!==undefined){
+      const next=normalizeLoginArtwork(content.loginImages);
+      setImages(previous=>previous.length===next.length&&previous.every((image,i)=>image===next[i])?previous:next);
+      try{writeLoginArtwork(window.localStorage,next);}catch{}
+    }else{
+      try{setImages(readLoginArtwork(window.localStorage));}catch{}
+    }
+  },[content]);
+  useLayoutEffect(()=>{
+    const media=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const wide=window.matchMedia("(min-width: 1024px)");
+    const update=()=>setMotion(wide.matches&&!media.matches&&document.documentElement.dataset.animations!=="off"&&!document.documentElement.classList.contains("low-bandwidth"));
+    update();
+    const observer=new MutationObserver(update);
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-animations","class"]});
+    media.addEventListener("change",update);wide.addEventListener("change",update);
+    return()=>{observer.disconnect();media.removeEventListener("change",update);wide.removeEventListener("change",update);};
+  },[]);
+  const items=useMemo(()=>images.length?Array.from({length:12},(_,i)=>({image:images[i%images.length],title:"",href:undefined})):[],[images]);
   return <aside className="nimbus-auth-art relative hidden min-w-0 min-h-dvh lg:flex lg:flex-col lg:justify-end" aria-label="Nimbus hosting artwork">
     
-    {images.length>0&&(motion?<div className="nimbus-spiral" aria-hidden>{Array.from({length:12},(_,i)=><img key={i} src={images[i%images.length]} alt="" style={{"--spiral-index":i} as React.CSSProperties}/>)}</div>:<div className="absolute inset-0 bg-cover bg-center nimbus-art-static" style={{backgroundImage:"url("+images[0]+")"}}/>)}
+    {images.length>0&&(motion?<div className="absolute inset-0 pointer-events-none" aria-hidden><DriftWall items={items} columns={4} tileWidth={252} tileHeight={164} gap={16} tilt={10} turn={-12} roll={-9} speed={22} dim={0.72} fade={0.2} parallax={0} lift={0} overlayColor="var(--nb-bg)" eagerImages style={{height:"100%"}}/></div>:<div className="absolute inset-0 bg-cover bg-center nimbus-art-static" style={{backgroundImage:"url("+images[0]+")"}}/>)}
     {!images.length&&<div aria-hidden className="absolute inset-0 grid place-items-center"><div className="grid w-3/4 rotate-[-9deg] grid-cols-2 gap-5 opacity-80">{["Minecraft","Virtual machines","Backups","Applications","Domains","Monitoring"].map((name,i)=><div key={name} className={"grid aspect-[1.6] place-items-center rounded-3xl border border-white/15 text-lg font-medium shadow-2xl "+(i%2?"bg-[var(--nb-surface)]":"bg-[var(--nb-surface-raised)]")}>{name}</div>)}</div></div>}
     <div className="relative z-10 nimbus-auth-caption px-10 pb-12 pt-32 xl:px-16"><p className="text-xs font-semibold uppercase tracking-[.22em] text-muted">Nimbus hosting</p><h2 className="mt-4 max-w-lg text-4xl font-semibold tracking-tight xl:text-5xl">Your infrastructure, in focus.</h2><p className="mt-4 max-w-md text-sm leading-relaxed text-muted">Manage servers, monitor resources, and keep your worlds and applications running from one place.</p></div>
   </aside>;
