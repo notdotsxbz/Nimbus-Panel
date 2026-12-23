@@ -2,7 +2,10 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import Link from "next/link";
+import { imageData } from "@/components/portal-content";
+import { HostingAssistant } from "@/components/hosting-assistant";
+import { api, logout } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
 import { DiscordMfaSettings } from "@/components/discord-mfa-settings";
 import { syncAppearance } from "@/lib/theme";
@@ -32,7 +35,9 @@ interface MeAppearance {
 
 export default function AccountSettings() {
   const router = useRouter();
-  const [user, setUser] = useState<{ username: string; email: string; role: string; mustChangePassword?: boolean } | null>(null);
+  const [user, setUser] = useState<{ username: string; email: string; role: string; mustChangePassword?: boolean; createdAt?:string } | null>(null);
+  const [profile,setProfile]=useState({banner:"",avatar:""});
+  const [uploading,setUploading]=useState(false);
   const [themes, setThemes] = useState<ThemeRow[]>([]);
   const [pub, setPub] = useState<PublicSettings | null>(null);
   const [prefs, setPrefs] = useState<MeAppearance | null>(null);
@@ -47,6 +52,7 @@ export default function AccountSettings() {
     void (async () => {
       try {
         setUser(await api.get<typeof user>("/auth/me"));
+        void api.get<typeof profile>("/portal/profile").then(setProfile).catch(()=>{});
       } catch {
         router.replace("/login");
         return;
@@ -88,10 +94,11 @@ export default function AccountSettings() {
   const changePassword = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    if(f.get("next")!==f.get("confirm")){show("Passwords do not match","err");return;}
     try {
       await api.post("/users/me/password", { current: f.get("current"), next: f.get("next") });
-      show("Password updated", "ok");
-      e.currentTarget.reset();
+      logout();
+      router.replace("/login");
     } catch (err) {
       show(err instanceof Error ? err.message : "Change failed", "err");
     }
@@ -102,14 +109,20 @@ export default function AccountSettings() {
     const f = new FormData(e.currentTarget);
     try {
       await api.patch("/users/me/username", { username: f.get("username") });
-      show("Username updated — sign in again to refresh", "ok");
+      const refreshed=await api.get<typeof user>("/auth/me");setUser(refreshed);
+      const saved=localStorage.getItem("nimbus.user");if(saved&&refreshed)localStorage.setItem("nimbus.user",JSON.stringify({...JSON.parse(saved),username:refreshed.username}));
+      show("Username updated", "ok");
     } catch (err) {
       show(err instanceof Error ? err.message : "Change failed", "err");
     }
   };
 
+  async function updateImage(field:"banner"|"avatar",file?:File){
+    setUploading(true);try{const data=file?await imageData(file,field==="banner"?600000:300000):"";setProfile(await api.patch<typeof profile>("/portal/profile",{[field]:data}));show("Profile updated","ok");}catch(e){show(e instanceof Error?e.message:"Upload failed","err");}finally{setUploading(false);}
+  }
+
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-8">
       {user?.mustChangePassword ? (
         <GlassCard className="border-amber-400/30 p-5" role="alert">
           <p className="text-sm text-amber-300">
@@ -118,15 +131,24 @@ export default function AccountSettings() {
         </GlassCard>
       ) : null}
 
-      <header className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-3">
         <button className="btn-ghost !px-3" onClick={goBack} aria-label="Go back">← Back</button>
         <h1 className="text-2xl font-semibold">Account Settings</h1>
-        <p className="mt-1 text-sm text-muted">
-          {user ? `${user.email} · ${user.role}` : "Loading…"}
-        </p>
       </header>
+      <GlassCard className="relative overflow-hidden !p-0">
+        <div className="relative h-56 bg-[radial-gradient(ellipse_at_20%_20%,#315476,transparent_55%),linear-gradient(140deg,#14233a,#153b36)] sm:h-72">
+          {profile.banner&&<img src={profile.banner} alt="" className="absolute inset-0 h-full w-full object-cover"/>}
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#101827]/10 to-[#101827]"/>
+          <div className="absolute right-4 top-4 flex flex-wrap gap-2"><label className="btn-ghost cursor-pointer bg-black/40">Change banner<input className="sr-only" disabled={uploading} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f)void updateImage("banner",f);}}/></label>{profile.banner&&<button disabled={uploading} className="btn-ghost bg-black/40" onClick={()=>void updateImage("banner")}>Remove</button>}</div>
+        </div>
+        <div className="relative -mt-16 flex flex-wrap items-end gap-5 bg-gradient-to-b from-transparent to-[#101827]/65 px-6 pb-6">
+          <div className="grid h-28 w-28 shrink-0 place-items-center overflow-hidden rounded-3xl border-4 border-[#101827] bg-[#24425d] text-4xl font-semibold text-white shadow-xl">{profile.avatar?<img src={profile.avatar} className="h-full w-full object-cover" alt="Profile picture"/>:user?.username.slice(0,2).toUpperCase()||"N"}</div>
+          <div className="min-w-0 flex-1"><h2 className="break-words text-2xl font-semibold">{user?.username||"Loading…"}</h2><p className="break-all text-sm text-muted">{user?.email}</p><p className="mt-1 text-xs text-muted capitalize">{user?.role}{user?.createdAt?" · Joined "+new Date(user.createdAt).toLocaleDateString(undefined,{month:"long",year:"numeric"}):""}</p></div>
+          <div className="flex flex-wrap gap-2"><label className="btn-ghost cursor-pointer">Choose profile picture<input className="sr-only" disabled={uploading} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f)void updateImage("avatar",f);}}/></label>{profile.avatar&&<button className="btn-ghost" disabled={uploading} onClick={()=>void updateImage("avatar")}>Remove picture</button>}</div>
+        </div>
+      </GlassCard>
+      <GlassCard className="grid gap-4 p-6 sm:grid-cols-[1fr_2fr]"><div><h2 className="font-semibold">Email address</h2><p className="mt-1 text-sm text-muted">Your sign-in and contact address. Contact support to change it securely.</p></div><input className="input w-full" readOnly aria-label="Account email" value={user?.email??""}/></GlassCard>
 
-      <DiscordMfaSettings />
       <GlassCard className="p-6">
         <h2 className="mb-4 font-semibold">Change password</h2>
         <form onSubmit={changePassword} className="space-y-4">
@@ -138,7 +160,8 @@ export default function AccountSettings() {
             <label className="label" htmlFor="p-next">New password (min 8 chars)</label>
             <input id="p-next" name="next" type="password" required minLength={8} className="input" autoComplete="new-password" />
           </div>
-          <button className="btn-primary">Update password</button>
+          <div><label className="label" htmlFor="p-confirm">Confirm new password</label><input id="p-confirm" name="confirm" type="password" required minLength={8} className="input" autoComplete="new-password"/></div>
+          <button className="btn-primary">Update password &amp; sign out</button>
         </form>
       </GlassCard>
 
@@ -160,6 +183,7 @@ export default function AccountSettings() {
         </form>
       </GlassCard>
 
+      <DiscordMfaSettings />
       <GlassCard className="p-6">
         <h2 className="mb-2 font-semibold">Appearance</h2>
         {pub && prefs ? (
@@ -254,7 +278,10 @@ export default function AccountSettings() {
         </p>
       </GlassCard>
 
+      <Link href="/terms" className="text-xs text-muted underline">Terms and Conditions</Link>
+      {!!user&&<HostingAssistant/>}
       {node}
     </div>
   );
 }
+

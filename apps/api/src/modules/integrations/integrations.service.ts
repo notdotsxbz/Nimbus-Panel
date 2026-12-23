@@ -37,6 +37,19 @@ export class IntegrationsService implements OnModuleInit {
     return Buffer.concat([decipher.update(Buffer.from(data, "hex")), decipher.final()]).toString("utf8");
   }
 
+  async openRouterKey():Promise<string|null>{
+    const row=await this.settings.findOne({key:"openrouter-free"}).lean();
+    return row?this.decrypt(row.encryptedValue):null;
+  }
+  async saveOpenRouterKey(value:unknown,actorId:string){
+    if(typeof value!=="string"||value.length>300||value!==value.trim())throw new BadRequestException("Invalid OpenRouter key");
+    if(!value){await this.settings.deleteOne({key:"openrouter-free"});return;}
+    if(!/^sk-or-[A-Za-z0-9_-]+$/.test(value))throw new BadRequestException("Enter a valid OpenRouter API key");
+    const result=await fetch("https://openrouter.ai/api/v1/key",{headers:{authorization:"Bearer "+value},signal:AbortSignal.timeout(8000),redirect:"error"}).catch(()=>null);
+    if(!result?.ok)throw new BadRequestException("OpenRouter could not validate this API key");
+    await this.settings.updateOne({key:"openrouter-free"},{$set:{encryptedValue:this.encrypt(value),updatedBy:actorId,connectedAt:new Date()}},{upsert:true});
+  }
+
   // Backend-only credential storage. Never expose decrypted values in controllers.
   async readProxmoxSettings() {
     const row = await this.settings.findOne({ key: "proxmox-provider" }).lean();
@@ -214,6 +227,15 @@ export class IntegrationsService implements OnModuleInit {
     const auth = await import("firebase-admin/auth");
     const user = await auth.getAuth(this.firebaseApp).createUser({ email: email.toLowerCase().trim(), password, displayName, emailVerified: false, disabled: false });
     return { uid: user.uid, email: user.email };
+  }
+
+  async changeOwnFirebasePassword(uid:string,email:string,current:string,next:string){
+    const config=await this.publicFirebaseConfig();
+    let response:Response;try{response=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="+encodeURIComponent(config.apiKey),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email,password:current,returnSecureToken:true}),signal:AbortSignal.timeout(10000),redirect:"error"});}catch{throw new BadRequestException("Password verification unavailable");}
+    const result=await response.json() as {idToken?:string};
+    if(!response.ok||!result.idToken||(await this.verifyIdToken(result.idToken)).uid!==uid)throw new BadRequestException("Current password is incorrect");
+    await this.updateFirebaseAuthUserPassword(uid,next);
+    if(this.firebaseApp){const auth=await import("firebase-admin/auth");await auth.getAuth(this.firebaseApp).revokeRefreshTokens(uid);}
   }
 
   async updateFirebaseAuthUserPassword(uid: string, password: string) {

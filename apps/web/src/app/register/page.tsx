@@ -1,4 +1,5 @@
 "use client";
+import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
@@ -37,6 +38,8 @@ const steps = ["Choose email", "Choose username", "Create password", "Confirm pa
 
 export default function RegisterPage() {
   const router = useRouter();
+  const {content,error:termsError}=usePortalContent();
+  const [accepted,setAccepted]=useState<string>();
   const [step, setStep] = useState(1);
   const [method, setMethod] = useState<AuthMethod>("email");
   const [email, setEmail] = useState("");
@@ -194,13 +197,13 @@ export default function RegisterPage() {
       setError("The passwords do not match. Please check them and try again.");
       return;
     }
-    if (captchaToken === undefined) return;
+    if (captchaToken === undefined || !termsReady(content,accepted)) return;
     setBusy(true);
     setError(null);
     try {
       const session = method === "google"
-        ? await firebaseGoogleRegister(googleIdToken, username, password, captchaToken)
-        : await firebaseRegister(email.trim(), password, username, captchaToken);
+        ? await firebaseGoogleRegister(googleIdToken, username, password, captchaToken, accepted)
+        : await firebaseRegister(email.trim(), password, username, captchaToken, accepted);
       setRedirect(session.redirect);
       setSuccessOpen(true);
     } catch (err) {
@@ -211,7 +214,9 @@ export default function RegisterPage() {
   };
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
+    <main className="relative grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
+      <AuthArtwork content={content}/>
+      <div className="relative flex min-h-dvh items-center justify-center px-5 py-10">
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-[-20%] h-[60vh] w-[80vw] -translate-x-1/2 rounded-full bg-white/[0.04] blur-3xl" />
       <div className="glass-raised animate-rise relative z-10 w-full max-w-md p-7 sm:p-8">
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
@@ -297,10 +302,11 @@ export default function RegisterPage() {
               <input id="reg-confirm-password" className="input" type="password" autoComplete="new-password" required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
             </div>
             {error ? <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
+            <TermsConsent content={content} error={termsError} accepted={accepted} onChange={setAccepted}/>
             <Captcha action="register" attempt={attempt} onToken={setCaptchaToken} />
             <div className="flex gap-3">
               <button type="button" className="btn-ghost flex-1" disabled={busy} onClick={goBack}>Back</button>
-              <button type="submit" className="btn-primary flex-1" disabled={busy || captchaToken === undefined}>{busy ? "Creating account…" : "Create account"}</button>
+              <button type="submit" className="btn-primary flex-1" disabled={busy || captchaToken === undefined || !termsReady(content,accepted)}>{busy ? "Creating account…" : "Create account"}</button>
             </div>
           </form>
         ) : null}
@@ -308,9 +314,11 @@ export default function RegisterPage() {
         {step === 1 && error ? <p role="alert" className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
 
         <p className="mt-6 text-center text-xs text-muted">New accounts start without service access. Your Nimbus owner can assign services after registration.</p>
+        <p className="mt-3 text-center text-xs"><Link href="/terms" className="underline text-muted">Terms and Conditions</Link></p>
         <p className="mt-4 text-center text-sm text-muted">Already registered? <Link className="text-current underline underline-offset-4" href="/login">Sign in</Link></p>
       </div>
 
+      </div>
       {successOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 px-4 py-8 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
           <div className="glass-raised my-auto w-full max-w-xl p-7 sm:p-8">

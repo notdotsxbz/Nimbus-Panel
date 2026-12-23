@@ -43,6 +43,8 @@ const SECTIONS: NavSection[] = [
     items: [
       { href: "/admin/appearance", label: "Appearance", icon: "◑" },
       { href: "/admin/api-keys", label: "API Keys", icon: "◇" },
+      { href: "/admin/portal", label: "Customer Experience", icon: "◇" },
+      { href: "/account", label: "Account Settings", icon: "⚙" },
       { href: "/admin/settings", label: "Settings", icon: "⚙" },
     ],
   },
@@ -51,3 +53,4 @@ const SECTIONS: NavSection[] = [
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return <Shell sections={SECTIONS}>{children}</Shell>;
 }
+

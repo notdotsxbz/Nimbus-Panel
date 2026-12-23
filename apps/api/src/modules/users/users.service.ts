@@ -197,17 +197,24 @@ export class UsersService implements OnModuleInit {
 
   async changePassword(userId: string, current: string, next: string) {
     if (next.length < 8) throw new BadRequestException("Password must be at least 8 characters");
-    const user = await this.users.findById(userId).select("+passwordHash");
+    const user = await this.users.findById(userId).select("+passwordHash +tokenVersion");
     if (!user) throw new NotFoundException();
+    if (!user.passwordHash || user.firebaseUid) throw new ForbiddenException("Use Firebase password verification");
     if (user.passwordHash) {
       const ok = await bcrypt.compare(current, user.passwordHash);
       if (!ok) throw new ForbiddenException("Current password is incorrect");
     }
     user.passwordHash = await bcrypt.hash(next, 12);
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion??0)+1;
     await user.save();
     await this.audit.log({ actorId: userId, action: "users.password.change", sensitive: true });
     return { ok: true };
+  }
+
+  async revokeAfterPasswordChange(userId:string){
+    await this.users.updateOne({_id:userId},{$inc:{tokenVersion:1},$set:{mustChangePassword:false}});
+    await this.audit.log({actorId:userId,action:"users.password.change",sensitive:true});
   }
 
   /** Admin-initiated reset — no current password required, audited. */
@@ -344,3 +351,4 @@ export class UsersService implements OnModuleInit {
     throw new ConflictException("Could not allocate a username");
   }
 }
+

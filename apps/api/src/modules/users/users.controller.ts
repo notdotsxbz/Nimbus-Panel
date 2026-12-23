@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import { BadRequestException, NotFoundException, Body, Controller, Delete, Get, Param, Patch, Post, Query } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { UsersService } from "./users.service";
 import { IntegrationsService } from "../integrations/integrations.service";
@@ -43,6 +44,20 @@ export class UsersController {
   @Roles("owner", "admin", "staff")
   get(@Param("id") id: string) {
     return this.users.findById(id);
+  }
+
+  @Post("me/password")
+  @Throttle({default:{ttl:60000,limit:5}})
+  async changeOwnPassword(@CurrentUser() actor:AuthUser,@Body() body:{current?:string;next?:string}){
+    if(typeof body.current!=="string"||!body.current||body.current.length>256||typeof body.next!=="string"||body.next.length<8||body.next.length>72||Buffer.byteLength(body.next)>72)throw new BadRequestException("Enter the current password and a new password of at least 8 characters (maximum 72 bytes)");
+    const user=await this.users.findById(actor.id);
+    if(!user)throw new NotFoundException();
+    if(user.firebaseUid){
+      await this.integrations.changeOwnFirebasePassword(user.firebaseUid,user.email,body.current,body.next);
+      await this.users.revokeAfterPasswordChange(actor.id);
+      return {ok:true};
+    }
+    return this.users.changePassword(actor.id,body.current,body.next);
   }
 
   @Post(":id/password")
@@ -89,3 +104,4 @@ export class UsersController {
   }
 
 }
+

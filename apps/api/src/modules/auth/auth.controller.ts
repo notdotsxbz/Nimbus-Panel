@@ -8,6 +8,7 @@ import {
   Res,
   UnauthorizedException,
 } from "@nestjs/common";
+import { PortalContentService } from "../portal/portal.module";
 import { captchaConfig, verifyCaptcha } from "./captcha";
 import { MaintenanceService } from "../maintenance/maintenance.module";
 import { DiscordMfa } from "./discord-mfa";
@@ -31,6 +32,7 @@ export class AuthController {
     private readonly audit: AuditService,
     private readonly discord: DiscordMfa,
     private readonly maintenance: MaintenanceService,
+    private readonly portal: PortalContentService,
   ) {}
 
   @Public()
@@ -55,9 +57,10 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
   async ownerLocalBootstrapLogin(
-    @Body() body: { email?: string; password?: string; captchaToken?: string },
+    @Body() body: { email?: string; password?: string; captchaToken?: string; termsVersion?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
+    const acceptedVersion=await this.portal.requireTerms(body?.termsVersion);
     await verifyCaptcha(body?.captchaToken, "login", fetch, await this.integrations.captchaCredentials());
     const status = await this.integrations.firebaseStatus();
     if (status.connected && status.webConfigured) throw new NotFoundException();
@@ -71,6 +74,7 @@ export class AuthController {
     }
 
     await this.maintenance.assertAccess(user.role);
+    await this.portal.accepted(user._id.toString(),acceptedVersion);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -121,7 +125,8 @@ export class AuthController {
   @Post("register")
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 5 } })
-  async register(@Body() body: { idToken?: string; username?: string; captchaToken?: string }, @Res({ passthrough: true }) res: Response) {
+  async register(@Body() body: { idToken?: string; username?: string; captchaToken?: string; termsVersion?: string }, @Res({ passthrough: true }) res: Response) {
+    const acceptedVersion=await this.portal.requireTerms(body?.termsVersion);
     await verifyCaptcha(body?.captchaToken, "register", fetch, await this.integrations.captchaCredentials());
     await this.maintenance.assertAccess("customer");
     if (!body?.idToken) throw new UnauthorizedException("Firebase ID token is required");
@@ -142,6 +147,7 @@ export class AuthController {
     }
     if (user.role !== "customer" || user.deletedAt || user.suspended) throw new UnauthorizedException("This account cannot self-register");
     await this.maintenance.assertAccess(user.role);
+    await this.portal.accepted(user._id.toString(),acceptedVersion);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -157,9 +163,10 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   async firebaseLogin(
-    @Body() body: { idToken: string; captchaToken?: string },
+    @Body() body: { idToken: string; captchaToken?: string; termsVersion?: string },
     @Res({ passthrough: true }) res: Response,
   ) {
+    const acceptedVersion=await this.portal.requireTerms(body?.termsVersion);
     await verifyCaptcha(body?.captchaToken, "login", fetch, await this.integrations.captchaCredentials());
     const decoded = await this.integrations.verifyIdToken(body.idToken);
     let user = await this.users.findByFirebaseUid(decoded.uid);
@@ -178,6 +185,7 @@ export class AuthController {
       await user.save();
     }
     if (user.suspended) throw new UnauthorizedException("Account suspended");
+    await this.portal.accepted(user._id.toString(),acceptedVersion);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
@@ -230,7 +238,7 @@ export class AuthController {
   async me(@CurrentUser() user: AuthUser) {
     const full = await this.users.findById(user.id);
     if (!full) throw new NotFoundException();
-    return this.publicUser(full);
+    return {...this.publicUser(full),createdAt:full.createdAt};
   }
 
   private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number }) {
