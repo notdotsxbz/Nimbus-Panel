@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Global, Injectable, Logger, Module, Patch, Post, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Global, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Res, ServiceUnavailableException } from "@nestjs/common";
 import { InjectConnection } from "@nestjs/mongoose";
 import { Connection, Types } from "mongoose";
+import type { Response as ExpressResponse } from "express";
 import { createHash } from "node:crypto";
 import { Public } from "../../common/public.decorator";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
@@ -40,6 +41,21 @@ export class PortalContentService{
   constructor(@InjectConnection() private readonly db:Connection,private readonly audit:AuditService){}
   private collection(){return this.db.collection<PortalContent>("platform_settings");}
   async content(){return await this.collection().findOne({_id:empty._id})??empty;}
+  /** Public metadata stays small; only the browser image requests carry image bytes. */
+  async publicContent(){
+    const {terms,termsVersion,termsUpdatedAt,links,loginImages}=await this.content();
+    return {terms,termsVersion,termsUpdatedAt,links,loginImages:loginImages.slice(0,4).filter(Boolean).map(image=>"/api/v1/portal/artwork/"+createHash("sha256").update(image).digest("hex"))};
+  }
+  async artwork(hash:string){
+    if(!/^[a-f0-9]{64}$/.test(hash))throw new NotFoundException();
+    const {loginImages}=await this.content();
+    const image=loginImages.slice(0,4).find(value=>createHash("sha256").update(value).digest("hex")===hash);
+    if(!image)throw new NotFoundException();
+    const valid=validatedImage(image,300000);
+    const match=/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(valid);
+    if(!match)throw new NotFoundException();
+    return {type:match[1],bytes:Buffer.from(match[2],"base64")};
+  }
   async update(body:Partial<PortalContent>,actor:AuthUser){
     if(!["admin","owner"].includes(actor.role))throw new ForbiddenException();
     const patch:Partial<PortalContent>={};
@@ -126,6 +142,14 @@ export class HostingAssistant{
 class PortalController{
   constructor(private readonly portal:PortalContentService,private readonly assistant:HostingAssistant,private readonly integrations:IntegrationsService,private readonly audit:AuditService){}
   @Public() @Get("content") async content(){const {terms,termsVersion,termsUpdatedAt,links,loginImages}=await this.portal.content();return {terms,termsVersion,termsUpdatedAt,links,loginImages};}
+  @Public() @Get("public-content") publicContent(){return this.portal.publicContent();}
+  @Public() @Get("artwork/:hash") async artwork(@Param("hash") hash:string,@Res() res:ExpressResponse){
+    const {type,bytes}=await this.portal.artwork(hash);
+    res.setHeader("Content-Type",type);
+    res.setHeader("X-Content-Type-Options","nosniff");
+    if(!res.hasHeader("Cache-Control"))res.setHeader("Cache-Control","private, max-age=86400, immutable");
+    res.send(bytes);
+  }
   @Roles("owner","admin") @Patch("content") update(@Body() body:Partial<PortalContent>,@CurrentUser() actor:AuthUser){return this.portal.update(body,actor);}
   @Get("profile") profile(@CurrentUser() actor:AuthUser){return this.portal.profile(actor.id);}
   @Patch("profile") @Throttle({default:{ttl:60000,limit:8}}) saveProfile(@Body() body:{banner?:unknown;avatar?:unknown},@CurrentUser() actor:AuthUser){return this.portal.saveProfile(actor.id,body);}
