@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: { default: "NIMBUS — Hosting Panel", template: "%s · NIMBUS" },
   description: "One Platform. Every Service. Every Device. Total Control.",
   manifest: "/manifest.webmanifest",
+  icons: { icon: [{ url: "/icon.svg", type: "image/svg+xml", sizes: "any" }] },
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "NIMBUS" },
 };
 
