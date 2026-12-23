@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 const require=createRequire(import.meta.url);
 require("reflect-metadata");
 const { officialMinecraftKind,customerSoftwareAvailable,SoftwareService }=require("../apps/api/dist/modules/software/software.service.js");
@@ -299,4 +300,38 @@ test("DNS reconciliation keeps both previous and current managed pool hostnames 
  service.ensureNodeDns=async(config,id,ip)=>{assert.equal(id,nodeId);assert.equal(ip,"1.2.3.4");return "node-"+id+"."+config.domain;};
  await service.syncManagedDns();
  assert.deepEqual(calls,hostnames.map(h=>[h,"1.2.3.4"]));
+});
+
+test("optimization scales workload conservatively with CPU, RAM and concurrent players",()=>{
+ const {optimizeProperties}=require("../apps/api/dist/modules/console-files/minecraft-optimization.js");
+ const original="view-distance=12\nsimulation-distance=10\nmax-players=40\nonline-mode=true\n";
+ const light=optimizeProperties(original,4096,200,2);
+ const busy=optimizeProperties(original,4096,200,40);
+ const cpuLimited=optimizeProperties(original,4096,25,40);
+ assert.ok(busy.changes["view-distance"]<light.changes["view-distance"]);
+ assert.ok(cpuLimited.changes["view-distance"]<=busy.changes["view-distance"]);
+ assert.ok(cpuLimited.changes["simulation-distance"]>=3);
+ assert.match(busy.content,/max-players=40\nonline-mode=true/);
+ assert.deepEqual(optimizeProperties(busy.content,4096,200,40).changes,{});
+});
+
+test("Assign Service exposes real VPS provider routes without enabling Docker VPS provisioning",()=>{
+ const source=readFileSync(new URL("../apps/web/src/app/admin/services/page.tsx",import.meta.url),"utf8");
+ assert.match(source,/<option value="vps">VPS/);
+ assert.match(source,/virtual-machines\/provider\/templates/);
+ assert.match(source,/provider\.templates\.includes\(t\.vmid\)/);
+ assert.match(source,/api\.post\("\/virtual-machines\/" \+ vmMode/);
+ assert.match(source,/Choose an OS \(e\.g\. Ubuntu\)/);
+});
+
+test("optimization validates player targets and passes the plan limits to the workload heuristic",async()=>{
+ const {ConsoleFilesController}=require("../apps/api/dist/modules/console-files/console-files.controller.js");
+ const service={_id:"owned",nodeId:"node",type:"minecraft",software:"minecraft-paper",status:"offline",ramMb:4096,cpuPercent:25};
+ const calls=[];
+ const ctl=new ConsoleFilesController({get:async()=>service},{get:async()=>({}),agentCall:async(_node,path,body)=>{calls.push({path,body});if(path.endsWith("/metrics"))return {running:false};if(path.includes("/read?"))return {content:"view-distance=12\nsimulation-distance=10\nmax-players=40\n"};return {ok:true};}},{log:async()=>{}});
+ await assert.rejects(ctl.optimize("owned",{}, {expectedPlayers:-1}),/player count/);
+ assert.equal(calls.filter(c=>c.path.includes("/write?")).length,0);
+ const result=await ctl.optimize("owned",{}, {expectedPlayers:40});
+ assert.equal(result.expectedPlayers,40);
+ assert.deepEqual(result.changes,{"view-distance":3,"simulation-distance":3});
 });

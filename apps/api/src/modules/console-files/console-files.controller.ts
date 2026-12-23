@@ -126,7 +126,7 @@ export class ConsoleFilesController {
   }
 
   @Post("services/:id/optimize")
-  async optimize(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+  async optimize(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() body?: { expectedPlayers?: number }) {
     const { service, node } = await this.agentTarget(id,user,["properties","files"]);
     if (service.type !== "minecraft" || !/^minecraft-(vanilla|paper|purpur|spigot|folia|fabric|quilt|forge|neoforge)$/.test(service.software ?? "")) throw new BadRequestException("Optimization supports managed Java Minecraft servers.");
     if (service.status !== "offline") throw new BadRequestException("Stop the server before optimizing.");
@@ -135,15 +135,20 @@ export class ConsoleFilesController {
     const base = `/files/${service._id}`;
     const original = await this.nodes.agentCall(node, base + "/read?path=%2Fserver.properties", undefined, "GET");
     if (typeof original?.content !== "string" || !original.content.trim()) throw new BadRequestException("Existing server.properties is unavailable.");
-    const optimized = optimizeProperties(original.content, service.ramMb);
-    if (!Object.keys(optimized.changes).length) return { changes: {}, backup: null };
+    // The server is stopped, so its live player count would be zero. Use the
+    // requested peak or the configured player capacity if none was supplied.
+    const configuredMax = Number(/^\s*max-players\s*=\s*(\d+)\s*$/m.exec(original.content)?.[1] ?? 1);
+    const expectedPlayers = body?.expectedPlayers ?? Math.min(10000, Math.max(1, configuredMax));
+    if (!Number.isInteger(expectedPlayers) || expectedPlayers < 1 || expectedPlayers > 10000) throw new BadRequestException("Expected player count must be between 1 and 10000.");
+    const optimized = optimizeProperties(original.content, service.ramMb, service.cpuPercent, expectedPlayers);
+    if (!Object.keys(optimized.changes).length) return { changes: {}, backup: null, expectedPlayers };
     const backup = "/server.properties.pre-optimize-" + Date.now() + ".bak";
     const saved = await this.nodes.agentCall(node, base + "/write?path=" + encodeURIComponent(backup), { content: original.content });
     if (saved?.ok !== true) throw new BadRequestException("Could not confirm the properties backup.");
     const written = await this.nodes.agentCall(node, base + "/write?path=%2Fserver.properties", { content: optimized.content });
     if (written?.ok !== true) throw new BadRequestException("Could not confirm optimization. Original settings are saved at " + backup);
-    await this.audit.log({ actorId: user.id, action: "minecraft.optimize", targetId: id, detail: JSON.stringify(optimized.changes) });
-    return { changes: optimized.changes, backup };
+    await this.audit.log({ actorId: user.id, action: "minecraft.optimize", targetId: id, detail: JSON.stringify({ expectedPlayers, changes: optimized.changes }) });
+    return { changes: optimized.changes, backup, expectedPlayers };
   }
 
 
