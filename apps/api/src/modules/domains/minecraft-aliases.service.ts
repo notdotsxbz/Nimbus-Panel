@@ -116,7 +116,7 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     return { configured: !!config, domain: config?.domain ?? null, limit: CUSTOM_ADDRESS_LIMIT, used: rows.length, items, primaryId, pending:service.minecraftAddressPending===true, error:service.minecraftAddressError??null };
   }
 
-  async create(serviceId: string, ownerId: string, label: string) {
+  async create(serviceId: string, ownerId: string, label: string, replaceId?: string) {
     const service = await this.ownedService(serviceId, ownerId);
     if (!this.usable(service)) throw new BadRequestException("Your Minecraft service is not active");
     const config = await this.config();
@@ -132,6 +132,19 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     if (!node) throw new BadRequestException("Compute node is unavailable; ask your administrator to verify the allocation.");
     if (!resolved.length) throw new BadRequestException("Default game hostname "+target+" has no IPv4 DNS answer yet. Check the DNS-only node record and wait for propagation; automatic retry is scheduled.");
     if (target!==node.gameIngressHostname && resolved.some(ip => ip !== node.ip)) throw new BadRequestException("Default game hostname "+target+" does not resolve to the configured compute node. Ask your administrator to correct its DNS-only A record and confirm the node public IP; automatic retry is scheduled.");
+    // Replacing the one address is not a second allocation or a second slot.
+    // Validate the requested DNS name and the current owner before touching DNS.
+    if (replaceId !== undefined) {
+      const old = await this.aliases.findOne({ _id: objectId(replaceId), serviceId: service._id, ownerId: service.ownerId, state: "active" });
+      if (!old || await this.aliases.countDocuments({serviceId: service._id}) !== 1)
+        throw new ConflictException("The current address changed or has pending cleanup. Refresh address settings and try again.");
+      if (old.hostname === hostname) return this.list(serviceId, ownerId);
+      if (await this.aliases.exists({hostname}) || (await this.records(config, hostname)).length ||
+          (await this.records(config, "_minecraft._tcp." + hostname)).length)
+        throw new ConflictException("That DNS name is already in use");
+      if (!await this.removeClaim(old._id, service.ownerId))
+        throw new ConflictException("Old DNS removal is pending; wait for cleanup before choosing the new address");
+    }
     const row = await this.reserve({
       ownerId: objectId(ownerId), serviceId: objectId(serviceId), allocationId: allocation._id,
       hostname, target, port: allocation.port, zoneId: config.zoneId, state: "creating", leaseUntil: busyLease(),

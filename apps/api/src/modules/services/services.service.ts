@@ -9,6 +9,7 @@ import { Model, Types } from "mongoose";
 import type { PowerAction, ServiceStatus, ServiceType } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
 import { AuditService } from "../audit/audit.service";
+import { AllocationsService } from "../allocations/allocations.service";
 import { NodesService } from "../nodes/nodes.service";
 import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
@@ -153,6 +154,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     private readonly nodes: NodesService,
     private readonly audit: AuditService,
     private readonly minecraftAliases: MinecraftAliasesService,
+    private readonly allocations: AllocationsService,
   ) {}
 
   /** Customers see only their own services; staff sees all. */
@@ -431,7 +433,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       const result = await pool.updateOne({ _id: candidate._id, serviceId: null, reserved: { $ne: true } }, { $set: { serviceId: service._id } });
       if (result.modifiedCount === 1) return Number(candidate.port);
     }
-    return undefined;
+    return this.allocations.createMinecraftLease(String(service.nodeId), service._id);
   }
 
   /** The customer sees only their assigned endpoints and actual agent telemetry. */

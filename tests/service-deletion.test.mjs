@@ -545,3 +545,50 @@ test("pending Minecraft addresses use a short fallback only for confirmed collis
  await svc.provisionPending();
  assert.deepEqual(calls,[]);
 });
+
+test("Minecraft reuses an existing service lease or asks for exactly one automatic lease when no pool port is free", async () => {
+ const serviceId=new Types.ObjectId(),nodeId=new Types.ObjectId();
+ const row={_id:serviceId,nodeId,type:"minecraft",dockerImage:"itzg/minecraft-server:java21"};
+ let assigned={port:4001}, calls=0;
+ const pool={findOne:async()=>assigned,find:()=>({sort:()=>({limit:()=>({toArray:async()=>[]})})})};
+ const svc=new ServicesService({db:{collection:()=>pool}},{},{},{},{},{createMinecraftLease:async(n,s)=>{calls++;assert.equal(n,String(nodeId));assert.equal(s,serviceId);return 4002;}});
+ assert.equal(await svc.minecraftAllocation(row),4001);
+ assert.equal(calls,0);
+ assigned=null;
+ assert.equal(await svc.minecraftAllocation(row),4002);
+ assert.equal(calls,1);
+});
+
+test("automatic allocation creates only one leased TCP port, skips existing ports and refuses an unverified node",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const {env}=require("../apps/api/dist/config/env.js");
+ const nodeId=new Types.ObjectId(),serviceId=new Types.ObjectId(),created=[];
+ let node={_id:nodeId,ip:"192.0.2.10",gameIngressHostname:"game.example.org",lastHeartbeat:{publicIpv4:"192.0.2.10",publicIpSource:"aws-imdsv2"}};
+ const model={createIndexes:async()=>{},db:{collection:()=>({findOne:async()=>node})},findOne:async()=>null,find:async()=>[{port:env.portRangeStart}],create:async data=>{created.push(data);return {...data,_id:new Types.ObjectId()};}};
+ const svc=new AllocationsService(model,{log:async()=>{}},{});
+ assert.equal(await svc.createMinecraftLease(String(nodeId),serviceId),env.portRangeStart+1);
+ assert.equal(created.length,1);assert.equal(created[0].serviceId,serviceId);assert.equal(created[0].protocol,"tcp");
+ node={...node,lastHeartbeat:{publicIpv4:"192.0.2.11",publicIpSource:"aws-imdsv2"}};
+ await assert.rejects(svc.createMinecraftLease(String(nodeId),serviceId),/Verify the compute node/);
+ assert.equal(created.length,1);
+});
+
+test("address replacement validates collisions before removing the current DNS reservation",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const ownerId=new Types.ObjectId(),serviceId=new Types.ObjectId(),nodeId=new Types.ObjectId(),oldId=new Types.ObjectId(),newId=new Types.ObjectId(),allocationId=new Types.ObjectId();
+ let occupied=true;const events=[];
+ const model={findOne:async()=>({_id:oldId,hostname:"old.play.cyou"}),countDocuments:async()=>1,exists:async()=>occupied,updateOne:async()=>({modifiedCount:1}),db:{collection:name=>name==="nodes"?{findOne:async()=>({ip:"192.0.2.10"})}:{updateOne:async()=>({modifiedCount:1})}}};
+ const svc=new MinecraftAliasesService(model,{minecraftDnsCredentials:async()=>({domain:"play.cyou",zoneId:"zone",token:"secret"})});
+ svc.ownedService=async()=>({_id:serviceId,ownerId,nodeId,subscriptionStatus:"active"});
+ svc.allocation=async()=>({_id:allocationId,hostname:"game.example.org",port:4001});
+ svc.resolveTarget=async()=>["192.0.2.10"];svc.records=async()=>[];
+ svc.removeClaim=async(id,owner)=>{assert.equal(id,oldId);assert.equal(owner,ownerId);events.push("remove");return true;};
+ svc.reserve=async data=>{events.push("reserve");assert.equal(data.allocationId,allocationId);return {...data,_id:newId};};
+ svc.cf=async(_c,_p,_m,body)=>({...body,id:"record"});
+ svc.list=async()=>({ok:true});
+ await assert.rejects(svc.create(String(serviceId),String(ownerId),"new",String(oldId)),/already in use/);
+ assert.deepEqual(events,[]);
+ occupied=false;
+ assert.deepEqual(await svc.create(String(serviceId),String(ownerId),"new",String(oldId)),{ok:true});
+ assert.deepEqual(events,["remove","reserve"]);
+});
