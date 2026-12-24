@@ -38,10 +38,10 @@ export class AllocationsController {
   @Post()
   @Roles("owner", "admin")
   allocate(
-    @Body() dto: { nodeId: string; ip: string; port: number; protocol: "tcp" | "udp"; hostname?: string },
+    @Body() dto: { nodeId: string; ip: string; port: number; protocol: "tcp" | "udp"; hostname?: string; managedDns?: boolean },
     @CurrentUser() actor: AuthUser,
   ) {
-    return this.allocations.allocate(dto.nodeId, dto.ip, dto.port, dto.protocol, actor.id, dto.hostname);
+    return this.allocations.allocate(dto.nodeId, dto.ip, dto.port, dto.protocol, actor.id, dto.hostname, dto.managedDns === true);
   }
 
   @Patch(":id")
