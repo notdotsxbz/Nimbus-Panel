@@ -27,6 +27,7 @@ interface NodeRow {
   name: string;
   ip: string;
   agentPrivateIp?: string;
+  autoPublicIpSync?: boolean;
   gameIngressHostname?:string;
   agentUrl?: string;
   sshPort: number;
@@ -193,6 +194,7 @@ export default function AdminNodes() {
     try {
       const res = await api.post<{ node: NodeRow; enrollmentToken: string }>("/nodes", {
         provider,
+        autoPublicIpSync: f.get("autoPublicIpSync")==="on",
         name: f.get("name"),
         ip: f.get("ip"),
         agentPrivateIp: f.get("agentPrivateIp") || "",
@@ -287,6 +289,7 @@ export default function AdminNodes() {
     const f = new FormData(e.currentTarget);
     try {
       const updated = await api.patch<NodeRow>(`/nodes/${detail._id}`, {
+        autoPublicIpSync: f.get("autoPublicIpSync")==="on",
         name: f.get("name"),
         ip: f.get("ip"),
         agentPrivateIp: f.get("agentPrivateIp") || "",
@@ -371,6 +374,7 @@ export default function AdminNodes() {
           <div><label className="label" htmlFor="n-ip">Public / allocation IP</label><input id="n-ip" name="ip" required className="input" placeholder="103.45.67.89" autoComplete="off" /></div>
           <div><label className="label">AWS game load balancer DNS (optional)<input name="gameIngressHostname" className="input" placeholder="name.elb.region.amazonaws.com"/></label><p className="text-xs text-muted">Deploy and verify the AWS NLB first. This does not enable DDoS protection by itself.</p></div>
           <div><label className="label" htmlFor="n-private">Private agent IP (optional)</label><input id="n-private" name="agentPrivateIp" className="input" placeholder="10.0.1.20" autoComplete="off" /></div>
+          {provider==="aws"&&<label className="col-span-2 flex items-center gap-2 text-sm"><input name="autoPublicIpSync" type="checkbox"/> Automatically synchronize EC2 public IP (requires private agent IP)</label>}
           <p className="col-span-2 text-xs text-muted">For a shared private network, enter the node’s private IPv4 here. Allow TCP 7443 only from the panel server. Customer allocations keep the public IP.</p>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced connection settings (optional)</summary><div className="mt-3 grid grid-cols-2 gap-4"><div><label className="label" htmlFor="n-sshport">SSH port</label><input id="n-sshport" name="sshPort" type="number" min={1} max={65535} defaultValue={22} required className="input" /></div>
           <div><label className="label" htmlFor="n-sshuser">SSH user</label><input id="n-sshuser" name="sshUsername" defaultValue="ubuntu" required className="input" /></div>
@@ -440,6 +444,7 @@ export default function AdminNodes() {
 
             <div className="glass-soft p-3 text-xs">
               <p className="font-medium">Public address verification</p>
+              <p className="mt-1 text-muted">Automatic IP sync: {detail.autoPublicIpSync===true?"Enabled":detail.autoPublicIpSync===false?"Disabled":"Managed pool default"}. Only authenticated EC2 metadata may change the public address; use managed DNS pools for automatic Cloudflare updates.</p>
               <p className="mt-1 text-muted">Configured IPv4: {detail.ip}</p>
               <p className="mt-1 text-muted">Observed IPv4: {nodesLoadError ? "Unavailable" : detail.connection?.observedPublicIp ?? "Unverified"}</p>
               <p className="mt-1 text-muted">Source: {nodesLoadError ? "Unavailable" : detail.connection?.publicIpSource === "aws-imdsv2" ? "EC2 instance metadata" : detail.connection?.publicIpSource === "https-egress" ? "HTTPS egress observation (NAT may differ)" : "Unavailable"}</p>
@@ -491,6 +496,7 @@ export default function AdminNodes() {
             <div><label className="label" htmlFor="e-ip">Public / allocation IP</label><input id="e-ip" name="ip" defaultValue={detail.ip} className="input" /></div>
             <div><label className="label">AWS game load balancer DNS (optional)<input name="gameIngressHostname" defaultValue={detail.gameIngressHostname??""} className="input" placeholder="name.elb.region.amazonaws.com"/></label><p className="text-xs text-muted">Only new bulk allocations use this hostname; existing allocations require migration.</p></div>
             <div><label className="label" htmlFor="e-private">Private agent IP (optional)</label><input id="e-private" name="agentPrivateIp" defaultValue={detail.agentPrivateIp ?? ""} className="input" placeholder="10.0.1.20" /></div>
+            <label className="col-span-2 flex items-center gap-2 text-sm"><input name="autoPublicIpSync" type="checkbox" defaultChecked={detail.autoPublicIpSync??!!detail.agentPrivateIp}/> Automatically synchronize EC2 public IP (managed DNS pools only for DNS updates)</label>
             <p className="col-span-2 text-xs text-muted">Leave blank to use the public IP for agent calls. Changing this does not change customer allocations.</p>
             <div><label className="label" htmlFor="e-sshport">SSH port</label><input id="e-sshport" name="sshPort" type="number" defaultValue={detail.sshPort} className="input" /></div>
             <div><label className="label" htmlFor="e-sshuser">SSH user</label><input id="e-sshuser" name="sshUsername" defaultValue={detail.sshUsername} className="input" /></div>
