@@ -1,3 +1,4 @@
+import { AllocationsModule } from "../allocations/allocations.module";
 import { DomainsModule } from "../domains/domains.module";
 import { Module } from "@nestjs/common";
 import { MongooseModule } from "@nestjs/mongoose";
@@ -14,6 +15,7 @@ import { ServicesService } from "./services.service";
     NodesModule,
     AuditModule,
     DomainsModule,
+    AllocationsModule,
   ],
   controllers: [ServicesController],
   providers: [ServicesService],
