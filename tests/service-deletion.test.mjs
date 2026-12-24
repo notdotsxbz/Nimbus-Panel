@@ -508,3 +508,40 @@ test("previous heartbeat cannot override a newer confirmed start or stop",async(
  assert.equal(serviceRuntimeStatus(start,{...node,lastHeartbeat:{...node.lastHeartbeat,serviceRuntime:{}}},now),"running-unverified");
  assert.equal(serviceRuntimeStatus(start,{...node,lastHeartbeatAt:new Date(now)},now),"healthy");
 });
+
+test("automatic Minecraft service labels are short, stable and have no mc prefix or raw service ID",()=>{
+ const {automaticMinecraftLabel,customMinecraftHostname}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const id="6b2cc823b0b7dac2a7c03235",label=automaticMinecraftLabel(id);
+ assert.match(label,/^[a-z0-9]{8}$/);
+ assert.equal(automaticMinecraftLabel(id),label);
+ assert.notEqual(automaticMinecraftLabel(id,1),label);
+ assert.notEqual(automaticMinecraftLabel("6b2cc823b0b7dac2a7c03236"),label);
+ assert.equal(customMinecraftHostname(label,"avenzo.cyou"),label+".avenzo.cyou");
+});
+
+test("pending Minecraft addresses use a short fallback only for confirmed collisions and preserve requested names",async()=>{
+ const {MinecraftAliasesService,automaticMinecraftLabel}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const {ConflictException,BadRequestException}=require("@nestjs/common");
+ const id="6b2cc823b0b7dac2a7c03235",owner="6b2cc823b0b7dac2a7c03236";
+ const row={_id:id,ownerId:owner};const calls=[],errors=[];
+ let existing=null,reserved=false;
+ const collection={findOneAndUpdate:async()=>row,updateOne:async(_f,u)=>{errors.push(u);}};
+ const svc=new MinecraftAliasesService({db:{collection:()=>collection},findOne:async()=>existing,exists:async()=>reserved},{});
+ svc.create=async(_id,_owner,label)=>{calls.push(label);if(calls.length===1)throw new ConflictException("That DNS name is already in use");};
+ await svc.provisionPending();
+ assert.deepEqual(calls,[automaticMinecraftLabel(id),automaticMinecraftLabel(id,1)]);
+ calls.length=0;row.subdomain="oakmc";
+ await svc.provisionPending();
+ assert.deepEqual(calls,["oakmc"]);assert.equal(errors.length,1);
+ calls.length=0;delete row.subdomain;
+ svc.create=async(_id,_owner,label)=>{calls.push(label);throw new BadRequestException("DNS write ambiguous");};
+ await svc.provisionPending();
+ assert.deepEqual(calls,[automaticMinecraftLabel(id)]);
+ calls.length=0;reserved=true;
+ svc.create=async(_id,_owner,label)=>{calls.push(label);throw new ConflictException("That DNS name is already in use");};
+ await svc.provisionPending();
+ assert.deepEqual(calls,[automaticMinecraftLabel(id)]);
+ calls.length=0;existing={_id:"existing-alias"};
+ await svc.provisionPending();
+ assert.deepEqual(calls,[]);
+});
