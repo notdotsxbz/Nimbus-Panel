@@ -1,10 +1,10 @@
 // Public artwork only. Never persist terms, account details or auth responses.
-const KEY="nimbus.login-artwork.v1";
+const KEY="nimbus.login-artwork.v2";
 const TTL=60*60*1000;
-const MAX_IMAGE_LENGTH=400040;
+const MAX_IMAGE_LENGTH=128;
 export function normalizeLoginArtwork(value:unknown):string[]{
   if(!Array.isArray(value))return [];
-  return value.slice(0,4).filter((image):image is string=>typeof image==="string"&&image.length<=MAX_IMAGE_LENGTH&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image));
+  return value.slice(0,4).filter((image):image is string=>typeof image==="string"&&image.length<=MAX_IMAGE_LENGTH&&/^\/api\/v1\/portal\/artwork\/[a-f0-9]{64}$/.test(image));
 }
 export function readLoginArtwork(storage:Pick<Storage,"getItem"|"removeItem">,now=Date.now()):string[]{
   try {

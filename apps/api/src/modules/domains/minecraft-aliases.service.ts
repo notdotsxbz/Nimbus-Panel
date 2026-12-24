@@ -121,7 +121,9 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
     // future updates to the admin-managed default hostname without exposing an IP in the API.
     const node = await this.aliases.db.collection("nodes").findOne({ _id: service.nodeId, status: { $ne: "retired" } }, { projection: { ip: 1, gameIngressHostname:1 } });
     const resolved = await this.resolveTarget(target);
-    if (!node || !resolved.length || (target!==node.gameIngressHostname && resolved.some(ip => ip !== node.ip))) throw new BadRequestException("Default game hostname does not resolve to the configured compute node");
+    if (!node) throw new BadRequestException("Compute node is unavailable; ask your administrator to verify the allocation.");
+    if (!resolved.length) throw new BadRequestException("Default game hostname "+target+" has no IPv4 DNS answer yet. Check the DNS-only node record and wait for propagation; automatic retry is scheduled.");
+    if (target!==node.gameIngressHostname && resolved.some(ip => ip !== node.ip)) throw new BadRequestException("Default game hostname "+target+" does not resolve to the configured compute node. Ask your administrator to correct its DNS-only A record and confirm the node public IP; automatic retry is scheduled.");
     const row = await this.reserve({
       ownerId: objectId(ownerId), serviceId: objectId(serviceId), allocationId: allocation._id,
       hostname, target, port: allocation.port, zoneId: config.zoneId, state: "creating", leaseUntil: busyLease(),
