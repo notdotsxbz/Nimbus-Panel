@@ -3,11 +3,19 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
+import { createHash } from "node:crypto";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { MinecraftAlias, MinecraftAliasDocument } from "./minecraft-alias.schema";
 import { env } from "../../config/env";
 
 export const CUSTOM_ADDRESS_LIMIT = 1;
+/** Short deterministic label: no prefix or exposed MongoDB identifier.
+ * Eight base36 characters give ~2.8 trillion possibilities; a bounded
+ * deterministic alternate is used only for confirmed hostname conflicts. */
+export function automaticMinecraftLabel(serviceId: string, attempt = 0) {
+  const digest = createHash("sha256").update("nimbus-minecraft:" + serviceId.toLowerCase() + ":" + attempt).digest();
+  return (digest.readUIntBE(0,6) % 36**8).toString(36).padStart(8,"0");
+}
 export const validDnsHost = (host: unknown): host is string => typeof host === "string" && host.length <= 253 && !isIP(host) && host.includes(".") && host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 export function customMinecraftHostname(label: unknown, base: string) {
   const clean = typeof label === "string" ? label.trim().toLowerCase() : "";
@@ -222,7 +230,22 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
         await collection.updateOne({_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true,deletionPending:{$ne:true}},{$set:{minecraftAddressPending:false,minecraftAliasId:String(existing._id)},$unset:{minecraftAddressError:""}});
         return;
       }
-      await this.create(String(row._id),String(row.ownerId),row.subdomain||"mc-"+row._id);
+      if (row.subdomain) {
+        await this.create(String(row._id),String(row.ownerId),row.subdomain);
+        return;
+      }
+      for (let attempt=0; attempt<4; attempt++) {
+        try {
+          await this.create(String(row._id),String(row.ownerId),automaticMinecraftLabel(String(row._id),attempt));
+          return;
+        } catch (error) {
+          // Only rotate a verified name collision, never an ambiguous DNS
+          // write or concurrent reservation. Custom names are never changed.
+          const nameConflict = error instanceof ConflictException &&
+            ["That DNS name is already in use","This service already has an address or that address is allocated"].includes(error.message);
+          if (!nameConflict || attempt===3 || await this.aliases.exists({serviceId:row._id})) throw error;
+        }
+      }
     } catch(error) {
       await collection.updateOne({_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true},{$set:{minecraftAddressError:error instanceof BadRequestException||error instanceof ConflictException?error.message:"DNS provisioning could not be confirmed; retry scheduled"}});
     }
