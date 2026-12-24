@@ -7,6 +7,7 @@ export class Node {
   @Prop({ required: true, unique: true }) name!: string;
   @Prop({ required: true }) ip!: string;
   @Prop() gameIngressHostname?: string; // administrator-provisioned TCP NLB; no protection claim
+  @Prop() autoPublicIpSync?: boolean; // explicit opt-in; legacy managed pools retain their prior behavior
   @Prop() agentPrivateIp?: string; // optional RFC1918 control-plane address; never a customer allocation
   @Prop({ enum: ["aws", "vps"], default: "vps" }) provider!: string;
   @Prop({ default: 22 }) sshPort!: number;

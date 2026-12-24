@@ -523,6 +523,50 @@ A DNS record being created does not guarantee propagation or public game reachab
 
 
 
+### EC2 dynamic public IP synchronization (no Elastic IP required)
+
+On EC2, normal stop/start can change the public IPv4. Keep the compute agent on a
+reachable private IPv4 (TCP 7443 restricted to the panel) and use the latest agent
+with authenticated IMDSv2 public IPv4 observations. In Admin → Nodes → Edit, enable
+**Automatically synchronize EC2 public IP**. This works before a port pool exists.
+Fresh observations are reconciled every minute; NAT/HTTPS egress is never used to
+change the address. Managed Minecraft pools update their own Cloudflare A records
+and allocations, including assigned ports, without changing the customer's alias.
+Manually configured allocation hostnames, load balancers and DNS records are not
+rewritten; migrate to managed pools through the allocation replacement workflow.
+The private command address is never changed.
+
+The main panel's domain must recover before agents can reach its HTTPS API. On
+the EC2 **panel** host, after updating Nimbus, run:
+
+```bash
+sudo python3 /opt/nimbus/installer/panel-dns-sync.py install
+```
+
+Use your existing panel hostname, its Cloudflare Zone ID (not account ID), and
+a separate narrowly scoped DNS Read/Edit token for that zone. The setup prompts
+for the token without echoing it, verifies exactly one existing A record, shows the
+record and EC2 IP, then asks for confirmation. It pins that record's ID; no records
+are created or deleted. The root-only configuration is stored in
+`/etc/nimbus/panel-dns-sync.json`. Do not copy it into Git or share it.
+The standalone systemd timer starts on boot and runs every minute independently
+of the API/database, using IMDSv2 only and preserving DNS proxy status/TTL.
+The panel hostname must already have a single A record and an appropriate
+public network route. Allow DNS propagation; never claim uptime while EC2 is stopped.
+
+```bash
+sudo systemctl status nimbus-panel-dns-sync.timer --no-pager
+sudo journalctl -u nimbus-panel-dns-sync.service -n 30 --no-pager
+sudo systemctl start nimbus-panel-dns-sync.service
+```
+
+To disable automatic panel DNS synchronization, run
+`sudo systemctl disable --now nimbus-panel-dns-sync.timer` and revoke the scoped
+token when no longer needed. To change credentials or the selected record,
+rerun installation and confirm the new configuration. DNS caching can delay
+connections after IP changes; normal EC2 public IPv4 and compute usage still
+have AWS charges.
+
 ### Automated Minecraft allocations
 Configure the Minecraft DNS zone and scoped token under Admin → Settings, then
 open Admin → Allocations → Automated Minecraft port pool. Select a verified

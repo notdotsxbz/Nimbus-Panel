@@ -104,7 +104,10 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     if(this.syncing)return;
     this.syncing=true;
     try {
-      const nodeIds=await this.allocations.distinct("nodeId",{managedDns:true});
+      const nodes=this.allocations.db.collection("nodes");
+      const managedIds=await this.allocations.distinct("nodeId",{managedDns:true});
+      const optedInIds=await nodes.distinct("_id",{autoPublicIpSync:true,status:"active"});
+      const nodeIds=[...new Map([...managedIds,...optedInIds].map(id=>[String(id),id])).values()];
       for(const nodeId of nodeIds) {
         try {
           const node=await this.allocations.db.collection("nodes").findOne({_id:nodeId,status:"active",online:true,lastHeartbeatAt:{$gte:new Date(Date.now()-60000)}});
@@ -113,14 +116,17 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
           if(observed !== node.ip) {
             // Do not automatically change a manually configured public address
             // unless this is an AWS instance's own public IPv4 metadata.
-            if(node.lastHeartbeat.publicIpSource !== "aws-imdsv2")continue;
+            if(node.autoPublicIpSync === false || node.lastHeartbeat.publicIpSource !== "aws-imdsv2")continue;
             // Only auto-update when command access uses a separate private IP.
             let agentHost:string;
             try {agentHost=new URL(node.agentUrl).hostname;} catch {continue;}
             if(!/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(agentHost) || isIP(agentHost)!==4)continue;
-            const changed=await this.allocations.db.collection("nodes").updateOne({_id:nodeId,ip:node.ip,status:"active",lastHeartbeatAt:node.lastHeartbeatAt},{$set:{ip:observed}});
+            const changed=await nodes.updateOne({_id:nodeId,ip:node.ip,status:"active",agentUrl:node.agentUrl,autoPublicIpSync:{$ne:false},lastHeartbeatAt:node.lastHeartbeatAt},{$set:{ip:observed}});
+            // Unknown/manual hostnames and unrelated DNS must never be rewritten.
+            // The managed pool below retries Cloudflare writes independently.
             if(!changed.modifiedCount)continue;
             node.ip=observed;
+            this.logger.log("AWS public IPv4 synchronized for node "+String(nodeId));
           }
           const hostnames=await this.allocations.distinct("hostname",{nodeId,managedDns:true});
           for(const hostname of hostnames){
