@@ -215,10 +215,10 @@ test("managed allocation DNS never overwrites an unowned existing record",async(
  const name="node-"+id+".example.com";
  try {
   global.fetch=async()=>{requests++;return {ok:true,json:async()=>({success:true,result:[{name,type:"A",content:"1.2.3.4",comment:"manual"}]})}};
-  await assert.rejects(service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5"),/already in use/);
+  await assert.rejects(service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5",name),/already in use/);
   assert.equal(requests,1);
   global.fetch=async(url,options)=>{requests++;assert.equal(options.method,"GET");return {ok:true,json:async()=>({success:true,result:[{name,type:"A",content:"2.3.4.5",comment:"nimbus-node:"+id,proxied:false}]})}};
-  assert.equal(await service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5"),name);
+  assert.equal(await service.ensureNodeDns({domain:"example.com",zoneId:"zone",token:"secret"},id,"2.3.4.5",name),name);
   assert.equal(requests,2);
  }finally{global.fetch=previous;}
 });
@@ -293,14 +293,14 @@ test("DNS changes, validation, previous token rotation and reset are owner-only"
 test("DNS reconciliation keeps both previous and current managed pool hostnames updated",async()=>{
  const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
  const nodeId="6b2672a881518bb28f1df9ca";
- const hostnames=["node-"+nodeId+".old.example.com","node-"+nodeId+".new.example.com"];
+ const hostnames=["node-"+nodeId+".old.example.com","n-0123456789.new.example.com","play.new.example.com"];
  const calls=[];
  const allocations={distinct:async key=>key==="nodeId"?[nodeId]:hostnames,
   db:{collection:()=>({distinct:async()=>[],findOne:async()=>({ip:"1.2.3.4",lastHeartbeat:{publicIpv4:"1.2.3.4",publicIpSource:"aws-imdsv2"}})})},
   updateMany:async(filter,update)=>calls.push([filter.hostname,update.$set.ip])};
  const integrations={minecraftDnsCredentialsFor:async name=>({domain:name.slice(name.indexOf(".")+1),zoneId:name,token:"secret"})};
  const service=new AllocationsService(allocations,{},integrations);
- service.ensureNodeDns=async(config,id,ip)=>{assert.equal(id,nodeId);assert.equal(ip,"1.2.3.4");return "node-"+id+"."+config.domain;};
+ service.ensureNodeDns=async(config,id,ip,hostname)=>{assert.equal(id,nodeId);assert.equal(ip,"1.2.3.4");assert.ok(hostnames.includes(hostname));return hostname;};
  await service.syncManagedDns();
  assert.deepEqual(calls,hostnames.map(h=>[h,"1.2.3.4"]));
 });
@@ -352,4 +352,43 @@ test("opted-in EC2 node sync works even before a pool exists; only private comma
  for(const modify of [()=>{node.autoPublicIpSync=false;},()=>{node.autoPublicIpSync=true;node.lastHeartbeat.publicIpSource="https-egress";},()=>{node.lastHeartbeat.publicIpSource="aws-imdsv2";node.agentUrl="https://1.2.3.4:7443";}]){
   modify();await svc.syncManagedDns();assert.equal(changes.length,1);
  }
+});
+
+test("new managed node labels are short and stable, while existing names remain reconcilable",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const service=new AllocationsService({}, {}, {});
+ const id="6b2672a881518bb28f1df9ca",config={domain:"example.com",zoneId:"zone",token:"secret"};
+ const name=service.shortNodeHostname(id,config.domain);
+ assert.match(name,/^n-[a-f0-9]{10}\.example\.com$/);
+ assert.equal(service.shortNodeHostname(id,config.domain),name);
+ assert.notEqual(service.shortNodeHostname("6b2672a881518bb28f1df9cb",config.domain),name);
+ const old=global.fetch; const calls=[];
+ try{
+  global.fetch=async(url,opts)=>{calls.push([url,opts.method]);return {ok:true,json:async()=>({success:true,result:opts.method==="GET"?[]:JSON.parse(opts.body)})}};
+  assert.equal(await service.ensureNodeDns(config,id,"1.2.3.4"),name);
+  assert.equal(await service.ensureNodeDns(config,id,"1.2.3.4","play.example.com"),"play.example.com");
+  assert.equal(calls.filter(c=>c[1]==="POST").length,2);
+ }finally{global.fetch=old;}
+});
+
+test("manual managed allocation verifies node and DNS before saving; unmanaged stays opt-out",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const id="6b2672a881518bb28f1df9ca",ip="1.2.3.4";
+ const node={_id:id,ip,online:true,lastHeartbeatAt:new Date(),lastHeartbeat:{publicIpv4:ip,publicIpSource:"aws-imdsv2"}};
+ const saved=[],calls=[];
+ const model={db:{collection:()=>({findOne:async()=>node})},createIndexes:async()=>{},findOne:async()=>null,exists:async()=>false,
+  create:async row=>{saved.push(row);return {_id:id,...row};}};
+ const svc=new AllocationsService(model,{log:async()=>{}},{minecraftDnsCredentialsFor:async h=>h.endsWith(".example.com")?{domain:"example.com",zoneId:"zone",token:"secret"}:null});
+ svc.ensureNodeDns=async(config,nodeId,address,hostname)=>{calls.push(hostname);assert.equal(nodeId,id);assert.equal(address,ip);return hostname;};
+ await assert.rejects(svc.allocate(id,"1.2.3.5",4001,"tcp","admin","play.example.com",true),/direct public IPv4/);
+ await assert.rejects(svc.allocate(id,ip,4001,"tcp","admin","play.other.com",true),/configured Minecraft DNS/);
+ assert.equal(saved.length,0);
+ await svc.allocate(id,ip,4001,"tcp","admin","play.example.com",true);
+ assert.equal(saved[0].managedDns,true);assert.deepEqual(calls,["play.example.com"]);
+ await svc.allocate(id,ip,4002,"tcp","admin","external.other.com",false);
+ assert.equal(saved[1].managedDns,undefined);
+ assert.equal(calls.length,1);
+ svc.ensureNodeDns=async()=>{throw Error("Cloudflare rejected");};
+ await assert.rejects(svc.allocate(id,ip,4003,"tcp","admin","failed.example.com",true),/Cloudflare rejected/);
+ assert.equal(saved.length,2);
 });
