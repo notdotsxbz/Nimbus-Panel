@@ -296,7 +296,7 @@ test("DNS reconciliation keeps both previous and current managed pool hostnames 
  const hostnames=["node-"+nodeId+".old.example.com","node-"+nodeId+".new.example.com"];
  const calls=[];
  const allocations={distinct:async key=>key==="nodeId"?[nodeId]:hostnames,
-  db:{collection:()=>({findOne:async()=>({ip:"1.2.3.4",lastHeartbeat:{publicIpv4:"1.2.3.4",publicIpSource:"aws-imdsv2"}})})},
+  db:{collection:()=>({distinct:async()=>[],findOne:async()=>({ip:"1.2.3.4",lastHeartbeat:{publicIpv4:"1.2.3.4",publicIpSource:"aws-imdsv2"}})})},
   updateMany:async(filter,update)=>calls.push([filter.hostname,update.$set.ip])};
  const integrations={minecraftDnsCredentialsFor:async name=>({domain:name.slice(name.indexOf(".")+1),zoneId:name,token:"secret"})};
  const service=new AllocationsService(allocations,{},integrations);
@@ -337,4 +337,19 @@ test("optimization validates player targets and passes the plan limits to the wo
  const result=await ctl.optimize("owned",{}, {expectedPlayers:40});
  assert.equal(result.expectedPlayers,40);
  assert.deepEqual(result.changes,{"view-distance":3,"simulation-distance":3});
+});
+
+
+test("opted-in EC2 node sync works even before a pool exists; only private command route and IMDS permit a change",async()=>{
+ const {AllocationsService}=require("../apps/api/dist/modules/allocations/allocations.service.js");
+ const id="6b2672a881518bb28f1df9ca",at=new Date(),changes=[];
+ const node={ip:"1.2.3.4",agentUrl:"https://10.0.1.2:7443",autoPublicIpSync:true,lastHeartbeatAt:at,lastHeartbeat:{publicIpv4:"2.3.4.5",publicIpSource:"aws-imdsv2"}};
+ const collection={distinct:async()=>[id],findOne:async()=>({...node}),updateOne:async(filter,update)=>{changes.push([filter,update]);return {modifiedCount:1}}};
+ const svc=new AllocationsService({distinct:async()=>[],db:{collection:()=>collection}},{},{});
+ await svc.syncManagedDns();
+ assert.equal(changes.length,1);assert.equal(changes[0][0].agentUrl,node.agentUrl);
+ assert.equal(changes[0][0].lastHeartbeatAt,at);assert.deepEqual(changes[0][1],{$set:{ip:"2.3.4.5"}});
+ for(const modify of [()=>{node.autoPublicIpSync=false;},()=>{node.autoPublicIpSync=true;node.lastHeartbeat.publicIpSource="https-egress";},()=>{node.lastHeartbeat.publicIpSource="aws-imdsv2";node.agentUrl="https://1.2.3.4:7443";}]){
+  modify();await svc.syncManagedDns();assert.equal(changes.length,1);
+ }
 });
