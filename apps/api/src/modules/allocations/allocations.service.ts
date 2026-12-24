@@ -150,6 +150,51 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     finally {this.syncing=false;}
   }
 
+  /** Create exactly one leased TCP port when the existing pool is exhausted.
+   * Called only by the service installation worker; the unique node/port
+   * index protects concurrent provisioning and existing reservations. */
+  async createMinecraftLease(nodeId: string, serviceId: Types.ObjectId): Promise<number> {
+    await this.indexes();
+    const node = await this.allocations.db.collection("nodes").findOne({
+      _id: new Types.ObjectId(nodeId), status: "active", online: true,
+      lastHeartbeatAt: { $gte: new Date(Date.now() - 60_000) },
+    });
+    if (!node || isIP(node.ip) !== 4 || node.lastHeartbeat?.publicIpv4 !== node.ip ||
+        !["aws-imdsv2", "https-egress"].includes(node.lastHeartbeat?.publicIpSource))
+      throw new BadRequestException("Verify the compute node public IPv4 and heartbeat before automatic allocation");
+    const start = env.portRangeStart, end = env.portRangeEnd;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1024 || end > 65535 || end < start || end - start >= 500)
+      throw new BadRequestException("Configure a valid automatic port range of up to 500 ports");
+    const assigned = await this.allocations.findOne({ nodeId: node._id, serviceId, protocol: "tcp" });
+    if (assigned) return assigned.port;
+    const used = await this.allocations.find({ nodeId: node._id, protocol: "tcp", port: { $gte: start, $lte: end } }, "port");
+    const taken = new Set(used.map(a => a.port));
+    if (taken.size >= end - start + 1) throw new BadRequestException("Automatic Minecraft port range is full");
+    let hostname = this.normalizeHostname(node.gameIngressHostname);
+    let managedDns = false;
+    if (!hostname) {
+      const config = await this.integrations.minecraftDnsCredentials();
+      if (!config) throw new BadRequestException("Configure Minecraft DNS in Admin Settings or an explicit node game hostname first");
+      hostname = await this.ensureNodeDns(config, nodeId, node.ip);
+      managedDns = true;
+    }
+    for (let port = start; port <= end; port++) {
+      if (taken.has(port)) continue;
+      let row;
+      try {
+        row = await this.allocations.create({ nodeId: node._id, serviceId, protocol: "tcp", port,
+          ip: node.ip, hostname, managedDns, reserved: false,
+          history: [{at: new Date(), action: "auto-lease"}] });
+      } catch (error) {
+        if ((error as {code?: number}).code === 11000) continue;
+        throw error;
+      }
+      await this.audit.log({action:"allocations.auto-lease", targetType:"allocation", targetId:String(row._id), detail:`${hostname}:${port}/tcp`, sensitive:true});
+      return port;
+    }
+    throw new BadRequestException("Automatic Minecraft port range is full");
+  }
+
   /** Automatic allocation inside the configured range with conflict checking. */
   async autoAllocate(nodeId: string, ip: string, protocol: Protocol, actorId: string, hostname?: string) {
     await this.validateNode(nodeId, ip, protocol);
