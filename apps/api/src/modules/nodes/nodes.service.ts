@@ -54,6 +54,7 @@ export function normalizeGameIngress(value:unknown):string|undefined {
 export interface NodeDto {
   gameIngressHostname?:string;
   provider?: "aws" | "vps";
+  autoPublicIpSync?: boolean;
   name: string;
   ip: string;
   agentPrivateIp?: string;
@@ -124,6 +125,9 @@ export class NodesService {
     if (dto.ip !== undefined && (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4)) throw new BadRequestException("Enter a valid IPv4 address");
     if (dto.ip !== undefined) dto.ip = dto.ip.trim();
     const privateIp = dto.agentPrivateIp === undefined ? node.agentPrivateIp : normalizePrivateAgentIp(dto.agentPrivateIp);
+    if (dto.autoPublicIpSync !== undefined && typeof dto.autoPublicIpSync !== "boolean") throw new BadRequestException("Automatic IP sync must be on or off");
+    if ((dto.autoPublicIpSync ?? node.autoPublicIpSync) === true && !privateIp) throw new BadRequestException("Automatic AWS IP sync requires a private agent IPv4");
+    if (dto.autoPublicIpSync !== undefined) node.autoPublicIpSync = dto.autoPublicIpSync;
     const editable = ["name", "ip", "sshPort", "sshUsername", "os", "location", "cpuCores", "ramTotalMb", "diskTotalGb"] as const;
     for (const key of editable) {
       if (dto[key] !== undefined) (node as unknown as Record<string, unknown>)[key] = dto[key];
@@ -274,6 +278,8 @@ export class NodesService {
     if (typeof dto.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(dto.name.trim()) || dto.name.startsWith("retired-")) throw new BadRequestException("Use a valid node name (1–64 letters, digits, dots, underscores or hyphens)");
     if (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4) throw new BadRequestException("Enter a valid IPv4 address");
     dto = { ...dto, name: dto.name.trim(), ip: dto.ip.trim(), agentPrivateIp: normalizePrivateAgentIp(dto.agentPrivateIp),gameIngressHostname:normalizeGameIngress(dto.gameIngressHostname) };
+    if (dto.autoPublicIpSync !== undefined && typeof dto.autoPublicIpSync !== "boolean") throw new BadRequestException("Automatic IP sync must be on or off");
+    if (dto.autoPublicIpSync === true && !dto.agentPrivateIp) throw new BadRequestException("Automatic AWS IP sync requires a private agent IPv4");
     const retired = await this.nodes.findOne({ name: dto.name, status: "retired" });
     if (retired) await this.nodes.updateOne({ _id: retired._id, status: "retired" }, { $set: { name: `retired-${retired._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
     if (await this.nodes.exists({ name: dto.name })) throw new BadRequestException("Node name is already in use");
