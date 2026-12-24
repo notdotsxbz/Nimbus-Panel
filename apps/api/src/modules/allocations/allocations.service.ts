@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, OnModuleIni
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { isIP } from "node:net";
+import { createHash } from "node:crypto";
 import type { Protocol } from "@nimbus/shared";
 import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
@@ -54,8 +55,13 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
     return this.allocations.find(filter).populate("serviceId", "name type").populate("nodeId", "name ip").limit(2000);
   }
 
-  private async ensureNodeDns(config: {domain:string; zoneId:string; token:string}, nodeId:string, ip:string) {
-    const hostname = this.normalizeHostname("node-" + nodeId + "." + config.domain)!;
+  private shortNodeHostname(nodeId:string, domain:string) {
+    return this.normalizeHostname("n-" + createHash("sha256").update(nodeId.toLowerCase()).digest("hex").slice(0,10) + "." + domain)!;
+  }
+
+  private async ensureNodeDns(config: {domain:string; zoneId:string; token:string}, nodeId:string, ip:string, requestedHostname?:string) {
+    const hostname = requestedHostname ?? this.shortNodeHostname(nodeId,config.domain);
+    if (hostname !== this.normalizeHostname(hostname) || hostname.slice(hostname.indexOf(".")+1) !== config.domain) throw new BadRequestException("Hostname must be inside the selected managed DNS suffix");
     const comment = "nimbus-node:" + nodeId;
     const base = "https://api.cloudflare.com/client/v4/zones/" + encodeURIComponent(config.zoneId) + "/dns_records";
     const request = async (path:string, method = "GET", body?:unknown) => {
@@ -65,7 +71,7 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
       return data.result;
     };
     const rows = await request("?name.exact=" + encodeURIComponent(hostname) + "&per_page=100");
-    if (!Array.isArray(rows) || rows.length > 1 || rows.some(r => r.name !== hostname || r.type !== "A" || r.comment !== comment)) throw new ConflictException("Managed node DNS name is already in use");
+    if (!Array.isArray(rows) || rows.length > 1 || rows.some(r => r.name !== hostname || r.type !== "A" || r.comment !== comment)) throw new ConflictException("Managed DNS name is already in use; choose another hostname or use an existing manually verified record without managed DNS");
     const record = rows[0];
     if (record?.content === ip && record.proxied === false) return hostname;
     const saved = await request(record ? "/" + encodeURIComponent(record.id) : "", record ? "PATCH" : "POST", {type:"A",name:hostname,content:ip,proxied:false,ttl:60,comment});
@@ -133,8 +139,8 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
             if(typeof hostname!=="string")continue;
             try{
               const config=await this.integrations.minecraftDnsCredentialsFor(hostname);
-              if(!config || hostname!=="node-"+String(nodeId)+"."+config.domain)continue;
-              await this.ensureNodeDns(config,String(nodeId),node.ip);
+              if(!config)continue;
+              await this.ensureNodeDns(config,String(nodeId),node.ip,hostname);
               await this.allocations.updateMany({nodeId,managedDns:true,hostname},{$set:{ip:node.ip}});
             }catch{this.logger.warn("Managed DNS reconciliation failed for "+hostname);}
           }
@@ -159,16 +165,27 @@ export class AllocationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Manual allocation with full uniqueness check on (node, ip, port, protocol). */
-  async allocate(nodeId: string, ip: string, port: number, protocol: Protocol, actorId: string, hostname?: string) {
-    await this.validateNode(nodeId, ip, protocol);
+  async allocate(nodeId: string, ip: string, port: number, protocol: Protocol, actorId: string, hostname?: string, managedDns = false) {
+    const node = await this.validateNode(nodeId, ip, protocol);
     await this.indexes();
     ip = ip.trim();
     const alias = this.normalizeHostname(hostname);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new BadRequestException("Port out of range");
     const clash = await this.allocations.findOne({ nodeId, port, protocol });
     if (clash) throw new ConflictException("That node/ip/port/protocol combination is already allocated");
+    let managed = false;
+    if (managedDns === true && alias) {
+      if (isIP(ip)!==4 || node.ip!==ip || node.gameIngressHostname) throw new BadRequestException("Managed DNS requires the node’s direct public IPv4, not an alternate ingress");
+      if (!node.online || !node.lastHeartbeatAt || Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000 || node.lastHeartbeat?.publicIpv4 !== ip || !["aws-imdsv2","https-egress"].includes(node.lastHeartbeat?.publicIpSource)) throw new BadRequestException("Verify the node’s public IP before enabling managed DNS");
+      const config = await this.integrations.minecraftDnsCredentialsFor(alias);
+      if (!config) throw new BadRequestException("Use a configured Minecraft DNS suffix or turn off managed DNS for an external domain");
+      if (await this.allocations.exists({hostname:alias,nodeId:{$ne:node._id}})) throw new ConflictException("That hostname is already assigned to a different node");
+      await this.ensureNodeDns(config,nodeId,ip,alias);
+      managed = true;
+    }
     const allocation = await this.allocations.create({
       nodeId: new Types.ObjectId(nodeId),
+      ...(managed ? {managedDns:true} : {}),
       ip,
       hostname: alias,
       port,
