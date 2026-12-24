@@ -16,6 +16,7 @@ export default function AdminNetwork() {
   const [bulkIp,setBulkIp]=useState("");
   const canManage=["owner","admin"].includes(currentUser()?.role??"");
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [manualBusy,setManualBusy]=useState(false);
   const [ip, setIp] = useState("");
   const { show, node } = useToast();
 
@@ -83,20 +84,23 @@ export default function AdminNetwork() {
 
   const allocate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if(manualBusy)return;
+    setManualBusy(true);
     const f = new FormData(e.currentTarget);
     try {
-      await api.post("/allocations", {
+      const result=await api.post<{managedDns?:boolean;hostname?:string}>("/allocations", {
         nodeId: f.get("nodeId"),
         ip: f.get("ip"),
         hostname: f.get("hostname"),
         port: Number(f.get("port")),
         protocol: f.get("protocol"),
+        managedDns: f.get("managedDns")==="on",
       });
-      show("Port allocated", "ok");
+      show(result.managedDns ? "Port allocated and DNS confirmed" : "Port allocated; any external DNS must be verified separately", "ok");
       void load();
     } catch (err) {
       show(err instanceof Error ? err.message : "Allocation failed", "err");
-    }
+    } finally {setManualBusy(false);}
   };
 
   return (
@@ -130,7 +134,7 @@ export default function AdminNetwork() {
             <li>Configure a DNS hostname and enter it here. Minecraft customers see only that hostname and port, or a missing-hostname warning. DNS-only records expose the origin IP; use a compatible game proxy for DDoS protection.</li>
             <li>Click Allocate before assigning the Minecraft service on the same node. New supported Java Minecraft installations automatically lease a free TCP allocation. Check the server Overview for its address and port.</li>
           </ol>
-          <p className="mt-3 text-xs text-muted">Creating an allocation does not create DNS records or firewall rules. Already installed servers may need a planned reinstall or migration to publish a new port; download a backup first.</p>
+          <p className="mt-3 text-xs text-muted">Managed DNS creates a DNS-only A record for the supplied hostname in a configured suffix. External hostnames and firewall rules must be configured separately. Already installed servers may need a planned reinstall or migration to publish a new port; download a backup first.</p>
         </details>
         <form onSubmit={allocate} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="col-span-2 sm:col-span-1">
@@ -152,9 +156,10 @@ export default function AdminNetwork() {
               <option value="udp">UDP</option>
             </select>
           </div>
-          <div className="col-span-2"><label className="label" htmlFor="a-hostname">Public domain (optional)</label><input id="a-hostname" name="hostname" className="input" placeholder="play.example.com" /><p className="mt-1 text-xs text-muted">Required to display the Minecraft join address. Configure DNS separately; DNS alone does not hide the origin.</p></div>
+          <div className="col-span-2"><label className="label" htmlFor="a-hostname">Public domain (optional)</label><input id="a-hostname" name="hostname" className="input" placeholder="play.example.com" /><p className="mt-1 text-xs text-muted">Required to display the Minecraft join address. Choose a hostname in a configured suffix to create managed DNS. For external DNS, uncheck the option and verify your record separately.</p></div>
+          <label className="col-span-2 flex items-center gap-2 text-sm"><input name="managedDns" type="checkbox" defaultChecked/> Create and maintain DNS automatically (when a hostname is supplied)</label>
           <div className="flex items-end">
-            <button className="btn-primary w-full">Allocate</button>
+            <button disabled={manualBusy} className="btn-primary w-full">{manualBusy?"Allocating…":"Allocate"}</button>
           </div>
         </form>
       </GlassCard>
