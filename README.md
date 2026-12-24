@@ -571,7 +571,17 @@ have AWS charges.
 Configure the Minecraft DNS zone and scoped token under Admin → Settings, then
 open Admin → Allocations → Automated Minecraft port pool. Select a verified
 IPv4 node and a TCP range (for example 4001–4050). Nimbus creates a DNS-only
-node hostname and new free port records without replacing existing allocations.
+node hostname using a short stable label (`n-` plus ten hexadecimal characters)
+and new free port records without replacing existing allocations. Existing long
+node hostnames remain valid and continue to reconcile.
+For a manual allocation, enter a hostname under a configured suffix and leave
+**Create and maintain DNS automatically** enabled. The node must report a fresh
+matching public IPv4, and Nimbus confirms the owned DNS-only A record before
+saving the allocation. An existing unowned record is never overwritten; choose
+another name, or verify and manage that existing record yourself with the option
+off. Use different hostnames for different direct compute nodes. DNS management
+does not publish Docker ports or open firewalls; verify the actual game address
+and assigned port before reporting it reachable.
 New Java Minecraft installations lease an available port automatically.
 Cloud firewall and host firewall rules must still permit the chosen ports.
 Nimbus periodically reconciles its own DNS record, following verified configured
