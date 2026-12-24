@@ -526,7 +526,8 @@ test("pending Minecraft addresses use a short fallback only for confirmed collis
  const row={_id:id,ownerId:owner};const calls=[],errors=[];
  let existing=null,reserved=false;
  const collection={findOneAndUpdate:async()=>row,updateOne:async(_f,u)=>{errors.push(u);}};
- const svc=new MinecraftAliasesService({db:{collection:()=>collection},findOne:async()=>existing,exists:async()=>reserved},{});
+ const svc=new MinecraftAliasesService({db:{collection:()=>collection},findOne:async()=>existing,exists:async()=>reserved},{minecraftDnsCredentials:async()=>({domain:"avenzo.cyou"})});
+ svc.allocation=async()=>({hostname:"node.avenzo.cyou",history:[{action:"bulk"}]});
  svc.create=async(_id,_owner,label)=>{calls.push(label);if(calls.length===1)throw new ConflictException("That DNS name is already in use");};
  await svc.provisionPending();
  assert.deepEqual(calls,[automaticMinecraftLabel(id),automaticMinecraftLabel(id,1)]);
@@ -591,4 +592,36 @@ test("address replacement validates collisions before removing the current DNS r
  occupied=false;
  assert.deepEqual(await svc.create(String(serviceId),String(ownerId),"new",String(oldId)),{ok:true});
  assert.deepEqual(events,["remove","reserve"]);
+});
+
+test("manual allocation hostname is used directly without generating an extra DNS alias",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const row={_id:new Types.ObjectId(),ownerId:new Types.ObjectId()};
+ const writes=[],creates=[];
+ const collection={findOneAndUpdate:async()=>row,updateOne:async(_f,u)=>writes.push(u)};
+ const svc=new MinecraftAliasesService({db:{collection:()=>collection},findOne:async()=>null},{minecraftDnsCredentials:async()=>({domain:"avenzo.cyou"})});
+ svc.allocation=async()=>({hostname:"best.avenzo.cyou",port:4002,history:[{action:"allocate"}]});
+ svc.create=async(...args)=>creates.push(args);
+ await svc.provisionPending();
+ assert.equal(creates.length,0);
+ assert.equal(writes[0].$set.minecraftAddressPending,false);
+ row.subdomain="best";
+ await svc.provisionPending();
+ assert.equal(creates.length,0);
+ row.subdomain="requested";
+ await svc.provisionPending();
+ assert.equal(creates[0][2],"requested");
+});
+
+test("explicit alias removal cancels future automatic provisioning",async()=>{
+ const {MinecraftAliasesService}=require("../apps/api/dist/modules/domains/minecraft-aliases.service.js");
+ const serviceId=new Types.ObjectId(),ownerId=new Types.ObjectId(),aliasId=new Types.ObjectId();
+ const writes=[];
+ const svc=new MinecraftAliasesService({exists:async()=>true,db:{collection:()=>({updateOne:async(f,u)=>writes.push({f,u})})}},{});
+ svc.ownedService=async()=>({_id:serviceId,ownerId});
+ svc.removeClaim=async()=>true;
+ svc.list=async()=>({used:0});
+ assert.deepEqual(await svc.remove(String(serviceId),String(ownerId),String(aliasId)),{used:0});
+ assert.equal(writes[0].u.$set.minecraftAddressPending,false);
+ assert.equal(writes[0].u.$unset.subdomain,"");
 });

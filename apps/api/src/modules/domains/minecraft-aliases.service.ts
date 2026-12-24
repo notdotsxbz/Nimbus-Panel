@@ -219,6 +219,10 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
   async remove(serviceId: string, ownerId: string, aliasId: string) {
     await this.ownedService(serviceId, ownerId);
     if (!await this.aliases.exists({ _id: objectId(aliasId), ownerId: objectId(ownerId),serviceId:objectId(serviceId) })) throw new NotFoundException("Address not found");
+    // An owner explicitly removing the alias wants to use the allocation.
+    // Cancel pending automatic provisioning so it cannot recreate the name.
+    await this.aliases.db.collection("services").updateOne({_id:objectId(serviceId),ownerId:objectId(ownerId)},
+      {$set:{minecraftAddressPending:false},$unset:{subdomain:"",minecraftAddressError:""}});
     if (!await this.removeClaim(objectId(aliasId), objectId(ownerId))) throw new ConflictException("DNS removal is pending; the slot will be released after cleanup");
     return this.list(serviceId, ownerId);
   }
@@ -243,8 +247,27 @@ export class MinecraftAliasesService implements OnModuleInit, OnModuleDestroy {
         await collection.updateOne({_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true,deletionPending:{$ne:true}},{$set:{minecraftAddressPending:false,minecraftAliasId:String(existing._id)},$unset:{minecraftAddressError:""}});
         return;
       }
+      const allocation=await this.allocation(row);
+      if (!allocation || !validDnsHost(allocation.hostname))
+        throw new BadRequestException("Waiting for a valid game allocation hostname");
+      // A manually created hostname is already a usable address with its port;
+      // only shared/automatically provisioned pools need a generated alias.
+      const firstAction=allocation.history?.[0]?.action;
+      const automaticPool=firstAction==="bulk" || firstAction==="auto-lease";
+      const finishDirect=async()=>collection.updateOne(
+        {_id:row._id,ownerId:row.ownerId,minecraftAddressPending:true,deletionPending:{$ne:true}},
+        {$set:{minecraftAddressPending:false},$unset:{minecraftAddressError:""}});
       if (row.subdomain) {
+        const config=await this.integrations.minecraftDnsCredentials();
+        if (config && customMinecraftHostname(row.subdomain,config.domain)===allocation.hostname) {
+          await finishDirect();
+          return;
+        }
         await this.create(String(row._id),String(row.ownerId),row.subdomain);
+        return;
+      }
+      if (!automaticPool) {
+        await finishDirect();
         return;
       }
       for (let attempt=0; attempt<4; attempt++) {
