@@ -294,8 +294,8 @@ test("Discord bridge verifies service secret, requires fresh 2FA, binds one-time
  const service={get:async(id,actor)=>{assert.equal(actor.role,"customer");if(id!==sid)throw Error("not owned");return {_id:id};},power:async()=>{powerCalls++;return {status:"starting"};}};
  const bridge=new DiscordBridge(model,{findById:()=>({select:async()=>u})},service,{log:async()=>{}},{assertAccess:async()=>{}},{});
  try{
-  assert.throws(()=>bridge.authenticate("Bearer wrong",u.discordMfaId),/Invalid bridge credential/);
-  assert.equal(bridge.authenticate("Bearer "+"a".repeat(48),u.discordMfaId),u.discordMfaId);
+  await assert.rejects(bridge.authenticate("Bearer wrong",u.discordMfaId),/Invalid bridge credential/);
+  assert.equal(await bridge.authenticate("Bearer "+"a".repeat(48),u.discordMfaId),u.discordMfaId);
   const actor={id:String(u._id),role:"customer",sessionIssuedAt:Math.floor(Date.now()/1000),sessionTokenVersion:2};
   await assert.rejects(bridge.generate(actor),/Sign in with Discord 2FA/);
   const result=await bridge.generate({...actor,discordMfaVerified:true});
