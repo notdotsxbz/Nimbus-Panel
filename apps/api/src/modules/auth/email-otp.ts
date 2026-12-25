@@ -37,12 +37,14 @@ export class EmailOtp {
     if(!user||user.suspended||user.deletedAt)throw new UnauthorizedException("Invalid account");
     return user;
   }
-  private async send(config:EmailOtpConfig,email:string,subject:string,message:string){
+  private async send(config:EmailOtpConfig,email:string,subject:string,message:string,code:string,test=false){
     const key=config.apiKey,from=config.fromEmail;
     if(!key?.startsWith("re_")||!from||!emailPattern.test(from)||!emailPattern.test(email))throw new ServiceUnavailableException("Email verification is not configured correctly");
     try{
-      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({from:"Nimbus <"+from+">",to:[email],subject,text:message}),redirect:"error",signal:AbortSignal.timeout(10000)});
-      if(!response.ok)throw new ServiceUnavailableException("Resend could not send email (HTTP "+response.status+"). Verify the sending domain and API key.");
+      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({from:"Nimbus <"+from+">",to:[email],...(config.templateId
+        ? {template:{id:config.templateId,variables:{[config.otpVariable??"OTP"]:code}},...(test?{subject:"Nimbus template test (not a valid code)"}:{})}
+        : {subject,text:message})}),redirect:"error",signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw new ServiceUnavailableException("Resend could not send email (HTTP "+response.status+"). Verify the sending domain, API key and template settings.");
       const body=await response.json();
       if(typeof body?.id!=="string"||!body.id)throw new Error("Missing message ID");
     }catch(error){
@@ -53,16 +55,17 @@ export class EmailOtp {
   async test(userId:string){
     const user=await this.account(userId);
     const config=await this.integrations.emailOtpCredentials();
-    await this.send(config,user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.");
+    await this.send(config,user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.","000000",true);
     return {ok:true,...await this.integrations.markEmailOtpTested(config,userId)};
   }
   // Only called after the existing primary authentication succeeded. Discord
   // MFA remains mandatory for users who have enabled it.
-  async loginChallenge(userId:string){
+  async registrationChallenge(userId:string){
     const config=await this.integrations.emailOtpCredentials();
     if(!config.enabled)return null;
     const user=await this.account(userId);
     if(user.discordMfaId)throw new UnauthorizedException("Use your configured Discord verification");
+    if(!user.registrationEmailOtpPending)throw new UnauthorizedException("Registration is already complete");
     if(!config.apiKey?.startsWith("re_")||!emailPattern.test(config.fromEmail))throw new ServiceUnavailableException("Email verification is enabled but not configured. Contact the administrator.");
     await this.indexes();
     const now=new Date(),challenge=randomBytes(32).toString("base64url"),code=String(randomInt(0,1000000)).padStart(6,"0");
@@ -72,7 +75,7 @@ export class EmailOtp {
         {$set:{challenge:digest,otpHash:this.hash(challenge+":"+code),email:user.email,tokenVersion:user.tokenVersion??0,sentAt:now,expiresAt:new Date(Date.now()+300000),attempts:0},$unset:{consumedAt:""}},
         {upsert:true,new:true});
     }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Wait one minute before requesting another email code");throw error;}
-    try{await this.send(config,user.email,"Your Nimbus verification code","Your Nimbus sign-in code is: "+code+"\n\nIt expires in 5 minutes. Never share this code. If you did not sign in, ignore this email.");}
+    try{await this.send(config,user.email,"Your Nimbus verification code","Your Nimbus registration code is: "+code+"\n\nIt expires in 5 minutes. Never share this code. If you did not register, ignore this email.",code);}
     catch(error){await this.challenges.updateOne({challenge:digest},{$set:{consumedAt:new Date()}});throw error;}
     return {mfaRequired:true,mfaMethod:"email",challengeId:challenge};
   }
@@ -84,7 +87,10 @@ export class EmailOtp {
     const consumed=await this.challenges.findOneAndUpdate({_id:attempt._id,challenge:digest,consumedAt:null,expiresAt:{$gt:new Date()},otpHash:this.hash(challenge+":"+code)},{$set:{consumedAt:new Date()}},{new:true});
     if(!consumed)throw new UnauthorizedException("Invalid verification code");
     const user=await this.account(String(consumed.userId));
-    if(user.email!==consumed.email||(user.tokenVersion??0)!==consumed.tokenVersion||user.discordMfaId)throw new UnauthorizedException("Account authentication changed. Sign in again.");
+    if(!user.registrationEmailOtpPending||user.email!==consumed.email||(user.tokenVersion??0)!==consumed.tokenVersion||user.discordMfaId)throw new UnauthorizedException("Account authentication changed. Sign in again.");
+    const result=await this.users.updateOne({_id:user._id,email:consumed.email,registrationEmailOtpPending:true,tokenVersion:consumed.tokenVersion,suspended:{$ne:true},deletedAt:null,discordMfaId:null},{$set:{registrationEmailOtpPending:false}});
+    if(!result.matchedCount)throw new UnauthorizedException("Account authentication changed. Register again.");
+    user.registrationEmailOtpPending=false;
     return user;
   }
 }
