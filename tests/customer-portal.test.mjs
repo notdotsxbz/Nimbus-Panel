@@ -111,3 +111,80 @@ test("public portal metadata contains only versioned artwork URLs; bytes are sep
  row={...row,loginImages:[]};
  await assert.rejects(svc.artwork(hash),/Not Found/);
 });
+
+test("notices target active customers or all active accounts, never arbitrary audiences",async()=>{
+ const {NotificationsService}=require("../apps/api/dist/modules/notifications/notifications.service.js");
+ let query,inserted;
+ const svc=new NotificationsService({db:{collection:()=>({find:q=>{query=q;return {toArray:async()=>[{_id:new Types.ObjectId(customer.id)}]};}})},insertMany:async rows=>{inserted=rows;}});
+ assert.deepEqual(await svc.broadcast(admin.id,{title:"Maintenance",body:"Server unavailable for an hour",type:"service",audience:"customers"}),{delivered:1});
+ assert.equal(query.role,"customer");assert.deepEqual(query.suspended,{$ne:true});assert.equal(inserted[0].body,"Server unavailable for an hour");
+ await svc.broadcast(admin.id,{title:"Notice",body:"Scheduled upgrade",audience:"all"});
+ assert.equal(query.role,undefined);
+ await assert.rejects(svc.broadcast(admin.id,{title:"Notice",body:"Scheduled upgrade",audience:"unknown"}),/audience/);
+});
+
+test("admin AI connection test uses only free routing and diagnoses provider errors",async()=>{
+ const svc=new HostingAssistant({}, {openRouterKey:async()=>"test-key"});
+ const original=global.fetch;
+ try{
+  global.fetch=async(_url,options)=>{
+   const body=JSON.parse(options.body);
+   assert.equal(body.model,FREE_MODEL);assert.equal(body.provider.data_collection,"deny");assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
+   return Response.json({choices:[{message:{content:"Hello"}}]});
+  };
+  assert.deepEqual(await svc.test(),{ok:true});
+  global.fetch=async()=>new Response("not exposed",{status:404});
+  await assert.rejects(svc.test(),/No eligible free AI provider/);
+  global.fetch=async()=>new Response("not exposed",{status:401});
+  await assert.rejects(svc.test(),/refused the configured key/);
+ }finally{global.fetch=original;}
+});
+
+test("Resend email OTP is opt-in, stored as a hash and consumed once; Discord takes precedence",async()=>{
+ const {EmailOtp}=require("../apps/api/dist/modules/auth/email-otp.js");
+ const previous={...process.env},original=global.fetch;
+ const user={_id:new Types.ObjectId(),email:"customer@example.org",tokenVersion:2},sent=[];
+ let row=null;
+ const model={
+  createIndexes:async()=>{},
+  findOneAndUpdate:async(q,u)=>{
+   if(q.userId){
+    if(row&&row.sentAt>q.sentAt.$lte){const e=Error("duplicate");e.code=11000;throw e;}
+    row={_id:new Types.ObjectId(),userId:q.userId,...u.$set};return row;
+   }
+   if(!row||row.challenge!==q.challenge||row.consumedAt||row.expiresAt<=new Date())return null;
+   if(q.attempts&&row.attempts>=q.attempts.$lt)return null;
+   if(q.otpHash&&row.otpHash!==q.otpHash)return null;
+   if(u.$inc)row.attempts+=u.$inc.attempts;
+   Object.assign(row,u.$set);return row;
+  },
+  updateOne:async(_q,u)=>Object.assign(row,u.$set),
+ };
+ const svc=new EmailOtp({findById:()=>({select:async()=>user})},model);
+ try{
+  process.env.NIMBUS_EMAIL_OTP_ENABLED="false";
+  process.env.RESEND_API_KEY="re_test";process.env.RESEND_FROM_EMAIL="verify@example.org";
+  assert.equal(await svc.loginChallenge(String(user._id)),null);
+  process.env.NIMBUS_EMAIL_OTP_ENABLED="true";
+  global.fetch=async(url,options)=>{assert.equal(url,"https://api.resend.com/emails");sent.push(JSON.parse(options.body));return Response.json({id:"message"});};
+  const result=await svc.loginChallenge(String(user._id));
+  assert.equal(result.mfaMethod,"email");assert.equal(sent[0].to[0],user.email);
+  const code=sent[0].text.match(/code is: (\d{6})/)[1];assert.notEqual(row.otpHash,code);assert.notEqual(row.challenge,result.challengeId);
+  await assert.rejects(svc.loginChallenge(String(user._id)),/Wait one minute/);
+  await assert.rejects(svc.verify(result.challengeId,code==="000000"?"111111":"000000"),/Invalid verification/);
+  assert.equal(await svc.verify(result.challengeId,code),user);
+  await assert.rejects(svc.verify(result.challengeId,code),/expired/);
+  user.discordMfaId="existing-factor";
+  await assert.rejects(svc.loginChallenge(String(user._id)),/Discord/);
+ }finally{global.fetch=original;for(const key of ["NIMBUS_EMAIL_OTP_ENABLED","RESEND_API_KEY","RESEND_FROM_EMAIL"]){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}}
+});
+
+test("enabling ticket AI immediately schedules an unanswered customer message",async()=>{
+ const {TicketsService}=require("../apps/api/dist/modules/tickets/tickets.service.js");
+ const ticket={_id:new Types.ObjectId(),ownerId:new Types.ObjectId(customer.id),status:"open",aiConsent:true,messages:[{authorRole:"customer",body:"Help"}]};
+ const model={findById:()=>({populate:async()=>({...ticket,ownerId:{_id:ticket.ownerId}})}),findByIdAndUpdate:async(_id,u)=>({...ticket,...u.$set})};
+ const svc=new TicketsService(model,{log:async()=>{}},{ticketAlert:async()=>{}},{state:async()=>({enabled:true})});
+ let scheduled=0;svc.scheduleAI=async()=>{scheduled++;};
+ await svc.toggleAI(String(ticket._id),admin,true);
+ assert.equal(scheduled,1);
+});
