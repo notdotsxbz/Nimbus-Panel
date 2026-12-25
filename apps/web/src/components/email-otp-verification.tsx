@@ -1,93 +1,135 @@
 "use client";
 
-import {useCallback,useEffect,useRef,useState,type FormEvent} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {api,ApiError,type AuthSession,type EmailOtpHandler} from "@/lib/api";
-import {OtpDominoInput} from "@/components/otp-domino-input";
+import {OtpDomino as OtpDominoSix} from "@/components/otp-domino";
+import {OtpDomino as OtpDominoEight} from "@/components/otp-domino-eight";
 
-type Pending={challengeId:string;method:"email"|"discord";resolve:(session:AuthSession)=>void;reject:(error:Error)=>void};
+type Pending={
+  challengeId:string;
+  method:"email"|"discord";
+  resolve:(session:AuthSession)=>void;
+  reject:(error:Error)=>void;
+};
 
-/** The primary sign-in promise resolves only after the server verifies the
- * challenge. Codes and challenge IDs are kept in component memory, not storage. */
+/** The original panel challenge remains the authority; the animation only presents its result. */
 function useCodeVerification(defaultMethod:"email"|"discord"){
   const pending=useRef<Pending|null>(null);
+  const verifiedSession=useRef<AuthSession|null>(null);
   const dialogRef=useRef<HTMLDialogElement>(null);
-  const inputRef=useRef<HTMLInputElement>(null);
-  const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
-  const running=useRef(false);
+  const attemptsLeft=useRef(5);
   const [open,setOpen]=useState(false);
   const [method,setMethod]=useState(defaultMethod);
-  const digits=method==="discord"?8:6;
-  const [code,setCode]=useState("");
-  const [state,setState]=useState<"idle"|"checking"|"wrong"|"success"|"expired">("idle");
-  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [theme,setTheme]=useState<"light"|"dark">("dark");
+  const [accent,setAccent]=useState("#4C7DFF");
+
+  const verifyCode=useCallback(async(code:string):Promise<{ok:boolean;attemptsLeft:number}>=>{
+    const request=pending.current;
+    if(!request)throw new ApiError(401,"Verification challenge is no longer active.");
+    setBusy(true);
+    try{
+      const endpoint=request.method==="email"?"/auth/email-otp/verify":"/auth/discord-mfa/verify";
+      const session=await api.post<AuthSession>(endpoint,{challengeId:request.challengeId,code});
+      if(pending.current!==request)throw new ApiError(401,"Verification was cancelled.");
+      verifiedSession.current=session;
+      return {ok:true,attemptsLeft:5};
+    }catch(error){
+      if(error instanceof ApiError&&error.status===401){
+        const message=error.message.toLowerCase();
+        if(message.includes("expired")||message.includes("too many attempts")){
+          attemptsLeft.current=0;
+          return {ok:false,attemptsLeft:0};
+        }
+        if(message.includes("invalid verification code")){
+          attemptsLeft.current=Math.max(0,attemptsLeft.current-1);
+          return {ok:false,attemptsLeft:attemptsLeft.current};
+        }
+      }
+      throw error;
+    }finally{
+      setBusy(false);
+    }
+  },[]);
 
   const verifyEmailOtp:EmailOtpHandler=useCallback((challengeId,kind=defaultMethod)=>new Promise<AuthSession>((resolve,reject)=>{
-    if(pending.current){reject(new ApiError(409,"Email verification is already open."));return;}
-    pending.current={challengeId,method:kind,resolve,reject};setMethod(kind);
-    running.current=false;setCode("");setError("");setState("idle");setOpen(true);
+    if(pending.current){reject(new ApiError(409,"Verification is already open."));return;}
+    attemptsLeft.current=5;
+    verifiedSession.current=null;
+    pending.current={challengeId,method:kind,resolve,reject};
+    setMethod(kind);
+    setBusy(false);
+    setOpen(true);
   }),[defaultMethod]);
 
-  useEffect(()=>{
-    if(open){dialogRef.current?.showModal();inputRef.current?.focus();}
-    else if(dialogRef.current?.open)dialogRef.current.close();
-  },[open]);
-  useEffect(()=>()=>{clearTimeout(timer.current);pending.current?.reject(new ApiError(401,"Email verification cancelled."));pending.current=null;},[]);
-
-  const cancel=()=>{
-    if(running.current)return;
-    const request=pending.current;pending.current=null;setOpen(false);
-    request?.reject(new ApiError(401,"Email verification cancelled. Sign in or register again to request a new code."));
-  };
-  async function submit(event:FormEvent){
-    event.preventDefault();
+  const finishVerified=useCallback(()=>{
     const request=pending.current;
-    if(!request||running.current||state==="expired"||code.length!==digits)return;
-    running.current=true;setState("checking");setError("");
-    try{
-      const session=await api.post<AuthSession>(request.method==="email"?"/auth/email-otp/verify":"/auth/discord-mfa/verify",{challengeId:request.challengeId,code});
-      if(pending.current!==request)return;
-      setState("success");
-      timer.current=setTimeout(()=>{
-        if(pending.current!==request)return;
-        setCode("");pending.current=null;running.current=false;setOpen(false);request.resolve(session);
-      },1250);
-    }catch(err){
-      if(pending.current!==request)return;
-      const message=err instanceof Error?err.message:"Verification failed. Try again.";
-      const expired=err instanceof ApiError&&err.status===401&&/expired|too many|changed/i.test(message);
-      const wrong=err instanceof ApiError&&err.status===401&&!expired&&/invalid verification code/i.test(message);
-      setState(expired?"expired":"wrong");
-      setError(wrong?"Incorrect OTP. Please try again.":message);
-      setCode("");running.current=false;
-      requestAnimationFrame(()=>inputRef.current?.focus());
-    }
-  }
+    const session=verifiedSession.current;
+    if(!request||!session)return;
+    pending.current=null;
+    verifiedSession.current=null;
+    setBusy(false);
+    setOpen(false);
+    request.resolve(session);
+  },[]);
 
-  const dialog=<dialog ref={dialogRef} onCancel={event=>{event.preventDefault();cancel();}} aria-labelledby="email-otp-title"
-    className="nimbus-email-otp m-auto w-[min(420px,calc(100vw-32px))] rounded-3xl border border-[var(--nb-border)] bg-[var(--nb-surface-raised)] p-6 text-[var(--nb-text)] shadow-2xl">
-    <form onSubmit={submit} className="space-y-5">
-      <div className="text-center">
-        <div aria-hidden className={"nimbus-otp-indicator mx-auto mb-4 grid size-14 place-items-center rounded-full border text-2xl "+(state==="success"?"nimbus-otp-good":state==="wrong"||state==="expired"?"nimbus-otp-bad":"border-white/15 bg-white/5")}>{state==="success"?"✓":state==="wrong"||state==="expired"?"!":"✉"}</div>
-        <h2 id="email-otp-title" className="text-xl font-semibold">{method==="discord"?"Discord verification":"Verify your email"}</h2>
-        <p className="mt-2 text-sm text-muted">{method==="discord"?"Enter the eight-digit code sent to your Discord DMs.":"Enter the six-digit code sent to your email."} It expires in five minutes.</p>
-      </div>
-      <div>
-        <label className="label mb-2" htmlFor="nimbus-email-code">Verification code</label>
-        <OtpDominoInput
-          inputRef={inputRef}
-          id="nimbus-email-code"
-          digits={digits}
-          value={code}
-          state={state}
-          disabled={state==="checking"||state==="success"||state==="expired"}
-          onChange={value=>{setCode(value);if(state==="wrong"){setState("idle");setError("");}}}
-        />
-      </div>
-      {state==="success"&&<p role="status" className="nimbus-otp-message-good rounded-xl p-3 text-center text-sm">Verification successful.</p>}
-      {error&&<p role="alert" className="nimbus-otp-message-bad rounded-xl p-3 text-center text-sm">{error}</p>}
-      <button className="btn-primary w-full" disabled={state==="checking"||state==="success"||state==="expired"||code.length!==digits}>{state==="checking"?"Verifying…":state==="success"?"Verified":"Verify code"}</button>
-      <button type="button" className="btn-ghost w-full text-sm" disabled={state==="checking"||state==="success"} onClick={cancel}>{state==="expired"?"Start again":"Cancel and go back"}</button>
-    </form>
+  const cancel=useCallback(()=>{
+    if(busy)return;
+    const request=pending.current;
+    pending.current=null;
+    verifiedSession.current=null;
+    setOpen(false);
+    request?.reject(new ApiError(401,"Verification cancelled. Sign in or register again to request a new code."));
+  },[busy]);
+
+  useEffect(()=>{
+    if(open){
+      if(!dialogRef.current?.open)dialogRef.current?.showModal();
+    }else if(dialogRef.current?.open){
+      dialogRef.current.close();
+    }
+  },[open]);
+
+  useEffect(()=>{
+    const updateTheme=()=>{
+      setTheme(document.documentElement.getAttribute("data-color-mode")==="light"?"light":"dark");
+      const primary=getComputedStyle(document.documentElement).getPropertyValue("--nb-primary").trim();
+      setAccent(primary||"#4C7DFF");
+    };
+    updateTheme();
+    const observer=new MutationObserver(updateTheme);
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-color-mode"]});
+    return ()=>observer.disconnect();
+  },[]);
+
+  useEffect(()=>()=>{pending.current?.reject(new ApiError(401,"Verification cancelled."));pending.current=null;},[]);
+
+  const Domino=method==="discord"?OtpDominoEight:OtpDominoSix;
+  const dialog=<dialog
+    ref={dialogRef}
+    onCancel={event=>{event.preventDefault();cancel();}}
+    aria-label={method==="discord"?"Discord two-factor verification":"Email verification"}
+    className="nimbus-email-otp m-auto w-[min(440px,calc(100vw-24px))] rounded-3xl border border-[var(--nb-border)] bg-[var(--nb-surface-raised)] p-3 text-[var(--nb-text)] shadow-2xl backdrop:bg-black/65"
+  >
+    <div className="space-y-3">
+      <Domino
+        key={method}
+        theme={theme}
+        accent={accent}
+        destination={method==="discord"?"Code sent to your Discord DMs":"Code sent to your registered email"}
+        attempts={5}
+        resendAfter={30}
+        autoFocus
+        sound={false}
+        showResend={false}
+        verify={verifyCode}
+        resend={async()=>{}}
+        onVerified={finishVerified}
+      />
+      <button type="button" className="btn-ghost w-full" disabled={busy} onClick={cancel}>
+        Cancel and go back
+      </button>
+    </div>
   </dialog>;
   return {verifyEmailOtp,dialog};
 }
