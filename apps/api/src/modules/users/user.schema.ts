@@ -12,6 +12,8 @@ export class User {
   @Prop({ default: false }) mustChangePassword!: boolean;
   @Prop({ default: false }) suspended!: boolean;
   @Prop() firebaseUid?: string;
+  // Only self-registrations started with email OTP enabled are pending.
+  @Prop({ default: false }) registrationEmailOtpPending?: boolean;
   @Prop() displayName?: string;
   @Prop({ type: [{ at: Date, ip: String, userAgent: String, ok: Boolean }] })
   loginHistory!: { at: Date; ip?: string; userAgent?: string; ok: boolean }[];
@@ -33,3 +35,4 @@ export const UserSchema = SchemaFactory.createForClass(User);
 UserSchema.index({ username: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
 UserSchema.index({ email: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
 UserSchema.index({ firebaseUid: 1 });
+
