@@ -182,10 +182,10 @@ export class DiscordBridge {
     return {data:{server:service.name,output:this.outputText(result?.lines??result,7000)}};
   }
   async files(discordId:string,id:string,body:{action?:unknown;path?:unknown;confirm?:unknown}){
-    const {actor}=await this.actor(discordId);
+    const action=body?.action;
+    const {actor}=await this.actor(discordId,action==="delete");
     const serviceId=await this.owned(id,actor,"files");
     const service=await this.services.get(serviceId,actor,"files");
-    const action=body?.action;
     if(action!=="list"&&action!=="read"&&action!=="delete")throw new NotFoundException("Unsupported file action");
     const path=this.safeFilePath(body?.path??".");
     if(action==="delete"&&body?.confirm!==true)throw new BadRequestException("Confirm file deletion first");
@@ -267,10 +267,10 @@ export class DiscordBridge {
     return {data:{server:service.name,...parsed}};
   }
   async subdomains(discordId:string,id:string,body:{action?:unknown;hostname?:unknown}){
-    const {actor}=await this.actor(discordId);
+    const action=body?.action??"list";
+    const {actor}=await this.actor(discordId,action==="create"||action==="delete");
     const serviceId=await this.owned(id,actor,"overview");
     const service=await this.services.get(serviceId,actor,"overview");
-    const action=body?.action??"list";
     const domains=await this.domains.listFor(actor);
     const assigned=domains.filter((domain:any)=>String(domain.serviceId??"")===serviceId);
     if(action==="list")return {data:{domains:assigned.map((domain:any)=>({id:String(domain._id),hostname:domain.hostname,verification:domain.verification,ssl:domain.ssl?.status??"unknown"}))}};
@@ -294,7 +294,7 @@ export class DiscordBridge {
     return {data:{server:service.name,command:service.startupCommand??[],environmentVariableNames:envVars}};
   }
   async versions(discordId:string,id:string,body:{action?:unknown;version?:unknown;confirm?:unknown}){
-    const {actor}=await this.actor(discordId);
+    const {actor}=await this.actor(discordId,body?.action==="set");
     const serviceId=await this.owned(id,actor,"software");
     const current=await this.software.customerOptions(serviceId,actor);
     if(body?.action==="list"){
@@ -309,7 +309,7 @@ export class DiscordBridge {
     return {data:{status:result.status,requestedVersion:body.version,operationId:String(result._id??"")}};
   }
   async plugins(discordId:string,id:string,body:{action?:unknown;plugin?:unknown;versionId?:unknown;confirm?:unknown;query?:unknown}){
-    const {actor}=await this.actor(discordId,body?.action==="install");
+    const {actor}=await this.actor(discordId,body?.action==="install"||body?.action==="remove");
     const serviceId=await this.owned(id,actor,"plugins");
     const service=await this.services.get(serviceId,actor,"plugins");
     const loader=pluginLoader(service.software??"");
