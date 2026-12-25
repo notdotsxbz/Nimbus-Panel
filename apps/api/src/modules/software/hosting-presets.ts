@@ -24,11 +24,11 @@ export const HOSTING_PRESETS:Preset[] = [
   docker("Valkey","database-valkey","database",["database"],"valkey/valkey","https://github.com/valkey-io/valkey/releases"),
   tags("SQLite","database-sqlite","database",["database"],"sqlite/sqlite","https://www.sqlite.org/download.html"),
   os("Ubuntu","os-ubuntu","https://changelogs.ubuntu.com/meta-release-lts","ubuntu-lts","ubuntu"),
-  os("Debian","os-debian","https://www.debian.org/releases/","manual","debian"),
+  {...os("Debian","os-debian","https://www.debian.org/releases/","os-release-page","debian"),sourceConfig:{family:"debian"}},
   os("AlmaLinux","os-almalinux","https://repo.almalinux.org/almalinux/"),
-  os("Rocky Linux","os-rockylinux","https://download.rockylinux.org/pub/rocky/"),
+  {...os("Rocky Linux","os-rockylinux","https://download.rockylinux.org/pub/rocky/","os-release-page"),sourceConfig:{family:"rocky"}},
   os("Fedora","os-fedora","https://fedoraproject.org/releases/"),
-  os("Alpine Linux","os-alpine","https://alpinelinux.org/releases/","manual","alpine"),
+  {...os("Alpine Linux","os-alpine","https://alpinelinux.org/releases/","os-release-page","alpine"),sourceConfig:{family:"alpine"}},
   docker("Nginx","web-nginx","web-hosting",["website"],"library/nginx","https://nginx.org/en/download.html"),
   docker("Apache HTTP Server","web-apache","web-hosting",["website"],"library/httpd","https://httpd.apache.org/download.cgi"),
   docker("Caddy","web-caddy","web-hosting",["website"],"library/caddy","https://caddyserver.com/download"),
@@ -64,7 +64,7 @@ export const EXISTING_IMAGES:Record<string,string>={"runtime-nodejs":"node","run
 export function releaseChannel(version:string,prerelease=false,lts=false):string {
   if (/(?:^|[.\-_/\d])(?:alpha|a)(?:\d|[.\-]|$)/i.test(version)) return "alpha";
   if (/(?:^|[.\-_/\d])(?:beta|b)(?:\d|[.\-]|$)/i.test(version)) return "beta";
-  if (prerelease||/(?:^|[.\-_/\d])(?:rc|preview|snapshot|nightly|dev|pre|milestone|ea)(?:\d|[.\-]|$)/i.test(version)) return "prerelease";
+  if (prerelease||/(?:^|[-.])m\d+(?:$|[.-])/i.test(version)||/(?:^|[.\-_/\d])(?:rc|preview|snapshot|nightly|dev|pre|milestone|ea)(?:\d|[.\-]|$)/i.test(version)) return "prerelease";
   return lts?"lts":"stable";
 }
 export function parseUbuntuLts(text:string) {
@@ -74,4 +74,39 @@ export function parseUbuntuLts(text:string) {
     if(!version)return [];
     return [{version,prerelease:false,channel:"lts",deprecated:/^Supported:\s*0\s*$/m.test(block),sourceUrl:"https://changelogs.ubuntu.com/meta-release-lts",metadata:{lts:true}}];
   });
+}
+
+export const OS_RELEASE_PAGES:Record<string,string>={
+  debian:"https://www.debian.org/releases/",
+  rocky:"https://download.rockylinux.org/pub/rocky/",
+  alpine:"https://alpinelinux.org/releases/",
+};
+export function parseOsReleasePage(family:string,html:string,now=Date.now()){
+  const url=OS_RELEASE_PAGES[family];
+  if(!url||typeof html!=="string")throw new Error("Invalid OS release metadata");
+  const found=new Map<string,{version:string;sourceUrl:string;prerelease:boolean;deprecated?:boolean;channel?:string;metadata:Record<string,unknown>}>();
+  if(family==="rocky"){
+    for(const match of html.matchAll(/href=["'](?:\.\/|\/pub\/rocky\/)?(\d+\.\d+)\/["']/gi)){
+      const version=match[1];found.set(version,{version,sourceUrl:url,prerelease:false,metadata:{releaseDirectory:true,incomplete:true}});
+    }
+  }else{
+    const plain=(value:string)=>value.replace(/<[^>]*>/g," ").replace(/&nbsp;|&#160;/gi," ").replace(/\s+/g," ").trim();
+    for(const match of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){
+      const cells=[...match[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell=>plain(cell[1]));
+      if(family==="debian"&&/^\d+(?:\.\d+)?$/.test(cells[0]??"")&&/^\d{4}-\d{2}-\d{2}$/.test(cells[2]??"")){
+        const version=cells[0],status=cells.at(-1)??"";
+        const end=/^\d{4}-\d{2}-\d{2}$/.test(cells[4]??"")?cells[4]:undefined;
+        const deprecated=/archived|obsolete/i.test(status)||!!end&&Date.parse(end)<now;
+        found.set(version,{version,sourceUrl:url,prerelease:false,deprecated,channel:/LTS support/i.test(status)&&!deprecated?"lts":"stable",metadata:{codeName:cells[1],supportEnd:end,incomplete:true}});
+      }
+      if(family==="alpine"&&/^v\d+\.\d+$/.test(cells[0]??"")&&cells[3]){
+        const end=/\d{4}-\d{2}-\d{2}/.exec(cells[4]??"")?.[0];
+        for(const version of cells[3].match(/\b\d+\.\d+\.\d+\b/g)??[]){
+          if(!version.startsWith(cells[0].slice(1)+"."))continue;
+          found.set(version,{version,sourceUrl:url,prerelease:false,deprecated:!!end&&Date.parse(end)<now,metadata:{supportEnd:end,incomplete:true}});
+        }
+      }
+    }
+  }
+  return [...found.values()];
 }
