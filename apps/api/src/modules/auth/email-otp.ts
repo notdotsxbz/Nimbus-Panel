@@ -44,19 +44,26 @@ export class EmailOtp {
       const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({from:"Nimbus <"+from+">",to:[email],...(config.templateId
         ? {template:{id:config.templateId,variables:{[config.otpVariable??"OTP"]:code}},...(test?{subject:"Nimbus template test (not a valid code)"}:{})}
         : {subject,text:message})}),redirect:"error",signal:AbortSignal.timeout(10000)});
-      if(!response.ok)throw new ServiceUnavailableException("Resend could not send email (HTTP "+response.status+"). Verify the sending domain, API key and template settings.");
+      if(!response.ok){
+        const error=await response.json().catch(()=>null);
+        const name=typeof error?.name==="string"&&/^[a-z_]{1,60}$/.test(error.name)?error.name:"";
+        const hint=config.templateId?" Confirm the template is published in the same Resend account, its ID and string variables match, and its subject is set.":" Verify the sending domain and API key.";
+        throw new ServiceUnavailableException("Resend rejected the email (HTTP "+response.status+(name?", "+name:"")+")."+hint);
+      }
       const body=await response.json();
       if(typeof body?.id!=="string"||!body.id)throw new Error("Missing message ID");
+      return body.id as string;
     }catch(error){
       if(error instanceof ServiceUnavailableException)throw error;
       throw new ServiceUnavailableException("Email delivery could not be confirmed. Try again later.");
     }
   }
-  async test(userId:string){
+  async test(userId:string,expected?:{templateId?:unknown;otpVariable?:unknown;fromEmail?:unknown}){
     const user=await this.account(userId);
     const config=await this.integrations.emailOtpCredentials();
-    await this.send(config,user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.","000000",true);
-    return {ok:true,...await this.integrations.markEmailOtpTested(config,userId)};
+    if(expected&&(expected.templateId!==(config.templateId??"")||expected.otpVariable!==(config.otpVariable??"OTP")||expected.fromEmail!==config.fromEmail))throw new ConflictException("Saved email configuration differs from this form. Save credentials and check status before testing.");
+    const messageId=await this.send(config,user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.","000000",true);
+    return {ok:true,...await this.integrations.markEmailOtpTested(config,userId),messageId,deliveryMode:config.templateId?"template":"built-in",sentTemplateId:config.templateId??""};
   }
   // Only called after the existing primary authentication succeeded. Discord
   // MFA remains mandatory for users who have enabled it.
