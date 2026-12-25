@@ -141,17 +141,17 @@ class LinkController {
 @Throttle({default:{ttl:60000,limit:60}})
 class BridgeController {
   constructor(private readonly bridge:DiscordBridge){}
-  private id(auth:string,id:string){return this.bridge.authenticate(auth,id);}
-  @Post("account/link/consume") consume(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Body() b:{code?:unknown}){return this.bridge.consume(this.id(a,d),b?.code);}
-  @Get(["account","profile","security","security/2fa"]) account(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.account(this.id(a,d));}
-  @Delete("account/link") unlink(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.unlink(this.id(a,d));}
-  @Get("servers") list(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.list(this.id(a,d));}
-  @Get("servers/:id/controlpanel") control(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.control(this.id(a,d),id);}
-  @Get("servers/:id/resources") resources(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.telemetry(this.id(a,d),id,"resources");}
-  @Get(["servers/:id/connect","servers/:id/allocations"]) addresses(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.telemetry(this.id(a,d),id,"addresses");}
-  @Get("servers/:id/activity") activity(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.activity(this.id(a,d),id);}
-  @Post("servers/:id/power") @Throttle({default:{ttl:60000,limit:10}}) power(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{action?:unknown;confirm?:unknown}){return this.bridge.power(this.id(a,d),id,b);}
-  @Post("support/tickets") @Throttle({default:{ttl:60000,limit:5}}) support(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Body() b:{subject?:unknown;body?:unknown;message?:unknown;priority?:unknown}){return this.bridge.support(this.id(a,d),b);}
+  private async id(auth:string,id:string){return this.bridge.authenticate(auth,id);}
+  @Post("account/link/consume") async consume(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Body() b:{code?:unknown}){return this.bridge.consume(await this.id(a,d),b?.code);}
+  @Get(["account","profile","security","security/2fa"]) async account(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.account(await this.id(a,d));}
+  @Delete("account/link") async unlink(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.unlink(await this.id(a,d));}
+  @Get("servers") async list(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string){return this.bridge.list(await this.id(a,d));}
+  @Get("servers/:id/controlpanel") async control(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.control(await this.id(a,d),id);}
+  @Get("servers/:id/resources") async resources(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.telemetry(this.id(a,d),id,"resources");}
+  @Get(["servers/:id/connect","servers/:id/allocations"]) async addresses(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.telemetry(this.id(a,d),id,"addresses");}
+  @Get("servers/:id/activity") async activity(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.activity(await this.id(a,d),id);}
+  @Post("servers/:id/power") @Throttle({default:{ttl:60000,limit:10}}) async power(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{action?:unknown;confirm?:unknown}){return this.bridge.power(await this.id(a,d),id,b);}
+  @Post("support/tickets") @Throttle({default:{ttl:60000,limit:5}}) async support(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Body() b:{subject?:unknown;body?:unknown;message?:unknown;priority?:unknown}){return this.bridge.support(await this.id(a,d),b);}
 }
 @Module({imports:[MongooseModule.forFeature([{name:DiscordPanelLink.name,schema:LinkSchema},{name:User.name,schema:UserSchema}]),ServicesModule,AuditModule,TicketsModule],controllers:[LinkController,BridgeController],providers:[DiscordBridge]})
 export class DiscordBridgeModule{}
