@@ -138,7 +138,8 @@ export class HostingAssistant{
     return result.answer;
   }
   private async complete(key:string,messages:{role:string;content:string}[]){
-    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:800,provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(24000),redirect:"error"});}catch{throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
+    for(let attempt=0;attempt<2;attempt++){
+    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:attempt===0?1600:2400,reasoning:{effort:"low",exclude:true},provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(attempt===0?14000:9000),redirect:"error"});}catch{throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
     if(result.status===429)throw new ServiceUnavailableException("Assistant is busy. Please try again later or contact support.");
     if(!result.ok){
       this.logger.warn("OpenRouter request failed with HTTP "+result.status);
@@ -147,10 +148,13 @@ export class HostingAssistant{
       if(result.status===404||result.status===503)throw new ServiceUnavailableException("No eligible free AI provider is available under the current privacy settings. Try again later.");
       throw new ServiceUnavailableException("Assistant could not respond (provider HTTP "+result.status+"). Contact support if this continues.");
     }
-    const data=await result.json().catch(()=>null) as {choices?:{message?:{content?:unknown}}[]};
-    const answer=data?.choices?.[0]?.message?.content;
-    if(typeof answer!=="string"||!answer.trim()){this.logger.warn("OpenRouter returned an empty or malformed answer");throw new ServiceUnavailableException("Assistant returned no answer. Please try again.");}
-    return {answer:answer.slice(0,4000)};
+    const data=await result.json().catch(()=>null) as {choices?:{message?:{content?:unknown};finish_reason?:string}[]};
+    const content=data?.choices?.[0]?.message?.content;
+    const answer=typeof content==="string"?content:Array.isArray(content)?content.filter(part=>part?.type==="text"&&typeof part.text==="string").map(part=>part.text).join("\n"):"";
+    if(answer.trim())return {answer:answer.trim().slice(0,4000)};
+    this.logger.warn("OpenRouter returned an empty response (attempt "+(attempt+1)+")");
+    }
+    throw new ServiceUnavailableException("The AI provider could not produce a reply after two attempts. Please retry or contact support. No paid model was used.");
   }
 }
 @Controller("portal")
