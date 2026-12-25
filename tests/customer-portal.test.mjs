@@ -160,7 +160,7 @@ test("Resend email OTP is opt-in, stored as a hash and consumed once; Discord ta
   },
   updateOne:async(_q,u)=>Object.assign(row,u.$set),
  };
- const svc=new EmailOtp({findById:()=>({select:async()=>user})},model);
+ const svc=new EmailOtp({findById:()=>({select:async()=>user})},model,{emailOtpCredentials:async()=>({enabled:process.env.NIMBUS_EMAIL_OTP_ENABLED==="true",apiKey:process.env.RESEND_API_KEY,fromEmail:process.env.RESEND_FROM_EMAIL})});
  try{
   process.env.NIMBUS_EMAIL_OTP_ENABLED="false";
   process.env.RESEND_API_KEY="re_test";process.env.RESEND_FROM_EMAIL="verify@example.org";
@@ -187,4 +187,51 @@ test("enabling ticket AI immediately schedules an unanswered customer message",a
  let scheduled=0;svc.scheduleAI=async()=>{scheduled++;};
  await svc.toggleAI(String(ticket._id),admin,true);
  assert.equal(scheduled,1);
+});
+
+test("administrators can save encrypted Resend credentials, test, enable, disable and rotate without exposing secrets",async()=>{
+ const {IntegrationsService}=require("../apps/api/dist/modules/integrations/integrations.service.js");
+ const keys=["RESEND_API_KEY","RESEND_FROM_EMAIL","NIMBUS_EMAIL_OTP_ENABLED","NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE"];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ let row=null;
+ const settings={findOne:()=>({lean:async()=>row}),updateOne:async(q,u)=>{
+  if(row&&q.encryptedValue!==row.encryptedValue)return {matchedCount:0,upsertedCount:0};
+  const existed=!!row;row={...row,...u.$set}; return {matchedCount:existed?1:0,upsertedCount:existed?0:1};
+ }};
+ const svc=new IntegrationsService(settings);
+ try{
+  for(const key of keys)delete process.env[key];
+  assert.equal((await svc.emailOtpStatus()).enabled,false);
+  const saved=await svc.saveEmailOtp({apiKey:"re_test_config",fromEmail:"verify@example.org",enabled:false},admin.id);
+  assert.equal(saved.configured,true);assert.equal(saved.enabled,false);
+  assert.doesNotMatch(JSON.stringify(saved),/re_test_config/);
+  assert.doesNotMatch(row.encryptedValue,/re_test_config/);
+  await assert.rejects(svc.saveEmailOtp({enabled:true},admin.id),/test email/);
+  const snapshot=await svc.emailOtpCredentials();
+  await svc.markEmailOtpTested(snapshot,admin.id);
+  assert.equal((await svc.saveEmailOtp({enabled:true},admin.id)).enabled,true);
+  await assert.rejects(svc.saveEmailOtp({apiKey:"re_other"},admin.id),/Disable/);
+  process.env.NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE="true";
+  assert.equal((await svc.emailOtpCredentials()).enabled,false);
+  assert.equal((await svc.emailOtpStatus()).storedEnabled,true);
+  delete process.env.NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE;
+  assert.equal((await svc.saveEmailOtp({enabled:false},admin.id)).enabled,false);
+  await svc.saveEmailOtp({apiKey:"re_other"},admin.id);
+  assert.equal((await svc.emailOtpStatus()).testedAt,null);
+  await assert.rejects(svc.markEmailOtpTested(snapshot,admin.id),/changed/);
+  await assert.rejects(svc.saveEmailOtp({enabled:true},admin.id),/test email/);
+ }finally{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}}
+});
+
+test("login and registration use the same server-verified animated OTP dialog",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const web=path=>readFileSync(new URL("../apps/web/src/"+path,import.meta.url),"utf8");
+ for(const page of ["app/login/page.tsx","app/register/page.tsx"]){
+  const source=web(page);assert.match(source,/useEmailOtpVerification\(\)/);assert.match(source,/\{emailOtpDialog\}/);assert.match(source,/verifyEmailOtp\)/);
+ }
+ const dialog=web("components/email-otp-verification.tsx");
+ assert.match(dialog,/await api.post<AuthSession>\("\/auth\/email-otp\/verify"/);
+ assert.match(dialog,/setState\("success"\)/);assert.match(dialog,/Incorrect OTP/);
+ assert.match(web("app/globals.css"),/nimbus-otp-good/);assert.match(web("app/globals.css"),/nimbus-otp-bad/);
+ assert.match(web("app/admin/portal/page.tsx"),/Resend · Email OTP/);
 });
