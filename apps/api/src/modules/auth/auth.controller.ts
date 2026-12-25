@@ -78,7 +78,7 @@ export class AuthController {
 
     await this.maintenance.assertAccess(user.role);
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({
@@ -105,7 +105,7 @@ export class AuthController {
       throw new UnauthorizedException("Invalid credentials");
     }
     await this.maintenance.assertAccess(user.role);
-    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
@@ -139,7 +139,7 @@ export class AuthController {
     if (!user) {
       const existingEmail = await this.users.findByEmail(decoded.email);
       if (existingEmail) throw new UnauthorizedException("An account with this email already exists. Sign in instead.");
-      user = await this.users.createFirebaseUser(decoded.uid, decoded.email, decoded.name, body.username);
+      user = await this.users.createFirebaseUser(decoded.uid, decoded.email, decoded.name, body.username, (await this.integrations.emailOtpCredentials()).enabled);
     } else if (body.username && user.username !== body.username.trim().toLowerCase()) {
       if ((await this.discord.status(user._id.toString())).enabled) throw new UnauthorizedException("Sign in with your second factor before changing your username");
       // A Firebase account may already exist when a username collision is
@@ -151,8 +151,15 @@ export class AuthController {
     if (user.role !== "customer" || user.deletedAt || user.suspended) throw new UnauthorizedException("This account cannot self-register");
     await this.maintenance.assertAccess(user.role);
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
+    if (user.registrationEmailOtpPending) {
+      const emailChallenge = await this.emailOtp.registrationChallenge(user._id.toString());
+      if (emailChallenge) return emailChallenge;
+      // Admin disabled registration verification; finish through registration.
+      user.registrationEmailOtpPending = false;
+      await user.save();
+    }
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({ actorId: user._id.toString(), action: "auth.register", sensitive: true });
     const token = await this.signSession(user);
@@ -188,8 +195,9 @@ export class AuthController {
       await user.save();
     }
     if (user.suspended) throw new UnauthorizedException("Account suspended");
+    if (user.registrationEmailOtpPending) throw new UnauthorizedException("Complete email verification on the registration page before signing in.");
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
@@ -201,7 +209,7 @@ export class AuthController {
   emailOtpStatus(){return this.emailOtp.status();}
 
   @Roles("owner","admin") @Patch("email-otp/settings") @Throttle({default:{ttl:60000,limit:5}})
-  async saveEmailOtp(@Body() dto:{apiKey?:unknown;fromEmail?:unknown;enabled?:unknown},@CurrentUser() user:AuthUser){
+  async saveEmailOtp(@Body() dto:{apiKey?:unknown;fromEmail?:unknown;templateId?:unknown;otpVariable?:unknown;enabled?:unknown},@CurrentUser() user:AuthUser){
     const status=await this.integrations.saveEmailOtp(dto,user.id);
     await this.audit.log({actorId:user.id,action:"auth.email-otp.settings",detail:"Enabled: "+status.enabled,sensitive:true});
     return status;
@@ -271,7 +279,8 @@ export class AuthController {
     return {...this.publicUser(full),createdAt:full.createdAt};
   }
 
-  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number }) {
+  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number; registrationEmailOtpPending?: boolean }) {
+    if(user.registrationEmailOtpPending)throw new UnauthorizedException("Complete registration email verification first.");
     await this.maintenance.assertAccess(user.role);
     await this.audit.log({actorId:String(user._id),action:"auth.login",sensitive:true});
     return this.jwt.signAsync({
