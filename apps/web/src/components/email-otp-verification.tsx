@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState,type FormEvent} from "react";
 import {api,ApiError,type AuthSession,type EmailOtpHandler} from "@/lib/api";
+import {OtpDominoInput} from "@/components/otp-domino-input";
 
 type Pending={challengeId:string;method:"email"|"discord";resolve:(session:AuthSession)=>void;reject:(error:Error)=>void};
 
@@ -45,11 +46,11 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     try{
       const session=await api.post<AuthSession>(request.method==="email"?"/auth/email-otp/verify":"/auth/discord-mfa/verify",{challengeId:request.challengeId,code});
       if(pending.current!==request)return;
-      setState("success");setCode("");
+      setState("success");
       timer.current=setTimeout(()=>{
         if(pending.current!==request)return;
-        pending.current=null;running.current=false;setOpen(false);request.resolve(session);
-      },650);
+        setCode("");pending.current=null;running.current=false;setOpen(false);request.resolve(session);
+      },1250);
     }catch(err){
       if(pending.current!==request)return;
       const message=err instanceof Error?err.message:"Verification failed. Try again.";
@@ -71,11 +72,16 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
         <p className="mt-2 text-sm text-muted">{method==="discord"?"Enter the eight-digit code sent to your Discord DMs.":"Enter the six-digit code sent to your email."} It expires in five minutes.</p>
       </div>
       <div>
-        <label className="label" htmlFor="nimbus-email-code">Verification code</label>
-        <input ref={inputRef} id="nimbus-email-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={digits} pattern={"[0-9]{"+digits+"}"} required
-          className={"input w-full text-center font-mono text-2xl tracking-[.35em] "+(state==="wrong"||state==="expired"?"nimbus-otp-input-bad":"")}
-          aria-invalid={state==="wrong"||state==="expired"} disabled={state==="checking"||state==="success"||state==="expired"}
-          onChange={event=>{setCode(event.target.value.replace(/[^0-9]/g,"").slice(0,digits));if(state==="wrong"){setState("idle");setError("");}}}/>
+        <label className="label mb-2" htmlFor="nimbus-email-code">Verification code</label>
+        <OtpDominoInput
+          inputRef={inputRef}
+          id="nimbus-email-code"
+          digits={digits}
+          value={code}
+          state={state}
+          disabled={state==="checking"||state==="success"||state==="expired"}
+          onChange={value=>{setCode(value);if(state==="wrong"){setState("idle");setError("");}}}
+        />
       </div>
       {state==="success"&&<p role="status" className="nimbus-otp-message-good rounded-xl p-3 text-center text-sm">Verification successful.</p>}
       {error&&<p role="alert" className="nimbus-otp-message-bad rounded-xl p-3 text-center text-sm">{error}</p>}
