@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Injectable, Module, NotFoundException, Param, Post, ServiceUnavailableException, UnauthorizedException, HttpException, HttpStatus } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Injectable, Module, NotFoundException, Param, Post, Query, ServiceUnavailableException, UnauthorizedException, HttpException, HttpStatus } from "@nestjs/common";
 import { InjectModel, MongooseModule, Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { Throttle } from "@nestjs/throttler";
 import { Model, Types } from "mongoose";
@@ -15,6 +15,16 @@ import { TicketsModule } from "../tickets/tickets.module";
 import { TicketsService } from "../tickets/tickets.service";
 import { IntegrationsModule } from "../integrations/integrations.module";
 import { IntegrationsService } from "../integrations/integrations.service";
+import { NodesModule } from "../nodes/nodes.module";
+import { NodesService } from "../nodes/nodes.service";
+import { BackupsModule } from "../backups/backups.module";
+import { BackupsService } from "../backups/backups.service";
+import { DomainsModule } from "../domains/domains.module";
+import { DomainsService } from "../domains/domains.service";
+import { SoftwareModule } from "../software/software.module";
+import { SoftwareService } from "../software/software.service";
+import { parsePlayerList } from "../console-files/minecraft-players";
+import { compatiblePluginVersions, pluginInstallDirectory, pluginLoader, validatedPluginFile } from "../console-files/minecraft-plugins.controller";
 
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const RECENT=10*60*1000;
@@ -32,7 +42,7 @@ const LinkSchema=SchemaFactory.createForClass(DiscordPanelLink);
 LinkSchema.index({codeHash:1},{unique:true,sparse:true});
 @Injectable()
 export class DiscordBridge {
-  constructor(@InjectModel(DiscordPanelLink.name) private readonly links:Model<DiscordPanelLink>,@InjectModel(User.name) private readonly users:Model<User>,private readonly services:ServicesService,private readonly audit:AuditService,private readonly maintenance:MaintenanceService,private readonly tickets:TicketsService,private readonly integrations:IntegrationsService){}
+  constructor(@InjectModel(DiscordPanelLink.name) private readonly links:Model<DiscordPanelLink>,@InjectModel(User.name) private readonly users:Model<User>,private readonly services:ServicesService,private readonly audit:AuditService,private readonly maintenance:MaintenanceService,private readonly tickets:TicketsService,private readonly integrations:IntegrationsService,private readonly nodes:NodesService,private readonly backups:BackupsService,private readonly domains:DomainsService,private readonly software:SoftwareService){}
   private limitWindow=0;private readonly counts=new Map<string,number>();
   private limit(key:string,max:number){const now=Date.now();if(now-this.limitWindow>=60000){this.limitWindow=now;this.counts.clear();}const n=this.counts.get(key)??0;if(n>=max||(!this.counts.has(key)&&this.counts.size>=10000))throw new HttpException("Discord bridge rate limit",HttpStatus.TOO_MANY_REQUESTS);this.counts.set(key,n+1);}
   private async bridgeToken(){return this.integrations?.discordBridgeToken ? this.integrations.discordBridgeToken() : (process.env.PANEL_BRIDGE_TOKEN??"");}
@@ -89,38 +99,38 @@ export class DiscordBridge {
     const u=await this.user(row.userId);
     if(u.discordMfaId!==discordId||(u.tokenVersion??0)!==row.tokenVersion)throw new ForbiddenException("Account link revoked; sign in and link again");
     if(recent&&Date.now()-row.verifiedAt.getTime()>RECENT)throw new ForbiddenException("Refresh Discord link after signing in with 2FA");
-    return {actor:{id:String(u._id),email:u.email,username:u.username,role:"customer" as const},verifiedAt:row.verifiedAt};
+    return {actor:{id:String(u._id),email:u.email,username:u.username,role:"customer" as const},verifiedAt:row.verifiedAt,user:u};
   }
   async account(discordId:string){
     const {actor,verifiedAt}=await this.actor(discordId);
-    return {data:{username:actor.username,linked:true,enabled:true,verified:Date.now()-verifiedAt.getTime()<=RECENT,verified_at:verifiedAt.toISOString()}};
+    return {data:{username:actor.username,linked:true,enabled:true,two_factor_enabled:true,verified:Date.now()-verifiedAt.getTime()<=RECENT,verified_at:verifiedAt.toISOString()}};
   }
   async unlink(discordId:string){const {actor}=await this.actor(discordId);return this.panelUnlink(actor);}
   private summary(s:{_id:unknown;name:string;type:string;status:string;runtimeStatus?:string;ramMb:number;diskGb:number;cpuPercent:number;expiresAt?:Date}){
     return {id:s.name,name:s.name,type:s.type,status:s.runtimeStatus??s.status,limits:{memory:s.ramMb+" MB",disk:s.diskGb+" GB",cpu:s.cpuPercent+"%"},expires_at:s.expiresAt??null};
   }
-  async list(discordId:string){const {actor}=await this.actor(discordId);const ids=new Set((await this.services.listFor(actor)).map(s=>String(s._id)));return {servers:(await this.services.listLive(actor)).filter(s=>ids.has(String(s._id))).map(s=>this.summary(s))};}
-  private async owned(idOrName:string,actor:AuthUser):Promise<string>{
+  async list(discordId:string){const {actor}=await this.actor(discordId);const visible=await this.services.listFor(actor,{},"overview");const ids=new Set(visible.map(s=>String(s._id)));return {servers:(await this.services.listLive(actor)).filter(s=>ids.has(String(s._id))).map(s=>this.summary(s))};}
+  private async owned(idOrName:string,actor:AuthUser,permission:"overview"|"power"|"files"|"console"|"logs"|"players"|"plugins"|"backups"|"software"="overview"):Promise<string>{
     const value=idOrName.trim();
     if(!value||value.length>100||/[\u0000-\u001f\u007f]/.test(value))throw new NotFoundException("Service not found");
     let serviceId=value;
     if(!/^[a-f0-9]{24}$/i.test(value)){
-      const matches=(await this.services.listFor(actor)).filter(s=>s.name.normalize("NFKC").toLocaleLowerCase()===value.normalize("NFKC").toLocaleLowerCase());
+      const matches=(await this.services.listFor(actor,{},permission)).filter(s=>s.name.normalize("NFKC").toLocaleLowerCase()===value.normalize("NFKC").toLocaleLowerCase());
       if(!matches.length)throw new NotFoundException("Service not found");
       if(matches.length>1)throw new ConflictException("More than one of your services has this name. Rename services so each name is unique.");
       serviceId=String(matches[0]._id);
     }
-    await this.services.get(serviceId,actor);
+    await this.services.get(serviceId,actor,permission);
     return serviceId;
   }
-  async control(discordId:string,id:string){const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor);return {data:this.summary(await this.services.getLive(serviceId,actor))};}
+  async control(discordId:string,id:string){const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor,"overview");return {data:this.summary(await this.services.getLive(serviceId,actor))};}
   async telemetry(discordId:string,id:string,kind:string){
-    const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor);
+    const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor,"overview");
     const x=await this.services.telemetry(serviceId,actor);
     return {data:kind==="resources"?{metrics:x.metrics??"Unavailable"}:{addresses:x.allocations.map(a=>({host:a.host,port:a.port,protocol:a.protocol,published:a.published}))}};
   }
   async activity(discordId:string,id:string){
-    const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor);const s=await this.services.get(serviceId,actor);
+    const {actor}=await this.actor(discordId);const serviceId=await this.owned(id,actor,"logs");const s=await this.services.get(serviceId,actor,"logs");
     return {data:{activity:s.activity.slice(-10).map(a=>({at:a.at,action:a.action,ok:a.ok}))}};
   }
   async power(discordId:string,id:string,body:{action?:unknown;confirm?:unknown}){
@@ -128,7 +138,7 @@ export class DiscordBridge {
     const action=body?.action;
     if(action!=="start"&&action!=="stop"&&action!=="restart")throw new NotFoundException("Unsupported power action");
     if(action==="stop"&&body.confirm!==true)throw new BadRequestException("Confirm stop first");
-    const serviceId=await this.owned(id,actor);
+    const serviceId=await this.owned(id,actor,"power");
     this.limit("power:"+serviceId,6);
     const result=await this.services.power(serviceId,action,actor);
     await this.audit.log({actorId:actor.id,action:"discord.bridge.power."+action,targetId:serviceId,targetType:"service",sensitive:true});
