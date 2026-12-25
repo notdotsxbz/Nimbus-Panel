@@ -34,6 +34,17 @@ export class IntegrationsController {
     return this.integrations.connectDiscordMfa(dto.botToken, user.id);
   }
 
+  @Get("discord-bridge")
+  @Roles("owner")
+  discordBridgeStatus() { return this.integrations.discordBridgeStatus(); }
+
+  @Post("discord-bridge")
+  @Roles("owner")
+  @Throttle({default:{ttl:60000,limit:5}})
+  saveDiscordBridge(@Body() dto: { token?: unknown }, @CurrentUser() user: AuthUser) {
+    return this.integrations.saveDiscordBridgeToken(dto?.token, user.id);
+  }
+
   @Get("discord-oauth")
   discordOAuthStatus(){return this.integrations.discordOAuthStatus();}
   @Post("discord-oauth") @Roles("owner") @Throttle({default:{ttl:60000,limit:5}})

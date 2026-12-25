@@ -24,9 +24,11 @@ the Discord bot token to browsers.
 
 ## Connect the slash-command bot
 
-On the panel host generate a random bridge secret using `openssl rand -hex 32`.
-Set `PANEL_BRIDGE_TOKEN` in the existing protected Nimbus environment file
-and restart the API. Do not share the generated value or put it in Git.
+Generate a random bridge secret using `openssl rand -hex 32`. In Nimbus Admin →
+Settings → Discord hosting bot bridge, save that same secret. Nimbus encrypts
+it at rest and never returns it from the status endpoint. The legacy
+`PANEL_BRIDGE_TOKEN` environment variable remains a fallback when no Admin
+Settings value is saved. Do not share the generated value or put it in Git.
 In the bot's own protected environment configure:
 
 ```dotenv
@@ -54,7 +56,7 @@ within ten minutes, which can be refreshed after signing in again.
 
 - `/link`, `/account`, `/unlink`: link, display, or revoke the customer bot link.
 - `/profile`, `/security`, `/2fa`: display account/link and recent MFA status only.
-- `/servers`, `/controlpanel`: the linked customer's assigned services only.
+- `/servers`, `/controlpanel`: the linked customer's assigned services only. The `id` returned by `/servers` is the service name; Nimbus resolves it only inside that linked customer's own services. Service names must be unique within that customer account.
 - `/power`: start, stop (confirmation required), restart through the same
   Nimbus service lifecycle checks. Kill and reinstall are unsupported.
 - `/resources`, `/connect`, `/allocations`: sanitized live metrics and

@@ -12,12 +12,15 @@ import { MaintenanceSettings } from "@/components/maintenance-settings";
 type FirebaseStatus = { connected: boolean; projectId: string | null; webConfigured?: boolean; connectedAt: string | null };
 type MinecraftDnsStatus = {configured:boolean;domain:string|null;zoneId:string|null;legacy:{domain:string;zoneId:string}[];customAddresses:number;managedAllocations:number};
 type ConnectionStatus = { connected: boolean; zoneId?: string | null; connectedAt: string | null; reconnectRequired?: boolean };
+type DiscordBridgeStatus = { configured: boolean; source: "admin-settings" | "environment" | "none"; connectedAt: string | null };
 
 export default function AdminSettings() {
   const router = useRouter();
   const [discordOwner,setDiscordOwner] = useState(false);
   const [discord,setDiscord] = useState<{connected:boolean;botId?:string|null}>({connected:false});
   const [discordToken,setDiscordToken] = useState("");
+  const [discordBridge,setDiscordBridge] = useState<DiscordBridgeStatus>({configured:false,source:"none",connectedAt:null});
+  const [discordBridgeToken,setDiscordBridgeToken] = useState("");
   const [discordOAuth,setDiscordOAuth]=useState<{configured:boolean;clientId:string;redirectUri:string}>();
   const [discordOAuthId,setDiscordOAuthId]=useState("");const [discordOAuthSecret,setDiscordOAuthSecret]=useState("");
   useEffect(()=>{void api.get<{configured:boolean;clientId:string;redirectUri:string}>("/integrations/discord-oauth").then(r=>{setDiscordOAuth(r);setDiscordOAuthId(r.clientId);}).catch(()=>{});},[]);
@@ -71,7 +74,7 @@ export default function AdminSettings() {
     }
   };
 
-  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); void load(); void api.get<{configured:boolean}>("/integrations/modrinth").then(s=>setModrinthConfigured(s.configured)).catch(()=>{}); void api.get<MinecraftDnsStatus>("/integrations/minecraft-dns").then(s=>{setMinecraftDns(s);setMinecraftDnsForm(f=>({...f,domain:s.domain??"",zoneId:s.zoneId??""}));}).catch(()=>{}); }, []);
+  useEffect(() => { setDiscordOwner(currentUser()?.role === "owner"); if(currentUser()?.role === "owner") void api.get<DiscordBridgeStatus>("/integrations/discord-bridge").then(setDiscordBridge).catch(()=>{}); void load(); void api.get<{configured:boolean}>("/integrations/modrinth").then(s=>setModrinthConfigured(s.configured)).catch(()=>{}); void api.get<MinecraftDnsStatus>("/integrations/minecraft-dns").then(s=>{setMinecraftDns(s);setMinecraftDnsForm(f=>({...f,domain:s.domain??"",zoneId:s.zoneId??""}));}).catch(()=>{}); }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -169,6 +172,16 @@ export default function AdminSettings() {
             <label className="label">Bot token<input className="input w-full" type="password" autoComplete="new-password" required value={discordToken} onChange={e=>setDiscordToken(e.target.value)}/></label>
             <button className="btn-primary" disabled={busy||!discordToken.trim()}>Validate &amp; save bot</button>
           </form>}
+          {discordOwner&&<div className="mt-5 space-y-3 border-t border-white/10 pt-4">
+            <div><h3 className="font-semibold">Discord hosting bot bridge</h3>
+              <p className="mt-1 text-sm text-muted">{discordBridge.configured ? (discordBridge.source==="admin-settings" ? "Bridge secret is saved securely in Nimbus settings." : "A bridge secret is loaded from the server environment.") : "Not configured. Add the shared secret used by the Discord hosting bot."} The secret is encrypted at rest and never displayed after saving.</p>
+              <p className="mt-1 text-xs text-muted">Paste the bot's <code>PANEL_BRIDGE_TOKEN</code> value here. Do not paste the Discord bot token (<code>DC_TOKEN</code>).</p>
+            </div>
+            <form className="space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const result=await api.post<DiscordBridgeStatus>("/integrations/discord-bridge",{token:discordBridgeToken.trim()});setDiscordBridge(result);setDiscordBridgeToken("");show("Discord hosting bot bridge secret saved securely","ok");}catch(error){show(error instanceof Error?error.message:"Could not save bridge secret","err");}finally{setBusy(false);}}}>
+              <label className="label">Shared bridge secret<input className="input w-full" type="password" autoComplete="new-password" minLength={32} maxLength={256} required value={discordBridgeToken} onChange={e=>setDiscordBridgeToken(e.target.value)}/></label>
+              <button className="btn-primary" disabled={busy||discordBridgeToken.trim().length<32}>Save bridge secret</button>
+            </form>
+          </div>}
           <div className="mt-5 space-y-3 border-t border-white/10 pt-4"><h3 className="font-semibold">Automatic Discord account linking</h3><p className="text-sm text-muted">{discordOAuth?.configured?"OAuth2 credentials saved.":"Configure Discord OAuth2 to let users authorize their account instead of entering its ID."}</p>
             {discordOAuth?.redirectUri&&<div><label className="label">Discord OAuth2 redirect URL</label><input className="input w-full" readOnly value={discordOAuth.redirectUri}/></div>}
             {discordOwner&&<form className="space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const r=await api.post<{configured:boolean;clientId:string;redirectUri:string}>("/integrations/discord-oauth",{clientId:discordOAuthId.trim(),clientSecret:discordOAuthSecret.trim()});setDiscordOAuth(r);setDiscordOAuthSecret("");show("OAuth credentials saved. Test account linking.","ok");}catch(error){show(error instanceof Error?error.message:"OAuth settings failed","err");}finally{setBusy(false);}}}>
