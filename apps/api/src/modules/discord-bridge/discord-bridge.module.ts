@@ -279,8 +279,9 @@ export class DiscordBridge {
       return {data:{hostname:row.hostname,verification:row.verification,ssl:row.ssl?.status??"pending"}};
     }
     if(action==="delete"){
-      if(typeof body?.hostname!=="string"||!body.hostname.trim())throw new BadRequestException("Enter the exact hostname to remove");
-      const row=assigned.find((domain:any)=>domain.hostname.toLowerCase()===body.hostname!.trim().toLowerCase());
+      const hostname=typeof body?.hostname==="string"?body.hostname.trim():"";
+      if(!hostname)throw new BadRequestException("Enter the exact hostname to remove");
+      const row=assigned.find((domain:any)=>domain.hostname.toLowerCase()===hostname.toLowerCase());
       if(!row)throw new NotFoundException("That domain is not assigned to this server");
       return {data:await this.domains.remove(String(row._id),actor)};
     }
