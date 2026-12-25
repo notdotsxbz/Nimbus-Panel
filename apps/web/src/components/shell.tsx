@@ -1,6 +1,7 @@
 "use client";
 import { SidebarNavLink, useNimbusMotion } from "@/components/react-bits-navigation";
 import { HostingAssistant } from "@/components/hosting-assistant";
+import { DiscordSetupPrompt } from "@/components/discord-setup-prompt";
 import { BrandName } from "@/components/branding";
 
 import Link from "next/link";
@@ -158,6 +159,7 @@ export function Shell({
   if(maintenance&&user&&!["owner","admin"].includes(user.role))return <main className="min-h-dvh grid place-items-center p-8"><div className="glass-raised max-w-md p-8 text-center space-y-4"><h1 className="text-xl font-semibold">Scheduled maintenance</h1><p className="text-sm text-muted">Customer access is temporarily paused. This page will reopen automatically when maintenance ends.</p><button className="btn-ghost" onClick={doLogout}>Sign out</button></div></main>;
   return (
     <div className="min-h-dvh">
+      {user && <DiscordSetupPrompt key={user.id} user={user} />}
       {/* Desktop sidebar */}
       <aside className="nimbus-sidebar fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
         {sidebar}
