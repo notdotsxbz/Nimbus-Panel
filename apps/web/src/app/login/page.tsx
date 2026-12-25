@@ -1,4 +1,5 @@
 "use client";
+import { useDiscordOtpVerification } from "@/components/email-otp-verification";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
@@ -22,6 +23,8 @@ type GoogleIdentity = {
 
 export default function LoginPage() {
   const router = useRouter();
+  const {verifyEmailOtp:verifyDiscordOtp,dialog:discordOtpDialog}=useDiscordOtpVerification();
+  const inFlight=useRef(false);
   const {content,error:termsError}=usePortalContent();
   const [accepted,setAccepted]=useState<string>();
   const consent=useRef<string|undefined>(undefined);
@@ -50,17 +53,17 @@ export default function LoginPage() {
       google.accounts.id.initialize({
         client_id: clientId,
         callback: async (response) => {
-          if (!response.credential) return;
+          if (!response.credential||inFlight.current) return;
           if (!allowed.current) { setError("Please accept the terms first."); return; }
           if (captcha.current === undefined) { setError("Complete security verification first."); return; }
-          setBusy(true);
+          inFlight.current=true;setBusy(true);
           setError(null);
           try {
-            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current);
+            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current,verifyDiscordOtp);
             router.replace(session.redirect);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Google sign-in failed");
-            setBusy(false); setAttempt(n => n + 1);
+            inFlight.current=false;setBusy(false); setAttempt(n => n + 1);
           }
         },
       });
@@ -97,25 +100,25 @@ export default function LoginPage() {
       active = false;
       if (script?.parentNode) script.parentNode.removeChild(script);
     };
-  }, [router]);
+  }, [router,verifyDiscordOtp]);
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (captcha.current === undefined || !allowed.current) return;
-    setBusy(true);
+    if (captcha.current === undefined || !allowed.current || inFlight.current) return;
+    inFlight.current=true;setBusy(true);
     setError(null);
     try {
-      const session = await firebaseLogin(email.trim(), password, captcha.current, accepted);
+      const session = await firebaseLogin(email.trim(), password, captcha.current, accepted,verifyDiscordOtp);
       router.replace(session.redirect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
-      setBusy(false); setAttempt(n => n + 1);
+      inFlight.current=false;setBusy(false); setAttempt(n => n + 1);
     }
   };
 
   return (
     <main className="nimbus-auth-layout relative grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
-      <AuthArtwork content={content}/>
+      <AuthArtwork content={content}/>{discordOtpDialog}
       <div className="relative z-10 flex min-w-0 min-h-dvh items-center justify-center px-5 py-10">
       <div className="glass-raised animate-rise w-full max-w-sm p-8">
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
