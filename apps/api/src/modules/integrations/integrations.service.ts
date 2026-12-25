@@ -193,6 +193,32 @@ export class IntegrationsService implements OnModuleInit {
     return this.modrinthStatus();
   }
 
+  async discordBridgeToken(): Promise<string | null> {
+    const row = await this.settings.findOne({ key: "discord-bridge-token" }).lean();
+    if (row) return this.decrypt(row.encryptedValue);
+    const legacy = process.env.PANEL_BRIDGE_TOKEN ?? "";
+    return legacy.length >= 32 ? legacy : null;
+  }
+
+  async discordBridgeStatus() {
+    const row = await this.settings.findOne({ key: "discord-bridge-token" }).select("connectedAt").lean();
+    const legacyConfigured = (process.env.PANEL_BRIDGE_TOKEN ?? "").length >= 32;
+    return { configured: Boolean(row || legacyConfigured), source: row ? "admin-settings" : legacyConfigured ? "environment" : "none", connectedAt: row?.connectedAt ?? null };
+  }
+
+  async saveDiscordBridgeToken(value: unknown, actorId: string) {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{32,256}$/.test(value.trim())) {
+      throw new BadRequestException("Enter the same bridge secret used by the Discord bot (at least 32 URL-safe characters)");
+    }
+    const token = value.trim();
+    await this.settings.findOneAndUpdate(
+      { key: "discord-bridge-token" },
+      { $set: { encryptedValue: this.encrypt(token), connectedAt: new Date(), updatedBy: actorId } },
+      { upsert: true, new: true },
+    );
+    return this.discordBridgeStatus();
+  }
+
   discordOAuthRedirect(){return new URL("/account?discord_mfa=1",env.webUrl).toString();}
   async discordOAuthCredentials():Promise<{clientId:string;clientSecret:string}|null>{
     const row=await this.settings.findOne({key:"discord-mfa-oauth"}).lean();
