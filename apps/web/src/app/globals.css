@@ -323,3 +323,17 @@ html[data-animations="off"] .nimbus-pill-tab::before { transition:none!important
 .nimbus-rocket-powered { color:var(--nb-text-muted); }.nimbus-rocket-powered strong{color:var(--nb-text)}
 @media(prefers-reduced-motion:reduce){.nimbus-specular::after,.nimbus-assistant-menu,.nimbus-assistant-menu>*{animation:none!important;transition:none!important}}
 html[data-animations="off"] .nimbus-assistant-menu,html[data-animations="off"] .nimbus-assistant-menu>*,html.low-bandwidth .nimbus-assistant-menu,html.low-bandwidth .nimbus-assistant-menu>*{animation:none!important}
+
+
+/* Lightweight sign-in wall: starts from server-rendered HTML, animates only
+   transforms and respects the panel's reduced-motion/low-bandwidth setting. */
+.nimbus-auth-wall{position:absolute;inset:-22% -15%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;transform:rotate(-10deg);opacity:.78;pointer-events:none}
+.nimbus-auth-column{display:flex;flex-direction:column;gap:14px;animation:nimbus-auth-drift 26s linear infinite;will-change:transform}
+.nimbus-auth-column:nth-child(even){animation-direction:reverse;animation-duration:30s}
+.nimbus-auth-column:nth-child(3){animation-delay:-9s}
+.nimbus-auth-wall-tile{position:relative;flex:none;aspect-ratio:1.5;min-height:18vh;overflow:hidden;border-radius:18px;border:1px solid var(--nb-border);background:linear-gradient(145deg,var(--nb-surface-raised),var(--nb-surface));display:grid;place-items:center}
+.nimbus-auth-wall-tile span{color:var(--nb-text-muted);font-size:clamp(11px,1vw,16px);text-align:center;padding:6px}
+.nimbus-auth-wall-tile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;color:transparent}
+@keyframes nimbus-auth-drift{from{transform:translateY(0)}to{transform:translateY(calc(-50% - 7px))}}
+@media(prefers-reduced-motion:reduce){.nimbus-auth-column{animation:none;will-change:auto}}
+html[data-animations="off"] .nimbus-auth-column,html.low-bandwidth .nimbus-auth-column{animation:none;will-change:auto}
