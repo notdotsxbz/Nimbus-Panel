@@ -8,6 +8,7 @@
 
 const API = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "") + "/api/v1";
 const REQUEST_TIMEOUT_MS = 30_000;
+export const DISCORD_SETUP_OFFER_KEY = "nimbus.discord-setup-offer";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -120,13 +121,19 @@ export interface SessionUser {
   mustChangePassword?: boolean;
 }
 
+function rememberAuthenticatedSession(session: AuthSession) {
+  localStorage.setItem("nimbus.token", session.token);
+  localStorage.setItem("nimbus.user", JSON.stringify(session.user));
+  // Only after a complete server-issued session, never during OTP verification.
+  try { sessionStorage.setItem(DISCORD_SETUP_OFFER_KEY, session.user.id); } catch { /* optional UI */ }
+}
+
 export async function login(identifier: string, password: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
   const res = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/login", {
     identifier,
     password,
   });
-  localStorage.setItem("nimbus.token", res.token);
-  localStorage.setItem("nimbus.user", JSON.stringify(res.user));
+  rememberAuthenticatedSession(res);
   return res;
 }
 
@@ -136,8 +143,7 @@ export async function firebaseLogin(email: string, password: string, captchaToke
       "/auth/owner-local-bootstrap-login",
       { email, password, captchaToken, termsVersion },onEmailOtp,
     );
-    localStorage.setItem("nimbus.token", session.token);
-    localStorage.setItem("nimbus.user", JSON.stringify(session.user));
+    rememberAuthenticatedSession(session);
     return session;
   };
 
@@ -177,8 +183,7 @@ export async function firebaseLogin(email: string, password: string, captchaToke
     throw new ApiError(attempt.response.status, reason.replaceAll("_", " ").toLowerCase());
   }
   const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/firebase", { idToken: attempt.result.idToken, captchaToken, termsVersion },onEmailOtp);
-  localStorage.setItem("nimbus.token", session.token);
-  localStorage.setItem("nimbus.user", JSON.stringify(session.user));
+  rememberAuthenticatedSession(session);
   return session;
 }
 
@@ -206,8 +211,7 @@ export async function firebaseRegister(email: string, password: string, username
   }
 
   const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/register", { idToken: result.idToken, username, captchaToken, termsVersion },onEmailOtp);
-  localStorage.setItem("nimbus.token", session.token);
-  localStorage.setItem("nimbus.user", JSON.stringify(session.user));
+  rememberAuthenticatedSession(session);
   return session;
 }
 
@@ -239,14 +243,14 @@ export async function firebaseGoogleRegister(googleIdToken: string, username?: s
     username ? "/auth/register" : "/auth/firebase",
     username ? { idToken, username, captchaToken, termsVersion } : { idToken, captchaToken, termsVersion },onEmailOtp,
   );
-  localStorage.setItem("nimbus.token", session.token);
-  localStorage.setItem("nimbus.user", JSON.stringify(session.user));
+  rememberAuthenticatedSession(session);
   return session;
 }
 
 export function logout() {
   localStorage.removeItem("nimbus.token");
   localStorage.removeItem("nimbus.user");
+  try { sessionStorage.removeItem(DISCORD_SETUP_OFFER_KEY); } catch { /* optional UI */ }
 }
 
 export function currentUser(): SessionUser | null {
