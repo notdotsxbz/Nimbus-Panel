@@ -372,3 +372,35 @@ test("Docker catalog installer requires synchronized manifest and matching Linux
  await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{digest,linuxArchitectures:["arm64"]}},"node","nginx:1.2.3"),/compatible Linux/);
  await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{}},"node","nginx:1.2.3"),/manifest digest/);
 });
+
+test("Discord enrollment offer is opt-in, once per sign-in, and does not replace mandatory MFA or registration OTP",async()=>{
+  const {readFileSync}=await import("node:fs");
+  const ts=require("typescript");
+  const web=path=>readFileSync(new URL("../apps/web/src/"+path,import.meta.url),"utf8");
+  // Exercise the pure enrollment decision without a browser or live credentials.
+  const compiled=ts.transpileModule(web("lib/discord-setup-offer.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  const moduleExports={};
+  new Function("exports",compiled)(moduleExports);
+  const eligible={configured:true,enabled:false,oauthConfigured:true};
+  assert.equal(moduleExports.shouldOfferDiscordSetup(eligible),true);
+  assert.equal(moduleExports.shouldOfferDiscordSetup({...eligible,oauthConfigured:false}),true);
+  assert.equal(moduleExports.shouldOfferDiscordSetup({...eligible,enabled:true}),false);
+  assert.equal(moduleExports.shouldOfferDiscordSetup({...eligible,configured:false}),false);
+  assert.equal(moduleExports.shouldOfferDiscordSetup(eligible,true),false);
+  const api=web("lib/api.ts");
+  assert.equal((api.match(/rememberAuthenticatedSession\((?:session|res)\);/g)??[]).length,5);
+  assert.match(api,/sessionStorage\.setItem\(DISCORD_SETUP_OFFER_KEY, session\.user\.id\)/);
+  assert.match(api,/sessionStorage\.removeItem\(DISCORD_SETUP_OFFER_KEY\)/);
+  const prompt=web("components/discord-setup-prompt.tsx");
+  assert.match(prompt,/sessionStorage\.getItem\(DISCORD_SETUP_OFFER_KEY\) !== id/);
+  assert.match(prompt,/sessionStorage\.removeItem\(DISCORD_SETUP_OFFER_KEY\)/);
+  assert.match(prompt,/api\.get<DiscordSetupStatus>\("\/auth\/discord-mfa"\)/);
+  assert.match(prompt,/router\.push\("\/account#discord-2fa"\)/);
+  assert.match(prompt,/Not interested/);
+  assert.match(web("components/shell.tsx"),/<DiscordSetupPrompt key=\{user\.id\} user=\{user\}/);
+  assert.match(web("components/discord-mfa-settings.tsx"),/id="discord-2fa"/);
+  const dialog=web("components/email-otp-verification.tsx");
+  assert.match(dialog,/Check your Discord DMs/);
+  assert.match(dialog,/This code is not sent by email/);
+  assert.match(dialog,/Your 6-digit registration code was sent to your email/);
+});
