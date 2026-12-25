@@ -1,7 +1,8 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Injectable, Module, NotFoundException, Param, Post, Query, ServiceUnavailableException, UnauthorizedException, HttpException, HttpStatus } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Injectable, Module, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, UnauthorizedException, HttpException, HttpStatus } from "@nestjs/common";
 import { InjectModel, MongooseModule, Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { Throttle } from "@nestjs/throttler";
 import { Model, Types } from "mongoose";
+import type { Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { Public } from "../../common/public.decorator";
@@ -194,6 +195,21 @@ export class DiscordBridge {
     if(action==="delete")await this.audit.log({actorId:actor.id,action:"discord.bridge.files.delete",targetId:serviceId,detail:path,sensitive:true});
     if(action==="read")return {data:{path,content:this.outputText(result?.content??result,12000)}};
     return {data:result};
+  }
+  async uploadStream(discordId:string,id:string,filename:unknown,destination:unknown,request:Request){
+    const {actor}=await this.actor(discordId,true);
+    const serviceId=await this.owned(id,actor,"files");
+    const service=await this.services.get(serviceId,actor,"files");
+    if(typeof filename!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(filename)||filename==="."||filename===".."||/[. ]$/.test(filename))throw new BadRequestException("Invalid upload filename");
+    const directory=this.safeFilePath(destination??".");
+    const contentType=request.headers["content-type"];
+    const size=Number(request.headers["content-length"]);
+    if(contentType!=="application/octet-stream"||!Number.isSafeInteger(size)||size<1||size>8*1024*1024)throw new BadRequestException("Upload must be binary and no larger than 8 MiB");
+    const target=(directory==="/"?"":directory)+"/"+filename;
+    const node=await this.serviceNode(service);
+    const result=await this.nodes.uploadServiceFile(node,serviceId,target,request,size);
+    await this.audit.log({actorId:actor.id,action:"discord.bridge.files.upload",targetId:serviceId,detail:target,sensitive:true});
+    return {data:{server:service.name,path:target,result}};
   }
   async upload(discordId:string,id:string,body:{filename?:unknown;destination?:unknown;contentBase64?:unknown}){
     const {actor}=await this.actor(discordId,true);
@@ -408,7 +424,7 @@ class BridgeController {
   @Get("servers/:id/files/list") async listFiles(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Query("path") path?:string){return this.bridge.files(await this.id(a,d),id,{action:"list",path});}
   @Get("servers/:id/files/read") async readFile(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Query("path") path?:string){return this.bridge.files(await this.id(a,d),id,{action:"read",path});}
   @Post("servers/:id/files/delete") async deleteFile(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{path?:unknown;confirm?:unknown}){return this.bridge.files(await this.id(a,d),id,{...b,action:"delete"});}
-  @Post("servers/:id/files/upload") async upload(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{filename?:unknown;destination?:unknown;contentBase64?:unknown}){return this.bridge.upload(await this.id(a,d),id,b);}
+  @Post("servers/:id/files/upload") async upload(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Headers("x-upload-filename") filename:string,@Headers("x-upload-destination") destination:string,@Req() req:Request){return this.bridge.uploadStream(await this.id(a,d),id,filename,destination,req);}
   @Get("servers/:id/backups/list") async listBackups(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.backupsAction(await this.id(a,d),id,{action:"list"});}
   @Post("servers/:id/backups/create") async createBackup(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string){return this.bridge.backupsAction(await this.id(a,d),id,{action:"create"});}
   @Post("servers/:id/backups/restore") async restoreBackup(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{backupId?:unknown;confirm?:unknown}){return this.bridge.backupsAction(await this.id(a,d),id,{...b,action:"restore"});}
