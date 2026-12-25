@@ -310,6 +310,26 @@ test("Discord bridge verifies service secret, requires fresh 2FA, binds one-time
  }finally{if(prev===undefined)delete process.env.PANEL_BRIDGE_TOKEN;else process.env.PANEL_BRIDGE_TOKEN=prev;}
 });
 
+test("API request correlation rejects unsafe IDs and emits secret-free JSON metadata",async()=>{
+ const {requestCorrelation}=require("../apps/api/dist/common/request-correlation.js");
+ const {EventEmitter}=await import("node:events");
+ const req={headers:{"x-request-id":"bad\\nrequest"},method:"GET",route:{path:"/auth/me"}};
+ const res=new EventEmitter();res.statusCode=200;const headers={};res.setHeader=(key,value)=>{headers[key]=value;};
+ let nextCalled=false,logged;
+ const original=console.log;console.log=value=>{logged=value;};
+ try{
+  requestCorrelation()(req,res,()=>{nextCalled=true;});
+  assert.equal(nextCalled,true);
+  assert.match(headers["X-Request-ID"],/^[0-9a-f-]{36}$/);
+  res.emit("finish");
+  const record=JSON.parse(logged);
+  assert.equal(record.event,"http.request");
+  assert.equal(record.requestId,headers["X-Request-ID"]);
+  assert.equal(record.route,"/auth/me");
+  assert.equal(record.statusCode,200);
+  assert.equal(Object.hasOwn(record,"query"),false);
+ }finally{console.log=original;}
+});
 test("Discord bridge resolves unique human-readable server names only within the linked customer's services",async()=>{
  const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
  const id=new Types.ObjectId(),actor={id:String(new Types.ObjectId()),role:"customer"};
