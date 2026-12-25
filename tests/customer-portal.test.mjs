@@ -350,3 +350,25 @@ test("hosting catalog presets are unique, OS metadata cannot masquerade as Docke
   assert.equal(os.length,2);assert.equal(os[0].deprecated,true);assert.equal(os[1].deprecated,false);
   assert.deepEqual(parseUbuntuLts("unknown response"),[]);
 });
+
+test("OS release page adapters reject arbitrary OS paths and separate deprecated releases",()=>{
+ const {parseOsReleasePage}=require("../apps/api/dist/modules/software/hosting-presets.js");
+ const alpine='<table><tr><td>v3.20</td><td>2024-05-22</td><td>3.20-stable</td><td><a href="/x">3.20.1</a> 3.20.0</td><td>2026-04-01</td><td>on request</td></tr></table>';
+ assert.equal(parseOsReleasePage("alpine",alpine,Date.parse("2026-12-25")).length,2);
+ assert.equal(parseOsReleasePage("alpine",alpine,Date.parse("2026-12-25"))[0].deprecated,true);
+ const rocky='<a href="9.1/">9.1/</a><a href="9/">9/</a><a href="10.0-beta/">10.0-beta/</a>';
+ assert.deepEqual(parseOsReleasePage("rocky",rocky).map(v=>v.version),["9.1"]);
+ assert.throws(()=>parseOsReleasePage("http://internal.example",rocky),/Invalid/);
+});
+
+test("Docker catalog installer requires synchronized manifest and matching Linux architecture",async()=>{
+ const {SoftwareService}=require("../apps/api/dist/modules/software/software.service.js");
+ const software={sourceType:"dockerhub-tags",sourceConfig:{repository:"library/nginx"}};
+ const service=new SoftwareService(null,null,null,null,null,null,{get:async()=>({architecture:"x86_64"})},null,null);
+ const digest="sha256:"+"a".repeat(64);
+ const version={version:"1.2.3",metadata:{digest,linuxArchitectures:["amd64"]}};
+ assert.equal(await service.verifiedDockerTag(software,version,"node","nginx:1.2.3"),"nginx@"+digest);
+ await assert.rejects(service.verifiedDockerTag(software,version,"node","other:1.2.3"),/upstream repository/);
+ await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{digest,linuxArchitectures:["arm64"]}},"node","nginx:1.2.3"),/compatible Linux/);
+ await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{}},"node","nginx:1.2.3"),/manifest digest/);
+});
