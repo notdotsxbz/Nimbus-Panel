@@ -35,9 +35,10 @@ export class DiscordBridge {
   constructor(@InjectModel(DiscordPanelLink.name) private readonly links:Model<DiscordPanelLink>,@InjectModel(User.name) private readonly users:Model<User>,private readonly services:ServicesService,private readonly audit:AuditService,private readonly maintenance:MaintenanceService,private readonly tickets:TicketsService,private readonly integrations:IntegrationsService){}
   private limitWindow=0;private readonly counts=new Map<string,number>();
   private limit(key:string,max:number){const now=Date.now();if(now-this.limitWindow>=60000){this.limitWindow=now;this.counts.clear();}const n=this.counts.get(key)??0;if(n>=max||(!this.counts.has(key)&&this.counts.size>=10000))throw new HttpException("Discord bridge rate limit",HttpStatus.TOO_MANY_REQUESTS);this.counts.set(key,n+1);}
-  async configured(){return Boolean(await this.integrations.discordBridgeToken());}
+  private async bridgeToken(){return this.integrations?.discordBridgeToken ? this.integrations.discordBridgeToken() : (process.env.PANEL_BRIDGE_TOKEN??"");}
+  async configured(){return Boolean(await this.bridgeToken());}
   async authenticate(auth:unknown,discordId:unknown){
-    const token=await this.integrations.discordBridgeToken();
+    const token=await this.bridgeToken();
     if(!token)throw new ServiceUnavailableException("Discord bridge not configured");
     if(typeof auth!=="string"||auth.length>1024||!timingSafeEqual(Buffer.from(digest(auth)),Buffer.from(digest("Bearer "+token))))throw new UnauthorizedException("Invalid bridge credential");
     if(typeof discordId!=="string"||!/^\d{17,20}$/.test(discordId))throw new BadRequestException("Invalid Discord identity");
