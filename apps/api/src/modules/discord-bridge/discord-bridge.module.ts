@@ -144,6 +144,219 @@ export class DiscordBridge {
     await this.audit.log({actorId:actor.id,action:"discord.bridge.power."+action,targetId:serviceId,targetType:"service",sensitive:true});
     return {data:{id,status:result.status}};
   }
+  private outputText(value:unknown,max=7000):string{
+    const raw=typeof value==="string"?value:Array.isArray(value)?value.join("\n"):JSON.stringify(value??"");
+    return raw.replace(/\x1b\[[0-9;]*m/g,"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,max);
+  }
+  private safeFilePath(value:unknown):string{
+    if(typeof value!=="string"||value.length>1024||value.includes("\\")||/[\x00-\x1f\x7f]/.test(value))throw new BadRequestException("Invalid file path");
+    const raw=value.trim().replace(/^\/+|\/+$/g,"");
+    const parts=raw?raw.split("/").filter(Boolean):[];
+    if(parts.some(part=>part===".."||part==="."))throw new BadRequestException("Parent-directory traversal is not allowed");
+    return "/"+parts.join("/");
+  }
+  private async serviceNode(service:{nodeId:unknown}){
+    return this.nodes.get(String((service.nodeId as {_id?:unknown})?._id??service.nodeId));
+  }
+  async command(discordId:string,id:string,body:{command?:unknown}){
+    const {actor}=await this.actor(discordId,true);
+    const serviceId=await this.owned(id,actor,"console");
+    const service=await this.services.get(serviceId,actor,"console");
+    const command=body?.command;
+    if(typeof command!=="string"||!command.trim()||command.length>500||/[\r\n\x00]/.test(command))throw new BadRequestException("Console command must be 1–500 characters with no line breaks");
+    const node=await this.serviceNode(service);
+    const result=await this.nodes.agentCall(node,"/exec/"+serviceId,{command:command.trim(),minecraft:service.type==="minecraft"});
+    if(result?.error)throw new BadRequestException(this.outputText(result.lines||"Console command failed",1000));
+    await this.audit.log({actorId:actor.id,action:"discord.bridge.console.exec",targetId:serviceId,detail:command.trim().slice(0,120),sensitive:true});
+    return {data:{server:service.name,output:this.outputText(result?.lines??result,7000)}};
+  }
+  async console(discordId:string,id:string,tail=200){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"logs");
+    const service=await this.services.get(serviceId,actor,"logs");
+    const count=Number.isInteger(tail)?Math.max(1,Math.min(1000,tail)):200;
+    const node=await this.serviceNode(service);
+    const result=await this.nodes.agentCall(node,"/logs/"+serviceId+"?tail="+count,undefined,"GET");
+    return {data:{server:service.name,output:this.outputText(result?.lines??result,7000)}};
+  }
+  async files(discordId:string,id:string,body:{action?:unknown;path?:unknown;confirm?:unknown}){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"files");
+    const service=await this.services.get(serviceId,actor,"files");
+    const action=body?.action;
+    if(action!=="list"&&action!=="read"&&action!=="delete")throw new NotFoundException("Unsupported file action");
+    const path=this.safeFilePath(body?.path??".");
+    if(action==="delete"&&body?.confirm!==true)throw new BadRequestException("Confirm file deletion first");
+    const node=await this.serviceNode(service);
+    const route=action==="list"?"list":action==="read"?"read":"delete";
+    const result=await this.nodes.agentCall(node,"/files/"+serviceId+"/"+route+"?path="+encodeURIComponent(path),action==="delete"?{}:undefined,action==="delete"?"POST":"GET");
+    if(action==="delete")await this.audit.log({actorId:actor.id,action:"discord.bridge.files.delete",targetId:serviceId,detail:path,sensitive:true});
+    if(action==="read")return {data:{path,content:this.outputText(result?.content??result,12000)}};
+    return {data:result};
+  }
+  async upload(discordId:string,id:string,body:{filename?:unknown;destination?:unknown;contentBase64?:unknown}){
+    const {actor}=await this.actor(discordId,true);
+    const serviceId=await this.owned(id,actor,"files");
+    const service=await this.services.get(serviceId,actor,"files");
+    const filename=body?.filename;
+    const encoded=body?.contentBase64;
+    if(typeof filename!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(filename)||filename==="."||filename===".."||/[. ]$/.test(filename))throw new BadRequestException("Invalid upload filename");
+    if(typeof encoded!=="string"||encoded.length>Math.ceil(8*1024*1024*4/3)+8||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))throw new BadRequestException("Invalid or oversized upload data (maximum 8 MiB)");
+    const data=Buffer.from(encoded,"base64");
+    if(!data.length||data.length>8*1024*1024||data.toString("base64")!==encoded)throw new BadRequestException("Invalid or oversized upload data (maximum 8 MiB)");
+    const directory=this.safeFilePath(body?.destination??".");
+    const target=(directory==="/"?"":directory)+"/"+filename;
+    const node=await this.serviceNode(service);
+    const result=await this.nodes.uploadServiceFile(node,serviceId,target,data,data.length);
+    await this.audit.log({actorId:actor.id,action:"discord.bridge.files.upload",targetId:serviceId,detail:target,sensitive:true});
+    return {data:{server:service.name,path:target,result}};
+  }
+  async backupsAction(discordId:string,id:string,body:{action?:unknown;backupId?:unknown;confirm?:unknown}){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"backups");
+    const action=body?.action;
+    if(action==="list"){
+      const rows=await this.backups.list(actor,serviceId);
+      return {data:{backups:rows.map((row:any)=>({id:String(row._id),status:row.status,destination:row.destination,sizeBytes:row.sizeBytes??null,createdAt:row.createdAt??null,completedAt:row.completedAt??null}))}};
+    }
+    if(action==="create"){
+      const fresh=await this.actor(discordId,true);
+      const row=await this.backups.create(serviceId,fresh.actor,"manual","local");
+      await this.audit.log({actorId:actor.id,action:"discord.bridge.backup.create",targetId:serviceId,sensitive:true});
+      return {data:{id:String(row._id),status:row.status,destination:row.destination,sizeBytes:row.sizeBytes??null}};
+    }
+    if(action==="restore"){
+      if(body?.confirm!==true||typeof body.backupId!=="string"||!/^[a-f0-9]{24}$/i.test(body.backupId))throw new BadRequestException("Restore requires a valid backup ID and confirm:true");
+      await this.actor(discordId,true);
+      const rows=await this.backups.list(actor,serviceId);
+      const backup=rows.find((row:any)=>String(row._id)===body.backupId);
+      if(!backup)throw new NotFoundException("Backup not found for this server");
+      const result=await this.backups.restore(body.backupId,actor);
+      await this.audit.log({actorId:actor.id,action:"discord.bridge.backup.restore",targetId:body.backupId,sensitive:true});
+      return {data:result};
+    }
+    throw new NotFoundException("Unsupported backup action");
+  }
+  async players(discordId:string,id:string){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"players");
+    const service=await this.services.get(serviceId,actor,"players");
+    if(service.type!=="minecraft")throw new BadRequestException("Player status is available only for Minecraft servers");
+    const node=await this.serviceNode(service);
+    const result=await this.nodes.agentCall(node,"/exec/"+serviceId,{command:"list",minecraft:true});
+    if(result?.error||!Array.isArray(result?.lines))throw new BadRequestException("Minecraft player list is unavailable for this server");
+    let parsed;
+    try{parsed=parsePlayerList(result.lines.join("\n"));}catch{throw new BadRequestException("This Minecraft software does not provide a supported player list");}
+    return {data:{server:service.name,...parsed}};
+  }
+  async subdomains(discordId:string,id:string,body:{action?:unknown;hostname?:unknown}){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"overview");
+    const service=await this.services.get(serviceId,actor,"overview");
+    const action=body?.action??"list";
+    const domains=await this.domains.listFor(actor);
+    const assigned=domains.filter((domain:any)=>String(domain.serviceId??"")===serviceId);
+    if(action==="list")return {data:{domains:assigned.map((domain:any)=>({id:String(domain._id),hostname:domain.hostname,verification:domain.verification,ssl:domain.ssl?.status??"unknown"}))}};
+    if(action==="create"){
+      const row=await this.domains.createSubdomain(actor.username,service.type,serviceId,actor.id);
+      return {data:{hostname:row.hostname,verification:row.verification,ssl:row.ssl?.status??"pending"}};
+    }
+    if(action==="delete"){
+      if(typeof body?.hostname!=="string"||!body.hostname.trim())throw new BadRequestException("Enter the exact hostname to remove");
+      const row=assigned.find((domain:any)=>domain.hostname.toLowerCase()===body.hostname!.trim().toLowerCase());
+      if(!row)throw new NotFoundException("That domain is not assigned to this server");
+      return {data:await this.domains.remove(String(row._id),actor)};
+    }
+    throw new NotFoundException("Unsupported subdomain action");
+  }
+  async startup(discordId:string,id:string){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"overview");
+    const service=await this.services.get(serviceId,actor,"overview");
+    const envVars=service.envVars instanceof Map?Array.from(service.envVars.keys()):Object.keys((service.envVars??{}) as Record<string,unknown>);
+    return {data:{server:service.name,command:service.startupCommand??[],environmentVariableNames:envVars}};
+  }
+  async versions(discordId:string,id:string,body:{action?:unknown;version?:unknown;confirm?:unknown}){
+    const {actor}=await this.actor(discordId);
+    const serviceId=await this.owned(id,actor,"software");
+    const current=await this.software.customerOptions(serviceId,actor);
+    if(body?.action==="list"){
+      return {data:{server:(await this.services.get(serviceId,actor,"software")).name,currentSoftware:current.currentSoftware,currentVersion:current.currentVersion,options:current.options.map((item:any)=>({name:item.software.name,identifier:item.software.identifier,versions:item.versions.map((version:any)=>version.version)}))}};
+    }
+    if(body?.action!=="set"||typeof body.version!=="string"||!body.version||body.version.length>100||body.confirm!==true)throw new BadRequestException("Changing version requires an exact version and confirm:true");
+    if(current.serviceType!=="minecraft")throw new BadRequestException("Discord version changes currently support Minecraft services only");
+    const option=current.options.find((item:any)=>item.software.identifier===current.currentSoftware);
+    if(!option?.software?.id)throw new BadRequestException("Current software does not have a verified customer version adapter");
+    const version=await this.software.resolveMinecraftVersion(String(option.software.id),body.version,actor,serviceId);
+    const result=await this.software.changeServiceSoftware(serviceId,String(option.software.id),String(version._id),actor);
+    return {data:{status:result.status,requestedVersion:body.version,operationId:String(result._id??"")}};
+  }
+  async plugins(discordId:string,id:string,body:{action?:unknown;plugin?:unknown;versionId?:unknown;confirm?:unknown;query?:unknown}){
+    const {actor}=await this.actor(discordId,body?.action==="install");
+    const serviceId=await this.owned(id,actor,"plugins");
+    const service=await this.services.get(serviceId,actor,"plugins");
+    const loader=pluginLoader(service.software??"");
+    if(service.type!=="minecraft"||!loader||!service.softwareVersion)throw new BadRequestException("Select a supported Minecraft plugin/mod software version in the panel first");
+    const directory=pluginInstallDirectory(loader);
+    const node=await this.serviceNode(service);
+    const action=body?.action;
+    if(action==="list"){
+      const result=await this.nodes.agentCall(node,"/files/"+serviceId+"/list?path="+encodeURIComponent(directory),undefined,"GET");
+      return {data:{server:service.name,files:this.outputText(result,6000)}};
+    }
+    if(action==="search"){
+      const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
+      if(!query)throw new BadRequestException("Enter a plugin or mod search term");
+      const url=new URL("https://api.modrinth.com/v2/search");
+      url.searchParams.set("query",query);
+      url.searchParams.set("limit","10");
+      url.searchParams.set("facets",JSON.stringify([[directory==="/mods/"?"project_type:mod":"project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+service.softwareVersion],["server_side:required","server_side:optional"]]));
+      const token=await this.integrations.modrinthToken();
+      const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
+      const data=await response.json() as {hits?:any[];total_hits?:number};
+      return {data:{total:data.total_hits??0,hits:(data.hits??[]).slice(0,10).map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
+    }
+    if(action==="install"){
+      const projectId=body.plugin;
+      if(typeof projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(projectId))throw new BadRequestException("Enter the Modrinth project ID");
+      const url=new URL("https://api.modrinth.com/v2/project/"+projectId+"/version");
+      url.searchParams.set("loaders",JSON.stringify([loader]));
+      url.searchParams.set("game_versions",JSON.stringify([service.softwareVersion]));
+      const token=await this.integrations.modrinthToken();
+      const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw new ServiceUnavailableException("Modrinth version lookup is unavailable");
+      const rows=await response.json();
+      const compatible=compatiblePluginVersions(rows,projectId,service.softwareVersion,loader);
+      const version=typeof body.versionId==="string"?compatible.find((item:any)=>item.id===body.versionId):compatible[0];
+      if(!version)throw new BadRequestException("No verified compatible release was found");
+      const file=validatedPluginFile(version,projectId,service.softwareVersion,loader);
+      const download=await fetch(file.url,{headers:{"User-Agent":"Nimbus-Panel/1.0"},redirect:"error",signal:AbortSignal.timeout(120000)});
+      if(!download.ok)throw new BadRequestException("Plugin download failed");
+      const data=Buffer.from(await download.arrayBuffer());
+      if(data.length!==file.size||createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase())throw new BadRequestException("Plugin checksum verification failed");
+      await this.nodes.uploadServiceFile(node,serviceId,directory+file.filename,data,data.length);
+      await this.audit.log({actorId:actor.id,action:"discord.bridge.plugins.install",targetId:serviceId,detail:file.filename,sensitive:true});
+      return {data:{filename:file.filename,version:version.version_number,software:service.software,gameVersion:service.softwareVersion,restartRequired:true}};
+    }
+    if(action==="remove"){
+      const filename=body.plugin;
+      if(body.confirm!==true||typeof filename!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.+()-]{0,199}\.jar$/i.test(filename))throw new BadRequestException("Removing a plugin requires an exact JAR filename and confirm:true");
+      const result=await this.nodes.agentCall(node,"/files/"+serviceId+"/delete?path="+encodeURIComponent(directory+filename),{});
+      await this.audit.log({actorId:actor.id,action:"discord.bridge.plugins.remove",targetId:serviceId,detail:filename,sensitive:true});
+      return {data:{removed:filename,result}};
+    }
+    throw new NotFoundException("Unsupported plugin action");
+  }
+  async profile(discordId:string){
+    const {actor}=await this.actor(discordId);
+    const services=await this.services.listFor(actor,{},"overview");
+    return {data:{username:actor.username,email:actor.email,linked:true,serviceCount:services.length}};
+  }
+  async security(discordId:string){
+    const {actor,verifiedAt,user}=await this.actor(discordId);
+    return {data:{twoFactorEnabled:Boolean(user.discordMfaId),discordAccountLinked:true,linkVerifiedAt:verifiedAt.toISOString(),recentlyVerified:Date.now()-verifiedAt.getTime()<=RECENT}};
+  }
   async support(discordId:string,body:{subject?:unknown;body?:unknown;message?:unknown;priority?:unknown}){
     const {actor}=await this.actor(discordId,true);
     const ticket=await this.tickets.create(actor.id,actor.role,{subject:body?.subject,body:body?.body??body?.message,priority:body?.priority,aiConsent:false});
