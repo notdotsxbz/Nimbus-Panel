@@ -1,0 +1,756 @@
+/*
+ * OTP Domino: the visual layer. Plain CSS, no framework.
+ * A ceramic card, six tiles of tinted glass and a little steel. Three colours carry meaning: the tint while a code
+ * is entered and checked, green for a row that goes all the way over, red for one that is stopped.
+ * No CSS transitions or keyframes: every movement is a GSAP tween answering a real event. The picture's geometry is
+ * written by rig.ts; this file only says what things are made of. Each tile sets --set, --ok, --err and --lit
+ * (0 to 1) on itself, and the materials below mix their colours from those.
+ */
+.dmn {
+  --dmn-tint: #4c7dff;
+  --dmn-ok: #12b76a;
+  --dmn-err: #e5374a;
+  --dmn-font: BlinkMacSystemFont, system-ui, 'Inter', 'Segoe UI', Roboto, sans-serif;
+
+  position: relative;
+  width: 380px;
+  height: 492px;
+  overflow: hidden;
+  border-radius: 38px;
+  background: var(--dmn-page);
+  box-shadow:
+    inset 0 1px 0 var(--dmn-page-top),
+    0 0 0 1px var(--dmn-page-ring),
+    var(--dmn-page-shadow);
+  font-family: var(--dmn-font);
+  color: var(--dmn-text);
+  text-align: center;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.dmn[data-theme='light'] {
+  --dmn-ok: #10b468;
+  --dmn-ok-deep: #0a9a57;
+  --dmn-ok-light: #5fe0a2;
+  --dmn-err: #e5374a;
+  --dmn-err-deep: #c9263a;
+  --dmn-err-light: #ff8f9b;
+  --dmn-page: radial-gradient(130% 80% at 50% 0%, #ffffff 0%, #f8f9fb 48%, #eff1f4 100%);
+  --dmn-page-top: #ffffff;
+  --dmn-page-ring: rgba(15, 23, 42, 0.07);
+  --dmn-page-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 14px 28px -14px rgba(15, 23, 42, 0.14), 0 44px 84px -34px rgba(15, 23, 42, 0.28);
+  --dmn-text: #0d1220;
+  --dmn-text-2: rgba(13, 18, 32, 0.58);
+  --dmn-text-3: rgba(13, 18, 32, 0.4);
+  --dmn-err-text: #d92d3f;
+  /* the channel */
+  --dmn-well-wall: #d5d9e1;
+  --dmn-well-floor: #e9ecf1;
+  --dmn-well-lip: #ffffff;
+  --dmn-mark: rgba(15, 23, 42, 0.13);
+  --dmn-pulse: #ffffff;
+  /* glass */
+  --dmn-ink: #0e1524;
+  --dmn-ink-shade: #0b1410;
+  --dmn-body: #dde4f3;
+  --dmn-body-alpha: 0.62;
+  --dmn-glass-top: #ffffff;
+  --dmn-glass-alpha: 0.82;
+  --dmn-wall-top: #ffffff;
+  --dmn-wall-side: #c3cde4;
+  --dmn-wall-under: #aab6d2;
+  --dmn-rim: rgba(255, 255, 255, 0.98);
+  --dmn-edge: rgba(52, 72, 120, 0.34);
+  --dmn-sheen: 0.85;
+  --dmn-shade: rgba(24, 36, 68, 0.2);
+  --dmn-glow: 0.2;
+  /* steel */
+  --dmn-steel-dark: #8f96a5;
+  --dmn-steel-mid: #dfe3ea;
+  --dmn-steel-hi: #ffffff;
+  --dmn-pool: rgba(16, 180, 104, 0.2);
+}
+
+.dmn[data-theme='dark'] {
+  --dmn-ok: #2be38b;
+  --dmn-ok-deep: #12b76a;
+  --dmn-ok-light: #8dffc4;
+  --dmn-err: #ff4d5e;
+  --dmn-err-deep: #d8283b;
+  --dmn-err-light: #ff9aa4;
+  --dmn-page: radial-gradient(130% 80% at 50% 0%, #2a2c33 0%, #1e2026 48%, #15161a 100%);
+  --dmn-page-top: rgba(255, 255, 255, 0.09);
+  --dmn-page-ring: rgba(255, 255, 255, 0.07);
+  --dmn-page-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 44px 84px -30px rgba(0, 0, 0, 0.75);
+  --dmn-text: #f3f5f9;
+  --dmn-text-2: rgba(232, 236, 244, 0.62);
+  --dmn-text-3: rgba(232, 236, 244, 0.42);
+  --dmn-err-text: #ff6b78;
+  --dmn-well-wall: #0d0e11;
+  --dmn-well-floor: #17181d;
+  --dmn-well-lip: rgba(255, 255, 255, 0.13);
+  --dmn-mark: rgba(255, 255, 255, 0.14);
+  --dmn-pulse: #ffffff;
+  --dmn-ink: #ffffff;
+  --dmn-ink-shade: #05090a;
+  --dmn-body: #46506a;
+  --dmn-body-alpha: 0.6;
+  --dmn-glass-top: #aab8d8;
+  --dmn-glass-alpha: 0.42;
+  --dmn-wall-top: #c9d4ee;
+  --dmn-wall-side: #4a5674;
+  --dmn-wall-under: #2c3448;
+  --dmn-rim: rgba(255, 255, 255, 0.62);
+  --dmn-edge: rgba(0, 0, 0, 0.5);
+  --dmn-sheen: 0.4;
+  --dmn-shade: rgba(0, 0, 0, 0.5);
+  --dmn-glow: 0.34;
+  --dmn-steel-dark: #20232a;
+  --dmn-steel-mid: #a9b0bd;
+  --dmn-steel-hi: #ffffff;
+  --dmn-pool: rgba(43, 227, 139, 0.16);
+}
+
+.dmn *,
+.dmn *::before,
+.dmn *::after {
+  box-sizing: border-box;
+}
+
+/* --- header --------------------------------------------------------------------------- */
+.dmn__head {
+  position: relative;
+  z-index: 2;
+}
+
+.dmn__brand {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  height: 18px;
+}
+
+.dmn__title {
+  position: absolute;
+  top: 66px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 30px;
+  letter-spacing: -0.5px;
+}
+
+.dmn__sub {
+  position: absolute;
+  top: 100px;
+  left: 0;
+  right: 0;
+  height: 20px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dmn-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dmn__dest {
+  color: var(--dmn-text);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.dmn__err {
+  color: var(--dmn-err-text);
+}
+.dmn__struck {
+  color: var(--dmn-text);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-decoration: line-through;
+  text-decoration-color: var(--dmn-err-text);
+  text-decoration-thickness: 1.5px;
+}
+.dmn__inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--dmn-tint);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dmn-swap {
+  display: inline-grid;
+}
+.dmn-swap__item {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+/* --- the picture ---------------------------------------------------------------------- */
+.dmn__stage {
+  position: absolute;
+  z-index: 1;
+  top: 132px;
+  left: 0;
+  width: 380px;
+  height: 300px;
+}
+
+.dmn-scene {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* the light the finished button throws on the card */
+.dmn__pool-at {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.dmn__pool {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 420px;
+  height: 190px;
+  margin: -95px 0 0 -210px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--dmn-pool), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* the channel cut into the card */
+.dmn-well-lip {
+  fill: none;
+  stroke: var(--dmn-well-lip);
+  stroke-width: 1.6;
+  transform: translate(0, 1.1px);
+}
+.dmn-well-rim {
+  fill: var(--dmn-well-wall);
+}
+.dmn-well-floor {
+  fill: var(--dmn-well-floor);
+}
+.dmn-mark {
+  fill: color-mix(in srgb, var(--dmn-tint) calc(var(--set, 0) * 14%), transparent);
+  stroke: color-mix(in srgb, var(--dmn-tint) calc(var(--set, 0) * 100%), var(--dmn-mark));
+  stroke-width: 0.9;
+}
+.dmn-track {
+  fill: none;
+  stroke: var(--dmn-mark);
+  stroke-linecap: round;
+}
+.dmn-track-lit {
+  fill: none;
+  stroke: var(--dmn-tint);
+  stroke-linecap: round;
+}
+.dmn-track-ok {
+  fill: none;
+  stroke: var(--dmn-ok);
+  stroke-linecap: round;
+}
+.dmn-track-err {
+  fill: none;
+  stroke: var(--dmn-err);
+  stroke-linecap: round;
+}
+.dmn-track-pulse {
+  fill: none;
+  stroke: var(--dmn-pulse);
+  stroke-linecap: round;
+}
+.dmn-ripple {
+  fill: none;
+  stroke: var(--dmn-tint);
+}
+.dmn-shock {
+  fill: none;
+  stroke: var(--dmn-tint);
+}
+.dmn-shock[data-tone='ok'] {
+  stroke: var(--dmn-ok);
+}
+.dmn-shock[data-tone='err'] {
+  stroke: var(--dmn-err);
+}
+
+/* what the glass throws on the card */
+.dmn-shade {
+  fill: var(--dmn-shade);
+}
+.dmn-glow {
+  fill: color-mix(in srgb, var(--dmn-err) calc(var(--err, 0) * 100%), color-mix(in srgb, var(--dmn-ok) calc(var(--ok, 0) * 100%), var(--dmn-tint)));
+  fill-opacity: calc(var(--dmn-glow) + var(--set, 0) * 0.12 + max(var(--ok, 0), var(--err, 0)) * 0.22 + var(--lit, 0) * 0.16);
+}
+.dmn-bar-glow {
+  fill: var(--dmn-ok);
+  fill-opacity: 0.5;
+}
+
+/* a tile of tinted glass */
+.dmn-tile {
+  --set: 0;
+  --ok: 0;
+  --err: 0;
+  --lit: 0;
+}
+.dmn-body {
+  fill: color-mix(in srgb, var(--dmn-tint) calc(16% + var(--set) * 16%), var(--dmn-body));
+  fill-opacity: var(--dmn-body-alpha);
+}
+.dmn-body-ok {
+  fill: var(--dmn-ok-deep);
+  opacity: calc(var(--ok) * 0.9);
+}
+.dmn-body-err {
+  fill: var(--dmn-err-deep);
+  opacity: calc(var(--err) * 0.72);
+}
+.dmn-far {
+  fill: none;
+  stroke: var(--dmn-rim);
+  stroke-width: 0.6;
+  opacity: 0.45;
+}
+.dmn-wall-top {
+  fill: color-mix(in srgb, var(--dmn-err-light) calc(var(--err) * 100%), color-mix(in srgb, var(--dmn-ok-light) calc(var(--ok) * 100%), var(--dmn-wall-top)));
+  fill-opacity: 0.94;
+}
+.dmn-wall-side {
+  fill: color-mix(
+    in srgb,
+    var(--dmn-err-deep) calc(var(--err) * 100%),
+    color-mix(in srgb, var(--dmn-ok-deep) calc(var(--ok) * 100%), color-mix(in srgb, var(--dmn-tint) calc(12% + var(--set) * 22%), var(--dmn-wall-side)))
+  );
+  fill-opacity: 0.9;
+}
+.dmn-wall-under {
+  fill: color-mix(in srgb, var(--dmn-err-deep) calc(var(--err) * 100%), color-mix(in srgb, var(--dmn-ok-deep) calc(var(--ok) * 100%), var(--dmn-wall-under)));
+  fill-opacity: 0.9;
+}
+.dmn-glass-a {
+  stop-color: var(--dmn-glass-top);
+  stop-opacity: var(--dmn-glass-alpha);
+}
+.dmn-glass-b {
+  stop-color: color-mix(in srgb, var(--dmn-tint) 9%, var(--dmn-glass-top));
+  stop-opacity: calc(var(--dmn-glass-alpha) * 0.88);
+}
+.dmn-glass-c {
+  stop-color: color-mix(in srgb, var(--dmn-tint) 30%, var(--dmn-glass-top));
+  stop-opacity: calc(var(--dmn-glass-alpha) * 0.86);
+}
+.dmn-tone-ok {
+  opacity: var(--ok);
+}
+.dmn-tone-err {
+  opacity: calc(var(--err) * 0.9);
+}
+.dmn-ok-a {
+  stop-color: color-mix(in srgb, var(--dmn-ok-light) 55%, var(--dmn-ok));
+  stop-opacity: 0.95;
+}
+.dmn-ok-b {
+  stop-color: color-mix(in srgb, var(--dmn-ok-deep) 45%, var(--dmn-ok));
+  stop-opacity: 0.95;
+}
+.dmn-err-a {
+  stop-color: color-mix(in srgb, var(--dmn-err-light) 50%, var(--dmn-err));
+  stop-opacity: 0.95;
+}
+.dmn-err-b {
+  stop-color: color-mix(in srgb, var(--dmn-err-deep) 45%, var(--dmn-err));
+  stop-opacity: 0.95;
+}
+.dmn-lit {
+  fill: #fff;
+  opacity: calc(var(--lit) * 0.6);
+}
+.dmn-sheen {
+  opacity: calc(var(--dmn-sheen) * (1 - var(--fuse, 0)));
+}
+.dmn-rim {
+  fill: none;
+  stroke: var(--dmn-rim);
+  stroke-width: 0.9;
+  opacity: calc(1 - var(--fuse, 0));
+}
+.dmn-edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--dmn-err-deep) calc(var(--err) * 100%), color-mix(in srgb, var(--dmn-ok-deep) calc(var(--ok) * 100%), var(--dmn-edge)));
+  stroke-width: 0.5;
+  opacity: calc(1 - var(--fuse, 0));
+}
+.dmn-ink {
+  /* the figure flips to white early in the change, so it never sits grey on a half-coloured tile */
+  fill: color-mix(in srgb, #fff clamp(0%, calc((max(var(--ok), var(--err)) - 0.15) * 300%), 100%), var(--dmn-ink));
+  font-family: var(--dmn-font);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+/* the same figure a little way into the glass: a tint while it waits, a shadow once the tile has a colour */
+.dmn-ink-deep {
+  fill: color-mix(in srgb, var(--dmn-ink-shade) calc(max(var(--ok), var(--err)) * 100%), var(--dmn-tint));
+  fill-opacity: calc(0.3 + max(var(--ok), var(--err)) * 0.25);
+  font-family: var(--dmn-font);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the tile that takes the next figure shows on its mark */
+.dmn[data-active='0'] .dmn-mark[data-i='0'],
+.dmn[data-active='1'] .dmn-mark[data-i='1'],
+.dmn[data-active='2'] .dmn-mark[data-i='2'],
+.dmn[data-active='3'] .dmn-mark[data-i='3'],
+.dmn[data-active='4'] .dmn-mark[data-i='4'],
+.dmn[data-active='5'] .dmn-mark[data-i='5'] {
+  stroke: var(--dmn-tint);
+  stroke-width: 1.5;
+  fill: color-mix(in srgb, var(--dmn-tint) 22%, transparent);
+}
+
+/* the slab the fallen row becomes */
+.dmn-bar-body {
+  fill: var(--dmn-ok-deep);
+}
+.dmn-bar-side {
+  fill: var(--dmn-ok-deep);
+}
+.dmn-bar-edge {
+  fill: var(--dmn-ok-deep);
+}
+.dmn-bar-face {
+  stroke: none;
+}
+.dmn-bar-a {
+  stop-color: var(--dmn-ok-light);
+}
+.dmn-bar-b {
+  stop-color: var(--dmn-ok);
+}
+.dmn-bar-c {
+  stop-color: var(--dmn-ok-deep);
+}
+.dmn-bar-sweep {
+  opacity: 0.9;
+}
+.dmn-bar-rim {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1;
+}
+
+/* the striker */
+.dmn-steel-dark {
+  fill: none;
+  stroke: var(--dmn-steel-dark);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dmn-steel-mid {
+  fill: none;
+  stroke: var(--dmn-steel-mid);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dmn-steel-hi {
+  fill: none;
+  stroke: var(--dmn-steel-hi);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+.dmn-foot {
+  fill: var(--dmn-steel-mid);
+  stroke: var(--dmn-steel-dark);
+  stroke-width: 0.7;
+}
+.dmn-catch {
+  --hold: 0;
+  fill: color-mix(in srgb, var(--dmn-tint) calc(var(--hold) * 100%), var(--dmn-steel-mid));
+  stroke: var(--dmn-steel-dark);
+  stroke-width: 0.6;
+}
+.dmn-catch-glow {
+  stroke: none;
+}
+.dmn-halo {
+  stop-color: var(--dmn-tint);
+}
+.dmn-rod {
+  stroke: var(--dmn-steel-dark);
+  stroke-linecap: round;
+}
+.dmn-rod-hi {
+  stroke: var(--dmn-steel-hi);
+  stroke-linecap: round;
+  opacity: 0.75;
+}
+.dmn-pin {
+  fill: var(--dmn-steel-mid);
+  stroke: var(--dmn-steel-dark);
+  stroke-width: 0.7;
+}
+.dmn-ball {
+  stroke: rgba(20, 24, 34, 0.22);
+  stroke-width: 0.5;
+}
+.dmn-ball-a {
+  stop-color: #ffffff;
+}
+.dmn-ball-b {
+  stop-color: #e6e9ef;
+}
+.dmn-ball-c {
+  stop-color: #9aa2b1;
+}
+.dmn-ball-d {
+  stop-color: #535a69;
+}
+.dmn-ball-e {
+  stop-color: #262a33;
+}
+.dmn-ball-bounce {
+  stroke: none;
+}
+.dmn-bounce-a {
+  stop-color: color-mix(in srgb, var(--dmn-err-light) calc(var(--near-err, 0) * 100%), color-mix(in srgb, var(--dmn-ok-light) calc(var(--near-ok, 0) * 100%), #ffffff));
+  stop-opacity: 0.8;
+}
+.dmn-bounce-b {
+  stop-color: #ffffff;
+  stop-opacity: 0;
+}
+.dmn-ball-hi {
+  fill: #fff;
+  opacity: 0.95;
+}
+
+/* contact */
+.dmn-flash {
+  stroke: none;
+}
+.dmn-flash-idle {
+  stop-color: var(--dmn-tint);
+}
+.dmn-flash-ok {
+  stop-color: var(--dmn-ok);
+}
+.dmn-flash-err {
+  stop-color: var(--dmn-err);
+}
+
+/* --- one real input over the row ------------------------------------------------------ */
+.dmn__input {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  opacity: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font-size: 16px;
+  cursor: text;
+}
+.dmn__input:disabled,
+.dmn__input:read-only {
+  cursor: default;
+}
+.dmn[data-stage='verified'] .dmn__input {
+  pointer-events: none;
+}
+
+/* --- the button the row becomes: its label sits on the slab, the slab is the picture ---- */
+.dmn__cta {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.3px;
+  color: #ffffff;
+  cursor: pointer;
+}
+.dmn__cta:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+.dmn__cta:not(:disabled):active {
+  background: rgba(0, 0, 0, 0.08);
+}
+.dmn__cta-tick {
+  display: flex;
+  opacity: 0;
+}
+.dmn__cta-tick path {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dmn__cta-label {
+  opacity: 0;
+  text-shadow: 0 1px 1px rgba(0, 60, 30, 0.25);
+}
+.dmn__cta-go {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  margin-top: -21px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  opacity: 0;
+}
+
+/* --- paste / resend ------------------------------------------------------------------- */
+.dmn__actions {
+  position: absolute;
+  z-index: 2;
+  top: 440px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 20px;
+}
+.dmn__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dmn-text-2);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.dmn__link:not(:disabled):hover {
+  color: var(--dmn-text);
+}
+.dmn__link:disabled {
+  cursor: default;
+  color: var(--dmn-text-3);
+}
+.dmn__link:focus-visible,
+.dmn__inline:focus-visible {
+  outline: 2px solid var(--dmn-tint);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.dmn__cta:focus-visible {
+  outline: 2px solid var(--dmn-ok);
+  outline-offset: 4px;
+}
+.dmn__dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--dmn-text-3);
+}
+.dmn__count {
+  display: inline-flex;
+}
+
+.dmn__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* --- fitting narrow screens: the card scales down as one piece ------------------------ */
+.dmn-fit {
+  position: relative;
+  flex: none;
+}
+.dmn-fit__inner {
+  width: 380px;
+  transform-origin: 0 0;
+}
+
+/* groups the rig shows and hides as a whole */
+.dmn-bar,
+.dmn-striker {
+  opacity: 1;
+}
+.dmn-glass {
+  stroke: none;
+}
+
+/* Nimbus integration: keep the original domino choreography, but inherit the active panel theme. */
+.dmn[data-theme='light'], .dmn[data-theme='dark'] {
+  --dmn-page: var(--nb-surface-raised);
+  --dmn-page-top: var(--nb-glass-3);
+  --dmn-page-ring: var(--nb-border);
+  --dmn-page-shadow: 0 16px 44px rgba(0,0,0,.24);
+  --dmn-text: var(--nb-text);
+  --dmn-text-2: var(--nb-text-muted);
+  --dmn-text-3: color-mix(in srgb, var(--nb-text-muted) 72%, transparent);
+  --dmn-err-text: var(--nb-status-error);
+  --dmn-well-wall: var(--nb-border-strong);
+  --dmn-well-floor: var(--nb-input-bg);
+  --dmn-well-lip: var(--nb-glass-3);
+  --dmn-mark: color-mix(in srgb, var(--nb-text-muted) 22%, transparent);
+  --dmn-pulse: var(--nb-primary);
+  --dmn-ink: var(--nb-text);
+  --dmn-body: color-mix(in srgb, var(--nb-surface-raised) 72%, var(--nb-text) 28%);
+  --dmn-glass-top: var(--nb-glass-3);
+  --dmn-wall-top: var(--nb-glass-3);
+  --dmn-wall-side: var(--nb-border-strong);
+  --dmn-wall-under: var(--nb-border);
+  --dmn-rim: color-mix(in srgb, var(--nb-text) 22%, transparent);
+  --dmn-edge: color-mix(in srgb, var(--nb-text) 34%, transparent);
+  --dmn-shade: rgba(0,0,0,.24);
+  --dmn-steel-dark: var(--nb-border-strong);
+  --dmn-steel-mid: color-mix(in srgb, var(--nb-text-muted) 78%, white 22%);
+  --dmn-steel-hi: var(--nb-text);
+}
+.dmn { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.dmn__brand-wordmark { color:var(--nb-text-muted);font-size:10px;font-weight:750;letter-spacing:.24em; }
+.dmn__actions { color:var(--nb-text-muted); }
+.dmn__link { color:var(--nb-primary); }
+.dmn__link:disabled { color:var(--nb-text-muted); }
