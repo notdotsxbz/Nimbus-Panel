@@ -6,6 +6,7 @@ import { json, urlencoded } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { ProtectionService } from "./modules/protection/protection.module";
 import { requestProtection } from "./common/request-protection";
+import { requestCorrelation } from "./common/request-correlation";
 import { AppModule } from "./app.module";
 import { env, isProduction } from "./config/env";
 import { JWT_COOKIE } from "./common/constants";
@@ -13,6 +14,7 @@ import { JWT_COOKIE } from "./common/constants";
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   if (process.env.NIMBUS_TRUST_LOCAL_PROXY === "true") app.getHttpAdapter().getInstance().set("trust proxy", "loopback");
+  app.use(requestCorrelation());
   app.use(requestProtection());
   app.use(app.get(ProtectionService).middleware());
   // Allow small, validated image data URLs for the global panel background upload.
