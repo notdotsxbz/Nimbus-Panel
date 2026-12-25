@@ -257,7 +257,10 @@ test("custom published Resend template uses the configured string OTP variable f
  const svc=new EmailOtp({findById:()=>({select:async()=>({email:"admin@example.org"})})},{},{emailOtpCredentials:async()=>cfg,markEmailOtpTested:async()=>({configured:true})});
  try{
   global.fetch=async(_url,options)=>{payload=JSON.parse(options.body);return Response.json({id:"message"});};
-  await svc.test(admin.id);
+  await assert.rejects(svc.test(admin.id,{templateId:"wrong",otpVariable:"CODE",fromEmail:cfg.fromEmail}),/Saved email configuration differs/);
+  assert.equal(payload,undefined);
+  const result=await svc.test(admin.id,{templateId:cfg.templateId,otpVariable:"CODE",fromEmail:cfg.fromEmail});
+  assert.equal(result.messageId,"message");assert.equal(result.sentTemplateId,cfg.templateId);assert.equal(result.deliveryMode,"template");
   assert.deepEqual(payload.template,{id:"nimbus-otp",variables:{CODE:"000000"}});
   assert.equal(payload.text,undefined);assert.match(payload.subject,/not a valid code/);
  }finally{global.fetch=original;}
