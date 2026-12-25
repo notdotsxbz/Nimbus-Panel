@@ -18,6 +18,9 @@ export default function AdminSettings() {
   const [discordOwner,setDiscordOwner] = useState(false);
   const [discord,setDiscord] = useState<{connected:boolean;botId?:string|null}>({connected:false});
   const [discordToken,setDiscordToken] = useState("");
+  const [discordOAuth,setDiscordOAuth]=useState<{configured:boolean;clientId:string;redirectUri:string}>();
+  const [discordOAuthId,setDiscordOAuthId]=useState("");const [discordOAuthSecret,setDiscordOAuthSecret]=useState("");
+  useEffect(()=>{void api.get<{configured:boolean;clientId:string;redirectUri:string}>("/integrations/discord-oauth").then(r=>{setDiscordOAuth(r);setDiscordOAuthId(r.clientId);}).catch(()=>{});},[]);
   const [modrinthToken,setModrinthToken] = useState("");
   const [modrinthConfigured,setModrinthConfigured] = useState(false);
   const [firebase, setFirebase] = useState<FirebaseStatus>({ connected: false, projectId: null, webConfigured: false, connectedAt: null });
@@ -166,6 +169,14 @@ export default function AdminSettings() {
             <label className="label">Bot token<input className="input w-full" type="password" autoComplete="new-password" required value={discordToken} onChange={e=>setDiscordToken(e.target.value)}/></label>
             <button className="btn-primary" disabled={busy||!discordToken.trim()}>Validate &amp; save bot</button>
           </form>}
+          <div className="mt-5 space-y-3 border-t border-white/10 pt-4"><h3 className="font-semibold">Automatic Discord account linking</h3><p className="text-sm text-muted">{discordOAuth?.configured?"OAuth2 credentials saved.":"Configure Discord OAuth2 to let users authorize their account instead of entering its ID."}</p>
+            {discordOAuth?.redirectUri&&<div><label className="label">Discord OAuth2 redirect URL</label><input className="input w-full" readOnly value={discordOAuth.redirectUri}/></div>}
+            {discordOwner&&<form className="space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const r=await api.post<{configured:boolean;clientId:string;redirectUri:string}>("/integrations/discord-oauth",{clientId:discordOAuthId.trim(),clientSecret:discordOAuthSecret.trim()});setDiscordOAuth(r);setDiscordOAuthSecret("");show("OAuth credentials saved. Test account linking.","ok");}catch(error){show(error instanceof Error?error.message:"OAuth settings failed","err");}finally{setBusy(false);}}}>
+              <label className="label">Application ID<input className="input w-full" required pattern="[0-9]{17,20}" value={discordOAuthId} onChange={e=>setDiscordOAuthId(e.target.value)}/></label>
+              <label className="label">OAuth2 client secret<input className="input w-full" type="password" autoComplete="new-password" required value={discordOAuthSecret} onChange={e=>setDiscordOAuthSecret(e.target.value)}/></label>
+              <button className="btn-primary" disabled={busy||!discordOAuthId||!discordOAuthSecret}>Save OAuth2 credentials</button>
+            </form>}
+          </div>
         </GlassCard>
         <GlassCard className="p-6">
           <div className="flex items-center justify-between gap-3">

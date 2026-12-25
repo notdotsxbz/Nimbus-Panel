@@ -25,6 +25,7 @@ import { IntegrationsModule } from "./modules/integrations/integrations.module";
 import { SoftwareModule } from "./modules/software/software.module";
 
 import { VirtualizationModule } from "./modules/virtualization/virtualization.module";
+import { DiscordBridgeModule } from "./modules/discord-bridge/discord-bridge.module";
 import { ExternalApiModule } from "./modules/external-api/external-api.module";
 import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.module";
 
@@ -58,6 +59,7 @@ import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.
     SoftwareModule,
     VirtualizationModule,
     ExternalApiModule,
+    DiscordBridgeModule,
     MetricsHistoryModule,
   ],
   providers: [

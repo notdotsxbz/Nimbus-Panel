@@ -34,6 +34,11 @@ export class IntegrationsController {
     return this.integrations.connectDiscordMfa(dto.botToken, user.id);
   }
 
+  @Get("discord-oauth")
+  discordOAuthStatus(){return this.integrations.discordOAuthStatus();}
+  @Post("discord-oauth") @Roles("owner") @Throttle({default:{ttl:60000,limit:5}})
+  discordOAuthSave(@Body() dto:{clientId?:unknown;clientSecret?:unknown},@CurrentUser() user:AuthUser){return this.integrations.saveDiscordOAuth(dto,user.id);}
+
   @Get("firebase")
   status() {
     return this.integrations.firebaseStatus();

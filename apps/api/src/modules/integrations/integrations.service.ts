@@ -193,6 +193,23 @@ export class IntegrationsService implements OnModuleInit {
     return this.modrinthStatus();
   }
 
+  discordOAuthRedirect(){return new URL("/account?discord_mfa=1",env.webUrl).toString();}
+  async discordOAuthCredentials():Promise<{clientId:string;clientSecret:string}|null>{
+    const row=await this.settings.findOne({key:"discord-mfa-oauth"}).lean();
+    if(row)return JSON.parse(this.decrypt(row.encryptedValue));
+    const clientId=process.env.DISCORD_OAUTH_CLIENT_ID,clientSecret=process.env.DISCORD_OAUTH_CLIENT_SECRET;
+    return clientId&&clientSecret?{clientId,clientSecret}:null;
+  }
+  async discordOAuthStatus(){
+    const config=await this.discordOAuthCredentials();
+    return {configured:!!config,clientId:config?.clientId??"",redirectUri:this.discordOAuthRedirect()};
+  }
+  async saveDiscordOAuth(dto:{clientId?:unknown;clientSecret?:unknown},actorId:string){
+    if(typeof dto?.clientId!=="string"||!/^\d{17,20}$/.test(dto.clientId)||typeof dto.clientSecret!=="string"||!/^[-A-Za-z0-9_]{10,256}$/.test(dto.clientSecret))throw new BadRequestException("Enter the Discord application ID and OAuth2 client secret");
+    await this.settings.updateOne({key:"discord-mfa-oauth"},{$set:{encryptedValue:this.encrypt(JSON.stringify({clientId:dto.clientId,clientSecret:dto.clientSecret})),updatedBy:actorId,connectedAt:new Date()}},{upsert:true});
+    return this.discordOAuthStatus();
+  }
+
   async discordMfaToken() {
     const row = await this.settings.findOne({ key: "discord-mfa-bot" }).lean();
     return row ? this.decrypt(row.encryptedValue) : process.env.DISCORD_MFA_BOT_TOKEN;

@@ -10,6 +10,7 @@ export interface AuthUser {
   mustChangePassword?: boolean;
   sessionIssuedAt?: number;
   sessionTokenVersion?: number;
+  discordMfaVerified?: boolean;
 }
 
 export const ROLES_KEY = "nimbus:roles";

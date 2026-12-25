@@ -28,7 +28,7 @@ export function redirectForProtection() {
 }
 
 export type AuthSession = {token:string;user:SessionUser;redirect:string};
-export type EmailOtpHandler = (challengeId:string)=>Promise<AuthSession>;
+export type EmailOtpHandler = (challengeId:string,method?:"email"|"discord")=>Promise<AuthSession>;
 
 async function request<T>(path: string, init: RequestInit = {}, onEmailOtp?:EmailOtpHandler): Promise<T> {
   const token = typeof window !== "undefined" ? localStorage.getItem("nimbus.token") : null;
@@ -55,11 +55,11 @@ async function request<T>(path: string, init: RequestInit = {}, onEmailOtp?:Emai
       if(body.mfaMethod==="email"){
         clearTimeout(timer);
         if(path!=="/auth/register"||!onEmailOtp)throw new ApiError(401,"Please complete email verification on the registration page.");
-        return await onEmailOtp(body.challengeId) as T;
+        return await onEmailOtp(body.challengeId,"email") as T;
       }
-      const code = window.prompt("Enter the 8-digit verification code sent to your Discord DMs");
-      if (!code) throw new ApiError(401, "Verification cancelled. Sign in again.");
-      return request<T>("/auth/discord-mfa/verify", {method:"POST",body:JSON.stringify({challengeId:body.challengeId,code:code.trim()})});
+      clearTimeout(timer);
+      if(!onEmailOtp)throw new ApiError(401,"Complete Discord verification on the sign-in page.");
+      return await onEmailOtp(body.challengeId,"discord") as T;
     }
     return body as T;
   } catch (err) {

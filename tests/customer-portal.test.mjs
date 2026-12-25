@@ -229,12 +229,12 @@ test("administrators can save encrypted Resend credentials, test, enable, disabl
 test("only registration uses the server-verified animated OTP dialog",async()=>{
  const {readFileSync}=await import("node:fs");
  const web=path=>readFileSync(new URL("../apps/web/src/"+path,import.meta.url),"utf8");
- assert.doesNotMatch(web("app/login/page.tsx"),/useEmailOtpVerification/);
+ assert.doesNotMatch(web("app/login/page.tsx"),/useEmailOtpVerification/);assert.match(web("app/login/page.tsx"),/useDiscordOtpVerification/);
  for(const page of ["app/register/page.tsx"]){
   const source=web(page);assert.match(source,/useEmailOtpVerification\(\)/);assert.match(source,/\{emailOtpDialog\}/);assert.match(source,/verifyEmailOtp\)/);
  }
  const dialog=web("components/email-otp-verification.tsx");
- assert.match(dialog,/await api.post<AuthSession>\("\/auth\/email-otp\/verify"/);
+ assert.match(dialog,/await api.post<AuthSession>\(request.method==="email"\?"\/auth\/email-otp\/verify":"\/auth\/discord-mfa\/verify"/);
  assert.match(dialog,/setState\("success"\)/);assert.match(dialog,/Incorrect OTP/);
  assert.match(web("app/globals.css"),/nimbus-otp-good/);assert.match(web("app/globals.css"),/nimbus-otp-bad/);
  assert.match(web("app/admin/portal/page.tsx"),/Resend · Email OTP/);
@@ -264,4 +264,55 @@ test("custom published Resend template uses the configured string OTP variable f
   assert.deepEqual(payload.template,{id:"nimbus-otp",variables:{CODE:"000000"}});
   assert.equal(payload.text,undefined);assert.match(payload.subject,/not a valid code/);
  }finally{global.fetch=original;}
+});
+
+test("Discord OAuth identifies only the consenting account, rejects tampered state, and still requires the DM setup challenge",async()=>{
+ const {DiscordMfa}=require("../apps/api/dist/modules/auth/discord-mfa.js");
+ const old=global.fetch;
+ const u={_id:new Types.ObjectId(),tokenVersion:2};const config={clientId:"123456789012345678",clientSecret:"secret-for-test"};
+ const mfa=new DiscordMfa({findById:()=>({select:async()=>u})},{},{},{discordOAuthCredentials:async()=>config,discordMfaToken:async()=>"bot",discordOAuthRedirect:()=>"https://example.org/account?discord_mfa=1"});
+ let calls=0,setup;
+ mfa.setup=async(...args)=>{setup=args;return {challengeId:"challenge"};};
+ try{
+   const start=await mfa.oauthStart(String(u._id));
+   assert.equal(new URL(start.url).searchParams.get("scope"),"identify");
+   global.fetch=async (url,options)=>{calls++;if(url.endsWith("/oauth2/token"))return Response.json({access_token:"test-access"});assert.equal(options.headers.Authorization,"Bearer test-access");return Response.json({id:"123456789012345679"});};
+   await assert.rejects(mfa.oauthComplete(String(u._id),"code",start.state.slice(0,-1)+(start.state.endsWith("A")?"B":"A")),/expired|state/);
+   assert.equal(calls,0);
+   assert.equal((await mfa.oauthComplete(String(u._id),"code",start.state)).challengeId,"challenge");
+   assert.deepEqual(setup,[String(u._id),"123456789012345679",false]);
+ }finally{global.fetch=old;}
+});
+
+test("Discord bridge verifies service secret, requires fresh 2FA, binds one-time link and rejects another customer's server",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const prev=process.env.PANEL_BRIDGE_TOKEN;process.env.PANEL_BRIDGE_TOKEN="a".repeat(48);
+ const u={_id:new Types.ObjectId(),role:"customer",email:"c@example.org",username:"c",tokenVersion:2,discordMfaId:"123456789012345678"};
+ const sid=String(new Types.ObjectId());let link=null,powerCalls=0;
+ const match=q=>link&&(!q.discordId||q.discordId===link.discordId)&&(q.linked===undefined||q.linked===link.linked)&&(!q.codeHash||q.codeHash===link.codeHash)&&(!q.expiresAt||link.expiresAt>q.expiresAt.$gt);
+ const model={updateOne:async(q,x)=>{link={_id:new Types.ObjectId(),...q,...x.$set};},findOne:async q=>match(q)?link:null,findOneAndUpdate:async(q,x)=>{if(!match(q))return null;Object.assign(link,x.$set);delete link.codeHash;return link;}};
+ const service={get:async(id,actor)=>{assert.equal(actor.role,"customer");if(id!==sid)throw Error("not owned");return {_id:id};},power:async()=>{powerCalls++;return {status:"starting"};}};
+ const bridge=new DiscordBridge(model,{findById:()=>({select:async()=>u})},service,{log:async()=>{}},{assertAccess:async()=>{}},{});
+ try{
+  assert.throws(()=>bridge.authenticate("Bearer wrong",u.discordMfaId),/Invalid bridge credential/);
+  assert.equal(bridge.authenticate("Bearer "+"a".repeat(48),u.discordMfaId),u.discordMfaId);
+  const actor={id:String(u._id),role:"customer",sessionIssuedAt:Math.floor(Date.now()/1000),sessionTokenVersion:2};
+  await assert.rejects(bridge.generate(actor),/Sign in with Discord 2FA/);
+  const result=await bridge.generate({...actor,discordMfaVerified:true});
+  await assert.rejects(bridge.consume("123456789012345679",result.code),/Expired/);
+  assert.equal((await bridge.consume(u.discordMfaId,result.code)).data.linked,true);
+  await assert.rejects(bridge.consume(u.discordMfaId,result.code),/Expired/);
+  await assert.rejects(bridge.power(u.discordMfaId,String(new Types.ObjectId()),{action:"start"}),/not owned/);assert.equal(powerCalls,0);
+  assert.equal((await bridge.power(u.discordMfaId,sid,{action:"start"})).data.status,"starting");
+  u.tokenVersion++;await assert.rejects(bridge.power(u.discordMfaId,sid,{action:"start"}),/revoked/);
+ }finally{if(prev===undefined)delete process.env.PANEL_BRIDGE_TOKEN;else process.env.PANEL_BRIDGE_TOKEN=prev;}
+});
+
+test("Discord setup rotates session without logging out the confirming browser",async()=>{
+ const {AuthController}=require("../apps/api/dist/modules/auth/auth.controller.js");
+ const user={_id:new Types.ObjectId(),role:"customer",email:"c@example.org",username:"c",tokenVersion:3,discordMfaId:"123456789012345678"};
+ let claims,cookie;
+ const controller=new AuthController({}, {signAsync:async payload=>{claims=payload;return "new-session";}}, {},{log:async()=>{}},{verify:async()=>user},{assertAccess:async()=>{}},{},{});
+ const result=await controller.confirmMfa({id:String(user._id),sessionIssuedAt:Math.floor(Date.now()/1000)},{challengeId:"challenge",code:"12345678"},{cookie:(_name,value)=>{cookie=value;}});
+ assert.equal(result.token,"new-session");assert.equal(cookie,"new-session");assert.equal(claims.tokenVersion,3);assert.equal(claims.discordMfaVerified,true);
 });
