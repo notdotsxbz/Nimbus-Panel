@@ -139,7 +139,8 @@ export class HostingAssistant{
   }
   private async complete(key:string,messages:{role:string;content:string}[]){
     for(let attempt=0;attempt<2;attempt++){
-    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:attempt===0?1600:2400,reasoning:{effort:"low",exclude:true},provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(attempt===0?14000:9000),redirect:"error"});}catch{throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
+    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:attempt===0?1600:2400,...(attempt===0?{reasoning:{effort:"low",exclude:true}}:{reasoning:{exclude:true}}),provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(attempt===0?14000:9000),redirect:"error"});}catch{if(attempt===0)continue;throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
+    if(attempt===0&&(result.status===400||result.status===422))continue;
     if(result.status===429)throw new ServiceUnavailableException("Assistant is busy. Please try again later or contact support.");
     if(!result.ok){
       this.logger.warn("OpenRouter request failed with HTTP "+result.status);
