@@ -72,7 +72,7 @@ export class NotificationsService {
   }
 
   /** Admin broadcast to every active account. */
-  async broadcast(actorId: string, dto: { title?: unknown; body?: unknown; type?: unknown }) {
+  async broadcast(actorId: string, dto: { title?: unknown; body?: unknown; type?: unknown; audience?: unknown }) {
     const title = typeof dto.title === "string" ? dto.title.trim() : "";
     const body = typeof dto.body === "string" ? dto.body.trim() : "";
     if (title.length < 3 || title.length > 140) throw new BadRequestException("Title must be 3–140 characters");
@@ -80,9 +80,10 @@ export class NotificationsService {
     const type = ["info", "service", "node", "backup", "deployment", "ticket", "security"].includes(String(dto.type))
       ? String(dto.type)
       : "info";
+    if (dto.audience!==undefined && !["all","customers"].includes(String(dto.audience))) throw new BadRequestException("Invalid notification audience");
     const users = await this.notifications.db
       .collection("users")
-      .find({ deletedAt: { $exists: false }, suspended: { $ne: true } }, { projection: { _id: 1 } })
+      .find({ deletedAt: { $exists: false }, suspended: { $ne: true }, ...(dto.audience==="customers"?{role:"customer"}:{}) }, { projection: { _id: 1 } })
       .toArray();
     if (users.length > 0) {
       await this.notifications.insertMany(

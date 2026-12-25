@@ -1,10 +1,12 @@
 import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
+import { Throttle } from "@nestjs/throttler";
+import { AuditService } from "../audit/audit.service";
 import { NotificationsService } from "./notifications.service";
 
 @Controller("notifications")
 export class NotificationsController {
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(private readonly notifications: NotificationsService, private readonly audit: AuditService) {}
 
   @Get()
   list(@CurrentUser() user: AuthUser, @Query("limit") limit = "50") {
@@ -32,8 +34,11 @@ export class NotificationsController {
   /** Owner/admin broadcast — appears on every active account's bell. */
   @Post("broadcast")
   @Roles("owner", "admin")
-  broadcast(@CurrentUser() actor: AuthUser, @Body() dto: { title?: string; body?: string; type?: string }) {
-    return this.notifications.broadcast(actor.id, dto);
+  @Throttle({default:{ttl:60000,limit:3}})
+  async broadcast(@CurrentUser() actor: AuthUser, @Body() dto: { title?: string; body?: string; type?: string; audience?: string }) {
+    const result=await this.notifications.broadcast(actor.id, dto);
+    await this.audit.log({actorId:actor.id,action:"notifications.broadcast",detail:"Delivered to "+result.delivered+" account(s)",sensitive:true});
+    return result;
   }
 }
 

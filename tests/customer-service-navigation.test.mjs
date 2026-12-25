@@ -241,18 +241,17 @@ test("login artwork cache is limited to four public images and expires; clearing
  assert.doesNotThrow(()=>writeLoginArtwork({setItem:()=>{throw Error("quota");}},[image],100));
 });
 
-test("login art restores alternating DriftWall motion with eager images and static reduced-motion fallback",()=>{
+test("login art renders alternating CSS motion immediately and respects reduced motion and bandwidth",()=>{
  const source=readFileSync(new URL("../apps/web/src/components/portal-content.tsx",import.meta.url),"utf8");
- const wall=readFileSync(new URL("../apps/web/src/components/react-bits/DriftWall.jsx",import.meta.url),"utf8");
  const css=readFileSync(new URL("../apps/web/src/app/globals.css",import.meta.url),"utf8");
- assert.match(source,/<DriftWall items=\{items\} columns=\{4\}/);
- assert.match(source,/eagerImages/);
- assert.match(source,/prefers-reduced-motion/);
- assert.match(source,/low-bandwidth/);
- assert.match(source,/nimbus-art-static/);
- assert.match(wall,/c % 2 === 0 \? 1 : -1/);
- assert.match(wall,/loading=\{eagerImages \? "eager" : "lazy"\}/);
- assert.match(wall,/useLayoutEffect\(\(\) => \{\s*applyPlaneTransform\(0, 0\)/);
+ assert.match(source,/className="nimbus-auth-wall"/);
+ assert.match(source,/loading="eager"/);
+ assert.match(source,/readLoginArtwork/);
+ assert.doesNotMatch(source,/<DriftWall/);
+ assert.match(css,/\.nimbus-auth-column[^\n]+animation:nimbus-auth-drift/);
+ assert.match(css,/nth-child\(even\)[^\n]+animation-direction:reverse/);
+ assert.match(css,/prefers-reduced-motion[^\n]+nimbus-auth-column\{animation:none/);
+ assert.match(css,/html.low-bandwidth \.nimbus-auth-column\{animation:none/);
  assert.match(css,/\.nimbus-auth-art[^\n]+mask-image:linear-gradient/);
  assert.doesNotMatch(css,/nimbus-spiral/);
 });

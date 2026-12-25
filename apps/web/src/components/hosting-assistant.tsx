@@ -4,7 +4,7 @@ import {api} from "@/lib/api";
 type Message={role:"user"|"assistant";content:string};
 export function HostingAssistant(){
   const [enabled,setEnabled]=useState(false);const [open,setOpen]=useState(false);const [messages,setMessages]=useState<Message[]>([]);const [input,setInput]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [services,setServices]=useState<{id:string;name:string;type:string}[]>([]);const [selected,setSelected]=useState("");const end=useRef<HTMLDivElement>(null);
-  useEffect(()=>{let live=true;const check=()=>void api.get<{enabled:boolean}>("/portal/assistant").then(r=>{if(live)setEnabled(r.enabled);}).catch(()=>{});check();const timer=setInterval(check,60000);return()=>{live=false;clearInterval(timer);};},[]);
+  useEffect(()=>{let live=true;const check=()=>void api.get<{enabled:boolean}>("/portal/assistant").then(r=>{if(live)setEnabled(r.enabled);}).catch(()=>{});check();const timer=setInterval(check,10000);window.addEventListener("focus",check);return()=>{live=false;clearInterval(timer);window.removeEventListener("focus",check);};},[]);
   useEffect(()=>{if(open)void api.get<typeof services>("/portal/assistant/services").then(setServices).catch(()=>setServices([]));},[open]);
   useEffect(()=>{end.current?.scrollIntoView({block:"nearest"});},[messages,busy]);
   useEffect(()=>{if(!open)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setOpen(false);};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[open]);

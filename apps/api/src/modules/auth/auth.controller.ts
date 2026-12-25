@@ -11,6 +11,7 @@ import {
 import { PortalContentService } from "../portal/portal.module";
 import { captchaConfig, verifyCaptcha } from "./captcha";
 import { MaintenanceService } from "../maintenance/maintenance.module";
+import { EmailOtp } from "./email-otp";
 import { DiscordMfa } from "./discord-mfa";
 import { JwtService } from "@nestjs/jwt";
 import { Throttle } from "@nestjs/throttler";
@@ -19,7 +20,7 @@ import { env } from "../../config/env";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { AuditService } from "../audit/audit.service";
 import { UsersService } from "../users/users.service";
-import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
+import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { Public } from "../../common/public.decorator";
 import { JWT_COOKIE } from "../../common/constants";
 
@@ -33,6 +34,7 @@ export class AuthController {
     private readonly discord: DiscordMfa,
     private readonly maintenance: MaintenanceService,
     private readonly portal: PortalContentService,
+    private readonly emailOtp: EmailOtp,
   ) {}
 
   @Public()
@@ -75,7 +77,7 @@ export class AuthController {
 
     await this.maintenance.assertAccess(user.role);
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({
@@ -102,7 +104,7 @@ export class AuthController {
       throw new UnauthorizedException("Invalid credentials");
     }
     await this.maintenance.assertAccess(user.role);
-    const challenge = await this.discord.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
@@ -148,7 +150,7 @@ export class AuthController {
     if (user.role !== "customer" || user.deletedAt || user.suspended) throw new UnauthorizedException("This account cannot self-register");
     await this.maintenance.assertAccess(user.role);
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({ actorId: user._id.toString(), action: "auth.register", sensitive: true });
@@ -186,12 +188,32 @@ export class AuthController {
     }
     if (user.suspended) throw new UnauthorizedException("Account suspended");
     await this.portal.accepted(user._id.toString(),acceptedVersion);
-    const challenge = await this.discord.loginChallenge(user._id.toString());
+    const challenge = await this.discord.loginChallenge(user._id.toString()) ?? await this.emailOtp.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
     const token = await this.signSession(user);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
+  }
+
+  @Roles("owner","admin") @Get("email-otp/status")
+  emailOtpStatus(){return this.emailOtp.status();}
+
+  @Roles("owner","admin") @Post("email-otp/test") @Throttle({default:{ttl:60000,limit:1}})
+  async emailOtpTest(@CurrentUser() user:AuthUser){
+    const result=await this.emailOtp.test(user.id);
+    await this.audit.log({actorId:user.id,action:"auth.email-otp.test",sensitive:true});
+    return result;
+  }
+
+  @Public() @Post("email-otp/verify") @HttpCode(200) @Throttle({default:{ttl:60000,limit:10}})
+  async verifyEmailOtp(@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
+    const user=await this.emailOtp.verify(body?.challengeId,body?.code);
+    await this.maintenance.assertAccess(user.role);
+    await this.users.recordLogin(String(user._id),true);
+    const token=await this.signSession(user);
+    this.setCookie(res,token);
+    return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
   }
 
   @Get("discord-mfa")

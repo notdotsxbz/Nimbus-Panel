@@ -1,0 +1,90 @@
+import { ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { InjectModel, Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
+import { Model, Types } from "mongoose";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { env } from "../../config/env";
+import { User } from "../users/user.schema";
+
+const emailPattern=/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+@Schema({collection:"email_otp_challenges"})
+export class EmailOtpChallenge {
+  @Prop({type:Types.ObjectId,required:true,unique:true}) userId!:Types.ObjectId;
+  @Prop({required:true,unique:true}) challenge!:string;
+  @Prop({required:true}) otpHash!:string;
+  @Prop({required:true}) email!:string;
+  @Prop({required:true}) tokenVersion!:number;
+  @Prop({required:true}) sentAt!:Date;
+  @Prop({required:true}) expiresAt!:Date;
+  @Prop({default:0}) attempts!:number;
+  @Prop() consumedAt?:Date;
+}
+export const EmailOtpChallengeSchema=SchemaFactory.createForClass(EmailOtpChallenge);
+EmailOtpChallengeSchema.index({expiresAt:1},{expireAfterSeconds:0});
+
+@Injectable()
+export class EmailOtp {
+  private indexReady?:Promise<void>;
+  constructor(@InjectModel(User.name) private readonly users:Model<User>,
+    @InjectModel(EmailOtpChallenge.name) private readonly challenges:Model<EmailOtpChallenge>){}
+  private indexes(){
+    return this.indexReady??=this.challenges.createIndexes().then(()=>undefined).catch(error=>{this.indexReady=undefined;throw error;});
+  }
+  status(){
+    return {enabled:process.env.NIMBUS_EMAIL_OTP_ENABLED==="true",
+      configured:!!(process.env.RESEND_API_KEY?.startsWith("re_")&&emailPattern.test(process.env.RESEND_FROM_EMAIL??""))};
+  }
+  private hash(value:string){return createHmac("sha256",env.integrationEncryptionKey).update("email-otp:"+value).digest("hex");}
+  private async account(id:string){
+    const user=await this.users.findById(id).select("+tokenVersion +discordMfaId");
+    if(!user||user.suspended||user.deletedAt)throw new UnauthorizedException("Invalid account");
+    return user;
+  }
+  private async send(email:string,subject:string,message:string){
+    const key=process.env.RESEND_API_KEY,from=process.env.RESEND_FROM_EMAIL;
+    if(!key||!from||!this.status().configured||!emailPattern.test(email))throw new ServiceUnavailableException("Email verification is not configured correctly");
+    try{
+      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({from:"Nimbus <"+from+">",to:[email],subject,text:message}),redirect:"error",signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw new ServiceUnavailableException("Resend could not send email (HTTP "+response.status+"). Verify the sending domain and API key.");
+      const body=await response.json();
+      if(typeof body?.id!=="string"||!body.id)throw new Error("Missing message ID");
+    }catch(error){
+      if(error instanceof ServiceUnavailableException)throw error;
+      throw new ServiceUnavailableException("Email delivery could not be confirmed. Try again later.");
+    }
+  }
+  async test(userId:string){
+    const user=await this.account(userId);
+    await this.send(user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.");
+    return {ok:true};
+  }
+  // Only called after the existing primary authentication succeeded. Discord
+  // MFA remains mandatory for users who have enabled it.
+  async loginChallenge(userId:string){
+    if(!this.status().enabled)return null;
+    const user=await this.account(userId);
+    if(user.discordMfaId)throw new UnauthorizedException("Use your configured Discord verification");
+    if(!this.status().configured)throw new ServiceUnavailableException("Email verification is enabled but not configured. Contact the administrator.");
+    await this.indexes();
+    const now=new Date(),challenge=randomBytes(32).toString("base64url"),code=String(randomInt(0,1000000)).padStart(6,"0");
+    const digest=this.hash(challenge);
+    try{
+      await this.challenges.findOneAndUpdate({userId:user._id,sentAt:{$lte:new Date(Date.now()-60000)}},
+        {$set:{challenge:digest,otpHash:this.hash(challenge+":"+code),email:user.email,tokenVersion:user.tokenVersion??0,sentAt:now,expiresAt:new Date(Date.now()+300000),attempts:0},$unset:{consumedAt:""}},
+        {upsert:true,new:true});
+    }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Wait one minute before requesting another email code");throw error;}
+    try{await this.send(user.email,"Your Nimbus verification code","Your Nimbus sign-in code is: "+code+"\n\nIt expires in 5 minutes. Never share this code. If you did not sign in, ignore this email.");}
+    catch(error){await this.challenges.updateOne({challenge:digest},{$set:{consumedAt:new Date()}});throw error;}
+    return {mfaRequired:true,mfaMethod:"email",challengeId:challenge};
+  }
+  async verify(challenge:string,code:string){
+    if(!this.status().enabled||typeof challenge!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(challenge)||typeof code!=="string"||!/^\d{6}$/.test(code))throw new UnauthorizedException("Invalid or expired verification code");
+    const digest=this.hash(challenge);
+    const attempt=await this.challenges.findOneAndUpdate({challenge:digest,expiresAt:{$gt:new Date()},attempts:{$lt:5},consumedAt:null},{$inc:{attempts:1}},{new:true});
+    if(!attempt)throw new UnauthorizedException("Code expired or too many attempts");
+    const consumed=await this.challenges.findOneAndUpdate({_id:attempt._id,challenge:digest,consumedAt:null,expiresAt:{$gt:new Date()},otpHash:this.hash(challenge+":"+code)},{$set:{consumedAt:new Date()}},{new:true});
+    if(!consumed)throw new UnauthorizedException("Invalid verification code");
+    const user=await this.account(String(consumed.userId));
+    if(user.email!==consumed.email||(user.tokenVersion??0)!==consumed.tokenVersion||user.discordMfaId)throw new UnauthorizedException("Account authentication changed. Sign in again.");
+    return user;
+  }
+}
