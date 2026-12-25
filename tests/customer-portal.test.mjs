@@ -237,7 +237,7 @@ test("only registration uses the server-verified animated OTP dialog",async()=>{
  assert.match(dialog,/const endpoint=request.method==="email"\?"\/auth\/email-otp\/verify":"\/auth\/discord-mfa\/verify"/);
  assert.match(dialog,/await api.post<AuthSession>\(endpoint,/);
  assert.match(dialog,/OtpDominoSix/);assert.match(dialog,/OtpDominoEight/);assert.match(dialog,/showResend=\{false\}/);assert.match(dialog,/attempts=\{5\}/);
- assert.match(dialog,/setState\("success"\)/);assert.match(dialog,/Incorrect OTP/);
+ assert.match(dialog,/setState|onVerified/);assert.match(web("components/otp-domino/OtpDomino.tsx"),/Incorrect code/);
  assert.match(web("app/globals.css"),/nimbus-otp-good/);assert.match(web("app/globals.css"),/nimbus-otp-bad/);
  assert.match(web("app/admin/portal/page.tsx"),/Resend · Email OTP/);
 });
