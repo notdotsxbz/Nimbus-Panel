@@ -21,7 +21,7 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
   const [error,setError]=useState("");
 
   const verifyEmailOtp:EmailOtpHandler=useCallback((challengeId,kind=defaultMethod)=>new Promise<AuthSession>((resolve,reject)=>{
-    if(pending.current){reject(new ApiError(409,"Email verification is already open."));return;}
+    if(pending.current){reject(new ApiError(409,"Verification is already open."));return;}
     pending.current={challengeId,method:kind,resolve,reject};setMethod(kind);
     running.current=false;setCode("");setError("");setState("idle");setOpen(true);
   }),[defaultMethod]);
@@ -30,12 +30,12 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     if(open){dialogRef.current?.showModal();inputRef.current?.focus();}
     else if(dialogRef.current?.open)dialogRef.current.close();
   },[open]);
-  useEffect(()=>()=>{clearTimeout(timer.current);pending.current?.reject(new ApiError(401,"Email verification cancelled."));pending.current=null;},[]);
+  useEffect(()=>()=>{clearTimeout(timer.current);pending.current?.reject(new ApiError(401,"Verification cancelled."));pending.current=null;},[]);
 
   const cancel=()=>{
     if(running.current)return;
     const request=pending.current;pending.current=null;setOpen(false);
-    request?.reject(new ApiError(401,"Email verification cancelled. Sign in or register again to request a new code."));
+    request?.reject(new ApiError(401,"Verification cancelled. Sign in or register again to request a new code."));
   };
   async function submit(event:FormEvent){
     event.preventDefault();
@@ -62,16 +62,17 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     }
   }
 
-  const dialog=<dialog ref={dialogRef} onCancel={event=>{event.preventDefault();cancel();}} aria-labelledby="email-otp-title"
+  const dialog=<dialog ref={dialogRef} onCancel={event=>{event.preventDefault();cancel();}} aria-labelledby="email-otp-title" aria-describedby="otp-delivery-description"
     className="nimbus-email-otp m-auto w-[min(420px,calc(100vw-32px))] rounded-3xl border border-[var(--nb-border)] bg-[var(--nb-surface-raised)] p-6 text-[var(--nb-text)] shadow-2xl">
     <form onSubmit={submit} className="space-y-5">
       <div className="text-center">
-        <div aria-hidden className={"nimbus-otp-indicator mx-auto mb-4 grid size-14 place-items-center rounded-full border text-2xl "+(state==="success"?"nimbus-otp-good":state==="wrong"||state==="expired"?"nimbus-otp-bad":"border-white/15 bg-white/5")}>{state==="success"?"✓":state==="wrong"||state==="expired"?"!":"✉"}</div>
-        <h2 id="email-otp-title" className="text-xl font-semibold">{method==="discord"?"Discord verification":"Verify your email"}</h2>
-        <p className="mt-2 text-sm text-muted">{method==="discord"?"Enter the eight-digit code sent to your Discord DMs.":"Enter the six-digit code sent to your email."} It expires in five minutes.</p>
+        <div aria-hidden className={"nimbus-otp-indicator mx-auto mb-4 grid size-14 place-items-center rounded-full border text-2xl "+(state==="success"?"nimbus-otp-good":state==="wrong"||state==="expired"?"nimbus-otp-bad":"border-white/15 bg-white/5")}>{state==="success"?"✓":state==="wrong"||state==="expired"?"!":method==="discord"?"DM":"✉"}</div>
+        <h2 id="email-otp-title" className="text-xl font-semibold">{method==="discord"?"Check your Discord DMs":"Verify your email"}</h2>
+        <p id="otp-delivery-description" className="mt-2 text-sm text-muted">{method==="discord"?"Your 8-digit security code was sent by the Nimbus Discord bot in a direct message.":"Your 6-digit registration code was sent to your email."} It expires in five minutes.</p>
+        {method==="discord"&&<p className="mt-3 rounded-xl border border-indigo-400/25 bg-indigo-500/10 p-3 text-xs leading-relaxed">Open Discord → Direct Messages → Nimbus bot. This code is not sent by email. Never share your verification code.</p>}
       </div>
       <div>
-        <label className="label" htmlFor="nimbus-email-code">Verification code</label>
+        <label className="label" htmlFor="nimbus-email-code">{method==="discord"?"Discord DM code":"Email verification code"}</label>
         <input ref={inputRef} id="nimbus-email-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={digits} pattern={"[0-9]{"+digits+"}"} required
           className={"input w-full text-center font-mono text-2xl tracking-[.35em] "+(state==="wrong"||state==="expired"?"nimbus-otp-input-bad":"")}
           aria-invalid={state==="wrong"||state==="expired"} disabled={state==="checking"||state==="success"||state==="expired"}
