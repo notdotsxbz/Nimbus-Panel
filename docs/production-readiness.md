@@ -47,7 +47,7 @@ This document maps the supplied production-readiness checklist to the repository
 ### Reliability and observability
 
 - [ ] Define MongoDB replica-set/managed-cluster topology, encrypted off-host backups, restore drills and PITR retention. Customer workload archives are not control-plane database backups.
-- [ ] Add structured JSON logs with a validated correlation ID carried from reverse proxy through web/API to node-agent. Never log OTPs, tokens, secret-bearing bodies or uploaded contents.
+- [ ] Propagate the correlation ID through node-agent calls, background jobs and reverse-proxy logs. Keep logs free of OTPs, tokens, secret-bearing bodies and uploaded contents.
 - [ ] Add OpenTelemetry traces and metrics only when an OTLP collector/backend is deployed and retention/access controls are set.
 - [ ] Add circuit breakers/backoff only around idempotent upstream calls; keep destructive operations fail-closed and avoid blind retries.
 - [ ] Set P95/P99 latency and error-rate SLOs, then connect alerting to an external metrics backend.
