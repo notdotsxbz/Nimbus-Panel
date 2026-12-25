@@ -143,7 +143,7 @@ test("admin AI connection test uses only free routing and diagnoses provider err
 test("Resend email OTP is opt-in, stored as a hash and consumed once; Discord takes precedence",async()=>{
  const {EmailOtp}=require("../apps/api/dist/modules/auth/email-otp.js");
  const previous={...process.env},original=global.fetch;
- const user={_id:new Types.ObjectId(),email:"customer@example.org",tokenVersion:2},sent=[];
+ const user={_id:new Types.ObjectId(),email:"customer@example.org",tokenVersion:2,registrationEmailOtpPending:true},sent=[];
  let row=null;
  const model={
   createIndexes:async()=>{},
@@ -160,22 +160,23 @@ test("Resend email OTP is opt-in, stored as a hash and consumed once; Discord ta
   },
   updateOne:async(_q,u)=>Object.assign(row,u.$set),
  };
- const svc=new EmailOtp({findById:()=>({select:async()=>user})},model,{emailOtpCredentials:async()=>({enabled:process.env.NIMBUS_EMAIL_OTP_ENABLED==="true",apiKey:process.env.RESEND_API_KEY,fromEmail:process.env.RESEND_FROM_EMAIL})});
+ const svc=new EmailOtp({findById:()=>({select:async()=>user}),updateOne:async()=>({matchedCount:1})},model,{emailOtpCredentials:async()=>({enabled:process.env.NIMBUS_EMAIL_OTP_ENABLED==="true",apiKey:process.env.RESEND_API_KEY,fromEmail:process.env.RESEND_FROM_EMAIL})});
  try{
   process.env.NIMBUS_EMAIL_OTP_ENABLED="false";
   process.env.RESEND_API_KEY="re_test";process.env.RESEND_FROM_EMAIL="verify@example.org";
-  assert.equal(await svc.loginChallenge(String(user._id)),null);
+  assert.equal(await svc.registrationChallenge(String(user._id)),null);
   process.env.NIMBUS_EMAIL_OTP_ENABLED="true";
   global.fetch=async(url,options)=>{assert.equal(url,"https://api.resend.com/emails");sent.push(JSON.parse(options.body));return Response.json({id:"message"});};
-  const result=await svc.loginChallenge(String(user._id));
+  const result=await svc.registrationChallenge(String(user._id));
   assert.equal(result.mfaMethod,"email");assert.equal(sent[0].to[0],user.email);
   const code=sent[0].text.match(/code is: (\d{6})/)[1];assert.notEqual(row.otpHash,code);assert.notEqual(row.challenge,result.challengeId);
-  await assert.rejects(svc.loginChallenge(String(user._id)),/Wait one minute/);
+  await assert.rejects(svc.registrationChallenge(String(user._id)),/Wait one minute/);
   await assert.rejects(svc.verify(result.challengeId,code==="000000"?"111111":"000000"),/Invalid verification/);
   assert.equal(await svc.verify(result.challengeId,code),user);
+  assert.equal(user.registrationEmailOtpPending,false);
   await assert.rejects(svc.verify(result.challengeId,code),/expired/);
   user.discordMfaId="existing-factor";
-  await assert.rejects(svc.loginChallenge(String(user._id)),/Discord/);
+  await assert.rejects(svc.registrationChallenge(String(user._id)),/Discord/);
  }finally{global.fetch=original;for(const key of ["NIMBUS_EMAIL_OTP_ENABLED","RESEND_API_KEY","RESEND_FROM_EMAIL"]){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}}
 });
 
@@ -216,17 +217,20 @@ test("administrators can save encrypted Resend credentials, test, enable, disabl
   assert.equal((await svc.emailOtpStatus()).storedEnabled,true);
   delete process.env.NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE;
   assert.equal((await svc.saveEmailOtp({enabled:false},admin.id)).enabled,false);
-  await svc.saveEmailOtp({apiKey:"re_other"},admin.id);
+  await svc.saveEmailOtp({apiKey:"re_other",templateId:"nimbus-register",otpVariable:"CODE"},admin.id);
+  assert.equal((await svc.emailOtpStatus()).templateId,"nimbus-register");
+  assert.equal((await svc.emailOtpStatus()).otpVariable,"CODE");
   assert.equal((await svc.emailOtpStatus()).testedAt,null);
   await assert.rejects(svc.markEmailOtpTested(snapshot,admin.id),/changed/);
   await assert.rejects(svc.saveEmailOtp({enabled:true},admin.id),/test email/);
  }finally{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}}
 });
 
-test("login and registration use the same server-verified animated OTP dialog",async()=>{
+test("only registration uses the server-verified animated OTP dialog",async()=>{
  const {readFileSync}=await import("node:fs");
  const web=path=>readFileSync(new URL("../apps/web/src/"+path,import.meta.url),"utf8");
- for(const page of ["app/login/page.tsx","app/register/page.tsx"]){
+ assert.doesNotMatch(web("app/login/page.tsx"),/useEmailOtpVerification/);
+ for(const page of ["app/register/page.tsx"]){
   const source=web(page);assert.match(source,/useEmailOtpVerification\(\)/);assert.match(source,/\{emailOtpDialog\}/);assert.match(source,/verifyEmailOtp\)/);
  }
  const dialog=web("components/email-otp-verification.tsx");
@@ -234,4 +238,27 @@ test("login and registration use the same server-verified animated OTP dialog",a
  assert.match(dialog,/setState\("success"\)/);assert.match(dialog,/Incorrect OTP/);
  assert.match(web("app/globals.css"),/nimbus-otp-good/);assert.match(web("app/globals.css"),/nimbus-otp-bad/);
  assert.match(web("app/admin/portal/page.tsx"),/Resend · Email OTP/);
+});
+
+test("registration email OTP cannot be bypassed using normal Firebase login",async()=>{
+ const {AuthController}=require("../apps/api/dist/modules/auth/auth.controller.js");
+ const user={_id:new Types.ObjectId(),role:"customer",email:"customer@example.org",username:"testuser",firebaseUid:"uid",registrationEmailOtpPending:true};
+ const svc=new AuthController({findByFirebaseUid:async()=>user,recordLogin:async()=>{}},{signAsync:async()=>"session"},{captchaCredentials:async()=>({enabled:false}),verifyIdToken:async()=>({uid:"uid",email:user.email})},{log:async()=>{}},{loginChallenge:async()=>null},{assertAccess:async()=>{}},{requireTerms:async()=>"",accepted:async()=>{}},{registrationChallenge:async()=>{throw Error("Login must not send email")}});
+ const res={cookie(){}};await assert.rejects(svc.firebaseLogin({idToken:"token"},res),/registration page/);
+ user.registrationEmailOtpPending=false;
+ assert.equal((await svc.firebaseLogin({idToken:"token"},res)).token,"session");
+});
+
+test("custom published Resend template uses the configured string OTP variable for the test email",async()=>{
+ const {EmailOtp}=require("../apps/api/dist/modules/auth/email-otp.js");
+ const original=global.fetch;
+ const cfg={enabled:false,apiKey:"re_test",fromEmail:"verify@example.org",templateId:"nimbus-otp",otpVariable:"CODE"};
+ let payload;
+ const svc=new EmailOtp({findById:()=>({select:async()=>({email:"admin@example.org"})})},{},{emailOtpCredentials:async()=>cfg,markEmailOtpTested:async()=>({configured:true})});
+ try{
+  global.fetch=async(_url,options)=>{payload=JSON.parse(options.body);return Response.json({id:"message"});};
+  await svc.test(admin.id);
+  assert.deepEqual(payload.template,{id:"nimbus-otp",variables:{CODE:"000000"}});
+  assert.equal(payload.text,undefined);assert.match(payload.subject,/not a valid code/);
+ }finally{global.fetch=original;}
 });
