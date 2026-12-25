@@ -151,6 +151,7 @@ export class DiscordBridge {
   private safeFilePath(value:unknown):string{
     if(typeof value!=="string"||value.length>1024||value.includes("\\")||/[\x00-\x1f\x7f]/.test(value))throw new BadRequestException("Invalid file path");
     const raw=value.trim().replace(/^\/+|\/+$/g,"");
+    if(raw===""||raw===".")return "/";
     const parts=raw?raw.split("/").filter(Boolean):[];
     if(parts.some(part=>part===".."||part==="."))throw new BadRequestException("Parent-directory traversal is not allowed");
     return "/"+parts.join("/");
