@@ -1,6 +1,5 @@
 "use client";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
-import { useEmailOtpVerification } from "@/components/email-otp-verification";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
@@ -23,7 +22,6 @@ type GoogleIdentity = {
 
 export default function LoginPage() {
   const router = useRouter();
-  const {verifyEmailOtp,dialog:emailOtpDialog}=useEmailOtpVerification();
   const {content,error:termsError}=usePortalContent();
   const [accepted,setAccepted]=useState<string>();
   const consent=useRef<string|undefined>(undefined);
@@ -58,7 +56,7 @@ export default function LoginPage() {
           setBusy(true);
           setError(null);
           try {
-            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current, verifyEmailOtp);
+            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current);
             router.replace(session.redirect);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Google sign-in failed");
@@ -99,7 +97,7 @@ export default function LoginPage() {
       active = false;
       if (script?.parentNode) script.parentNode.removeChild(script);
     };
-  }, [router,verifyEmailOtp]);
+  }, [router]);
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -107,7 +105,7 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const session = await firebaseLogin(email.trim(), password, captcha.current, accepted, verifyEmailOtp);
+      const session = await firebaseLogin(email.trim(), password, captcha.current, accepted);
       router.replace(session.redirect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
@@ -118,7 +116,6 @@ export default function LoginPage() {
   return (
     <main className="nimbus-auth-layout relative grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
       <AuthArtwork content={content}/>
-      {emailOtpDialog}
       <div className="relative z-10 flex min-w-0 min-h-dvh items-center justify-center px-5 py-10">
       <div className="glass-raised animate-rise w-full max-w-sm p-8">
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
