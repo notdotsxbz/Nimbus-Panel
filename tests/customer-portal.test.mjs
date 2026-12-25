@@ -310,6 +310,21 @@ test("Discord bridge verifies service secret, requires fresh 2FA, binds one-time
  }finally{if(prev===undefined)delete process.env.PANEL_BRIDGE_TOKEN;else process.env.PANEL_BRIDGE_TOKEN=prev;}
 });
 
+test("Discord bridge resolves unique human-readable server names only within the linked customer's services",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const id=new Types.ObjectId(),actor={id:String(new Types.ObjectId()),role:"customer"};
+ let visible=[{_id:id,name:"Survival SMP"}];
+ const services={
+  listFor:async(user,_filter,permission)=>{assert.equal(user.id,actor.id);assert.equal(permission,"overview");return visible;},
+  get:async(serviceId,user,permission)=>{assert.equal(serviceId,String(id));assert.equal(user.id,actor.id);assert.equal(permission,"overview");return visible[0];},
+ };
+ const bridge=new DiscordBridge({}, {}, services, {}, {}, {}, {}, {}, {}, {}, {});
+ assert.equal(await bridge.owned("Survival SMP",actor),String(id));
+ await assert.rejects(bridge.owned("Another Customer Server",actor),/Service not found/);
+ visible=[{_id:id,name:"Survival SMP"},{_id:new Types.ObjectId(),name:"Survival SMP"}];
+ await assert.rejects(bridge.owned("Survival SMP",actor),/More than one/);
+});
+
 test("Discord setup rotates session without logging out the confirming browser",async()=>{
  const {AuthController}=require("../apps/api/dist/modules/auth/auth.controller.js");
  const user={_id:new Types.ObjectId(),role:"customer",email:"c@example.org",username:"c",tokenVersion:3,discordMfaId:"123456789012345678"};
