@@ -28,11 +28,13 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     const request=pending.current;
     if(!request)throw new ApiError(401,"Verification challenge is no longer active.");
     setBusy(true);
+    let animationPending=false;
     try{
       const endpoint=request.method==="email"?"/auth/email-otp/verify":"/auth/discord-mfa/verify";
       const session=await api.post<AuthSession>(endpoint,{challengeId:request.challengeId,code});
       if(pending.current!==request)throw new ApiError(401,"Verification was cancelled.");
       verifiedSession.current=session;
+      animationPending=true;
       return {ok:true,attemptsLeft:5};
     }catch(error){
       if(error instanceof ApiError&&error.status===401){
@@ -48,7 +50,7 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
       }
       throw error;
     }finally{
-      setBusy(false);
+      if(!animationPending)setBusy(false);
     }
   },[]);
 
@@ -98,7 +100,7 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     };
     updateTheme();
     const observer=new MutationObserver(updateTheme);
-    observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-color-mode"]});
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-color-mode","style","class"]});
     return ()=>observer.disconnect();
   },[]);
 
