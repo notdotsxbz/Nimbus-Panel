@@ -244,13 +244,19 @@ export class AuthController {
     this.requireFresh(user);
     return this.discord.setup(user.id,body.discordId??"",body.disable===true);
   }
+  @Post("discord-mfa/oauth/start") @Throttle({default:{ttl:60000,limit:3}})
+  discordOAuthStart(@CurrentUser() user:AuthUser){this.requireFresh(user);return this.discord.oauthStart(user.id);}
+  @Post("discord-mfa/oauth/complete") @Throttle({default:{ttl:60000,limit:3}})
+  discordOAuthComplete(@CurrentUser() user:AuthUser,@Body() body:{code?:unknown;state?:unknown}){this.requireFresh(user);return this.discord.oauthComplete(user.id,body?.code,body?.state);}
   @Post("discord-mfa/confirm")
   @Throttle({default:{ttl:60000,limit:10}})
   async confirmMfa(@CurrentUser() user:AuthUser,@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
     this.requireFresh(user);
-    await this.discord.verify(body.challengeId,body.code,"setup",user.id);
-    res.clearCookie(JWT_COOKIE,this.cookieOptions());
-    return {ok:true};
+    const updated=await this.discord.verify(body.challengeId,body.code,"setup",user.id);
+    // Revoke old sessions by version, then issue a replacement only to the confirming session.
+    const token=await this.signSession(updated,Boolean(updated.discordMfaId));
+    this.setCookie(res,token);
+    return {ok:true,token,user:this.publicUser(updated),redirect:this.routeForRole(updated.role)};
   }
   @Public()
   @Post("discord-mfa/verify")
@@ -260,7 +266,7 @@ export class AuthController {
     const user=await this.discord.verify(body.challengeId,body.code,"login");
     await this.users.recordLogin(user._id.toString(),true);
     await this.maintenance.assertAccess(user.role);
-    const token=await this.signSession(user);
+    const token=await this.signSession(user,true);
     this.setCookie(res,token);
     return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
   }
@@ -279,7 +285,7 @@ export class AuthController {
     return {...this.publicUser(full),createdAt:full.createdAt};
   }
 
-  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number; registrationEmailOtpPending?: boolean }) {
+  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number; registrationEmailOtpPending?: boolean }, discordMfaVerified=false) {
     if(user.registrationEmailOtpPending)throw new UnauthorizedException("Complete registration email verification first.");
     await this.maintenance.assertAccess(user.role);
     await this.audit.log({actorId:String(user._id),action:"auth.login",sensitive:true});
@@ -290,6 +296,7 @@ export class AuthController {
       role: user.role,
       mustChangePassword: user.mustChangePassword ?? false,
       tokenVersion: user.tokenVersion ?? 0,
+      discordMfaVerified,
     }, { expiresIn: "7d" });
   }
 
