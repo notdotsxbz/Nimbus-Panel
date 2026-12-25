@@ -1,6 +1,7 @@
 "use client";
 
-import {useRef,type CSSProperties,type ChangeEvent} from "react";
+import "./otp-domino-input.css";
+import {useRef,type CSSProperties,type ChangeEvent,type RefObject} from "react";
 
 type VerificationState="idle"|"checking"|"wrong"|"success"|"expired";
 
@@ -11,6 +12,7 @@ type OtpDominoInputProps={
   disabled?:boolean;
   state:VerificationState;
   id?:string;
+  inputRef?:RefObject<HTMLInputElement|null>;
 };
 
 /**
@@ -18,8 +20,9 @@ type OtpDominoInputProps={
  * One real input remains the source of truth for keyboard entry, paste,
  * mobile one-time-code autofill and screen readers. The domino row is visual only.
  */
-export function OtpDominoInput({digits,value,onChange,disabled=false,state,id="nimbus-otp-code"}:OtpDominoInputProps){
-  const input=useRef<HTMLInputElement>(null);
+export function OtpDominoInput({digits,value,onChange,disabled=false,state,id="nimbus-otp-code",inputRef}:OtpDominoInputProps){
+  const localInput=useRef<HTMLInputElement>(null);
+  const input=inputRef??localInput;
   const normalized=Number.isInteger(digits)&&digits>=4&&digits<=10?digits:6;
   function changed(event:ChangeEvent<HTMLInputElement>){
     onChange(event.target.value.replace(/[^0-9]/g,"").slice(0,normalized));
@@ -29,7 +32,7 @@ export function OtpDominoInput({digits,value,onChange,disabled=false,state,id="n
       className="nimbus-domino-input"
       data-state={state}
       data-complete={value.length===normalized}
-      style={{"--otp-count":normalized} as CSSProperties}
+      style={{"--otp-count":normalized,"--otp-progress":String((value.length/normalized)*100)} as CSSProperties}
       onClick={()=>input.current?.focus({preventScroll:true})}
     >
       <input
