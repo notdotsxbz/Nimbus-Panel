@@ -99,7 +99,16 @@ export class PortalContentService{
 export class HostingAssistant{
   private readonly logger=new Logger(HostingAssistant.name);
   constructor(@InjectConnection() private readonly db:Connection,private readonly integrations:IntegrationsService){}
-  async state(){return {enabled:!!await this.integrations.openRouterKey().catch(()=>null)};}
+  async state(){
+    try {return {enabled:!!await this.integrations.openRouterKey()};}
+    catch {this.logger.warn("OpenRouter settings could not be decrypted");return {enabled:false};}
+  }
+  async test(){
+    const key=await this.integrations.openRouterKey().catch(()=>null);
+    if(!key)throw new ServiceUnavailableException("OpenRouter key is missing or cannot be decrypted. Save it again in Customer Experience.");
+    await this.complete(key,[{role:"user",content:"Reply with a short greeting to confirm the hosting assistant connection."}]);
+    return {ok:true};
+  }
   async services(actor:AuthUser){
     const rows=await this.db.collection("services").find({ownerId:new Types.ObjectId(actor.id),deletionPending:{$ne:true}},{projection:{name:1,type:1}}).limit(50).toArray();
     return rows.map(r=>({id:String(r._id),name:r.name,type:r.type}));
@@ -129,9 +138,15 @@ export class HostingAssistant{
     return result.answer;
   }
   private async complete(key:string,messages:{role:string;content:string}[]){
-    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:400,provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(16000),redirect:"error"});}catch{throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
+    let result:Response;try{result=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({model:FREE_MODEL,messages,max_tokens:800,provider:{data_collection:"deny",max_price:{prompt:0,completion:0},sort:"latency"}}),signal:AbortSignal.timeout(24000),redirect:"error"});}catch{throw new ServiceUnavailableException("Assistant is temporarily unavailable. Please try again or contact support.");}
     if(result.status===429)throw new ServiceUnavailableException("Assistant is busy. Please try again later or contact support.");
-    if(!result.ok){this.logger.warn("OpenRouter request failed with HTTP "+result.status);throw new ServiceUnavailableException("Assistant could not respond. Contact support if this continues.");}
+    if(!result.ok){
+      this.logger.warn("OpenRouter request failed with HTTP "+result.status);
+      if(result.status===401||result.status===403)throw new ServiceUnavailableException("OpenRouter refused the configured key or permissions. Ask an administrator to test the connection.");
+      if(result.status===402)throw new ServiceUnavailableException("OpenRouter cannot serve the free request with this account. No paid fallback was attempted.");
+      if(result.status===404||result.status===503)throw new ServiceUnavailableException("No eligible free AI provider is available under the current privacy settings. Try again later.");
+      throw new ServiceUnavailableException("Assistant could not respond (provider HTTP "+result.status+"). Contact support if this continues.");
+    }
     const data=await result.json().catch(()=>null) as {choices?:{message?:{content?:unknown}}[]};
     const answer=data?.choices?.[0]?.message?.content;
     if(typeof answer!=="string"||!answer.trim()){this.logger.warn("OpenRouter returned an empty or malformed answer");throw new ServiceUnavailableException("Assistant returned no answer. Please try again.");}
@@ -156,6 +171,7 @@ class PortalController{
   @Get("assistant") assistantStatus(){return this.assistant.state();}
   @Get("assistant/services") services(@CurrentUser() actor:AuthUser){return this.assistant.services(actor);}
   @Post("assistant/chat") @Throttle({default:{ttl:60000,limit:5}}) ask(@Body() body:{message?:unknown;history?:unknown;serviceId?:unknown},@CurrentUser() actor:AuthUser){return this.assistant.ask(actor,body);}
+  @Roles("owner","admin") @Post("assistant/test") @Throttle({default:{ttl:60000,limit:3}}) testAssistant(){return this.assistant.test();}
   @Roles("owner","admin") @Patch("assistant") async configure(@Body() body:{apiKey?:unknown},@CurrentUser() actor:AuthUser){await this.integrations.saveOpenRouterKey(body.apiKey,actor.id);await this.audit.log({actorId:actor.id,action:"portal.assistant.configuration",sensitive:true});return this.assistant.state();}
 }
 @Global()
