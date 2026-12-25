@@ -1,9 +1,10 @@
 # Nimbus email verification with Resend
 
-Nimbus supports optional email verification after existing sign-in. A user
-must first authenticate through the existing Firebase or installer-owner flow.
-If the user has configured Discord MFA, that factor remains mandatory instead.
-This is not passwordless login; it does not create accounts or replace Firebase.
+Nimbus supports optional email verification for new self-registrations only.
+Existing users do not receive email OTP on normal login. Existing Discord
+MFA remains mandatory. When enabled, a new registration is pending until
+the code is verified; trying to log in before completion directs the user
+back to registration. Existing accounts are not retroactively marked pending.
 
 ## Verify the sending domain
 
@@ -31,10 +32,10 @@ https://resend.com/docs/dashboard/api-keys/permissions.
    your inbox, including spam/junk if needed. API acceptance alone does not
    prove delivery.
 4. Turn **Nimbus email OTP** on and confirm. Changes take effect for new
-   logins and registrations without an API restart. Test in a private browser
+   registrations without an API restart. Test in a private browser
    window while retaining an existing administrator session and SSH access.
 
-Users without Discord MFA receive a six-digit code at their stored email.
+New self-registrations receive a six-digit code at their stored email.
 The verification dialog shows a green success animation after the backend
 verifies the code, or red feedback if verification fails. The code expires
 in five minutes, has a one-minute cooldown before a new challenge can be
@@ -45,6 +46,25 @@ Disable OTP before changing its credentials; test again and re-enable after
 confirming delivery. Legacy environment settings (`RESEND_API_KEY`,
 `RESEND_FROM_EMAIL`, `NIMBUS_EMAIL_OTP_ENABLED`) remain supported until you
 save database settings, which then take precedence.
+
+## Custom Resend template
+
+1. Open Resend → Templates, create or open your OTP template, and add a
+   string variable named `OTP` (or another name such as `CODE`).
+   Insert it in the email body, e.g. `{{{OTP}}}`, and publish the template.
+2. Copy its ID or alias. In Nimbus, disable registration OTP temporarily,
+   paste the ID/alias and exact variable name in Customer Experience, and
+   save credentials. The saved API key is retained when left blank.
+3. Send a test email. The template preview receives the placeholder
+   `000000` and is not a usable OTP. Verify the code appears in the email
+   and re-enable registration OTP.
+4. Register a test account to verify the real six-digit code. Leave the
+   template ID blank to use the built-in email. Additional required
+   template variables must have defaults in Resend.
+
+See https://resend.com/blog/introducing-templates for template syntax.
+Publishing a new revision under the same template ID does not require a
+Nimbus code update; test the revised template before relying on it.
 
 ## Recovery
 

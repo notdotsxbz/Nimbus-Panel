@@ -90,7 +90,7 @@ export class UsersService implements OnModuleInit {
     return this.users.findById(id);
   }
 
-  async createFirebaseUser(uid: string, email: string, displayName?: string, requestedUsername?: string) {
+  async createFirebaseUser(uid: string, email: string, displayName?: string, requestedUsername?: string, registrationEmailOtpPending = false) {
     const normalizedEmail = email.toLowerCase().trim();
     const username = requestedUsername?.trim().toLowerCase();
     if (username) {
@@ -111,6 +111,7 @@ export class UsersService implements OnModuleInit {
         email: normalizedEmail,
         username: finalUsername,
         firebaseUid: uid,
+        registrationEmailOtpPending,
         displayName,
         role: "customer",
       });

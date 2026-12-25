@@ -6,7 +6,7 @@ import { environmentCaptcha, verifyCaptcha, type CaptchaCredentials } from "../a
 import { env } from "../../config/env";
 import { IntegrationSetting, IntegrationSettingDocument } from "./integration.schema";
 
-export type EmailOtpConfig = {apiKey:string;fromEmail:string;enabled:boolean;testedAt?:string};
+export type EmailOtpConfig = {apiKey:string;fromEmail:string;enabled:boolean;templateId?:string;otpVariable?:string;testedAt?:string};
 const validResendKey=(value:string)=>/^re_[A-Za-z0-9_-]{1,250}$/.test(value);
 const validResendFrom=(value:string)=>value.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_~|-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(value);
 type MinecraftDnsConfig = { domain: string; token: string; zoneId: string };
@@ -54,7 +54,7 @@ export class IntegrationsService implements OnModuleInit {
     const {row,config}=await this.storedEmailOtp();
     const emergencyDisabled=process.env.NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE==="true";
     return {enabled:config.enabled&&!emergencyDisabled,storedEnabled:config.enabled,configured:validResendKey(config.apiKey)&&validResendFrom(config.fromEmail),
-      keyConfigured:validResendKey(config.apiKey),fromEmail:config.fromEmail, testedAt:config.testedAt??null,
+      keyConfigured:validResendKey(config.apiKey),fromEmail:config.fromEmail,templateId:config.templateId??"",otpVariable:config.otpVariable??"OTP", testedAt:config.testedAt??null,
       source:row?"settings":config.apiKey||config.fromEmail?"environment":"none",emergencyDisabled};
   }
   private async writeEmailOtp(row:{encryptedValue:string}|null,config:EmailOtpConfig,actorId:string){
@@ -64,7 +64,7 @@ export class IntegrationsService implements OnModuleInit {
       if(!result.matchedCount&&!result.upsertedCount)throw new ConflictException("Email settings changed. Reload and try again.");
     }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Email settings changed. Reload and try again.");throw error;}
   }
-  async saveEmailOtp(dto:{apiKey?:unknown;fromEmail?:unknown;enabled?:unknown},actorId:string){
+  async saveEmailOtp(dto:{apiKey?:unknown;fromEmail?:unknown;templateId?:unknown;otpVariable?:unknown;enabled?:unknown},actorId:string){
     if(!dto||typeof dto!=="object")throw new BadRequestException("Invalid email settings");
     const {row,config:previous}=await this.storedEmailOtp();
     if(dto.enabled!==undefined&&typeof dto.enabled!=="boolean")throw new BadRequestException("Choose whether email OTP is enabled");
@@ -72,19 +72,23 @@ export class IntegrationsService implements OnModuleInit {
     if(dto.fromEmail!==undefined&&typeof dto.fromEmail!=="string")throw new BadRequestException("Invalid sender email");
     const apiKey=typeof dto.apiKey==="string"&&dto.apiKey.trim()?dto.apiKey.trim():previous.apiKey;
     const fromEmail=typeof dto.fromEmail==="string"?dto.fromEmail.trim():previous.fromEmail;
-    const changed=apiKey!==previous.apiKey||fromEmail!==previous.fromEmail;
+    if(dto.templateId!==undefined&&(typeof dto.templateId!=="string"||!/^[-A-Za-z0-9_]{0,128}$/.test(dto.templateId.trim())))throw new BadRequestException("Invalid Resend template ID or alias");
+    if(dto.otpVariable!==undefined&&(typeof dto.otpVariable!=="string"||!/^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(dto.otpVariable.trim())))throw new BadRequestException("Invalid OTP template variable name");
+    const templateId=typeof dto.templateId==="string"?dto.templateId.trim():previous.templateId??"";
+    const otpVariable=typeof dto.otpVariable==="string"?dto.otpVariable.trim():previous.otpVariable??"OTP";
+    const changed=apiKey!==previous.apiKey||fromEmail!==previous.fromEmail||templateId!==(previous.templateId??"")||otpVariable!==(previous.otpVariable??"OTP");
     const enabled=typeof dto.enabled==="boolean"?dto.enabled:previous.enabled;
     if(changed&&previous.enabled&&enabled)throw new BadRequestException("Disable email OTP before replacing its credentials");
     if((changed||enabled)&&(!validResendKey(apiKey)||!validResendFrom(fromEmail)))throw new BadRequestException("Enter a valid Resend sending key and verified sender email");
     const testedAt=changed?undefined:previous.testedAt;
     if(enabled&&process.env.NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE==="true")throw new BadRequestException("Remove the VPS emergency-disable flag before enabling email OTP");
     if(enabled&&!previous.enabled&&!testedAt)throw new BadRequestException("Send a successful test email before enabling email OTP");
-    await this.writeEmailOtp(row,{apiKey,fromEmail,enabled,testedAt},actorId);
+    await this.writeEmailOtp(row,{apiKey,fromEmail,enabled,templateId,otpVariable,testedAt},actorId);
     return this.emailOtpStatus();
   }
   async markEmailOtpTested(snapshot:EmailOtpConfig,actorId:string){
     const {row,config}=await this.storedEmailOtp();
-    if(config.apiKey!==snapshot.apiKey||config.fromEmail!==snapshot.fromEmail)throw new ConflictException("Email settings changed. Test the current settings again.");
+    if(config.apiKey!==snapshot.apiKey||config.fromEmail!==snapshot.fromEmail||(config.templateId??"")!==(snapshot.templateId??"")||(config.otpVariable??"OTP")!==(snapshot.otpVariable??"OTP"))throw new ConflictException("Email settings changed. Test the current settings again.");
     await this.writeEmailOtp(row,{...config,testedAt:new Date().toISOString()},actorId);
     return this.emailOtpStatus();
   }
