@@ -348,6 +348,19 @@ export class DiscordBridge {
     }
     throw new NotFoundException("Unsupported plugin action");
   }
+  async accountActivity(discordId:string){
+    const {actor}=await this.actor(discordId);
+    const services=await this.services.listFor(actor,{},"logs");
+    const activity=services.flatMap((service:any)=>(service.activity??[]).map((item:any)=>({server:service.name,at:item.at,action:item.action,ok:item.ok,detail:typeof item.detail==="string"?item.detail.slice(0,160):undefined})))
+      .sort((a:any,b:any)=>new Date(b.at??0).getTime()-new Date(a.at??0).getTime()).slice(0,20);
+    return {data:{activity}};
+  }
+  async usage(discordId:string){
+    const {actor}=await this.actor(discordId);
+    const services=await this.services.listFor(actor,{},"overview");
+    const sum=(key:"cpuPercent"|"ramMb"|"diskGb")=>services.reduce((total:any,service:any)=>total+(Number.isFinite(Number(service[key]))?Number(service[key]):0),0);
+    return {data:{serviceCount:services.length,resources:{cpuPercentAllocated:sum("cpuPercent"),memoryAllocatedMb:sum("ramMb"),diskAllocatedGb:sum("diskGb")},byStatus:services.reduce((out:any,service:any)=>{const status=String(service.status??"unknown");out[status]=(out[status]??0)+1;return out;},{})}};
+  }
   async profile(discordId:string){
     const {actor}=await this.actor(discordId);
     const services=await this.services.listFor(actor,{},"overview");
