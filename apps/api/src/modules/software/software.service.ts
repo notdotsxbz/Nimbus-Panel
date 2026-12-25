@@ -1,4 +1,4 @@
-import { HOSTING_PRESETS, EXISTING_IMAGES, releaseChannel, parseUbuntuLts } from "./hosting-presets";
+import { HOSTING_PRESETS, EXISTING_IMAGES, releaseChannel, parseUbuntuLts, OS_RELEASE_PAGES, parseOsReleasePage } from "./hosting-presets";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout, loaderGameVersion } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -249,7 +249,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     this.validateInstallation(input.installationConfig ?? {});
     const createFrequency = input.syncFrequency ?? "manual";
     if (!["manual", "6h", "12h", "24h", "7d"].includes(createFrequency)) throw new BadRequestException("Invalid sync frequency");
-    if (input.autoSync && createFrequency === "manual") throw new BadRequestException("Choose a sync frequency when automatic sync is enabled");
+    if(input.autoSync)throw new BadRequestException("Create the entry and successfully sync its source manually before enabling scheduled synchronization");
     const software = await this.catalog.create({
       name: input.name.trim(), identifier: input.identifier, description: input.description ?? "",
       officialWebsite: input.officialWebsite ?? "", dockerImage: input.dockerImage ?? "", iconUrl: input.iconUrl ?? "",
@@ -273,6 +273,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (input.installationConfig) this.validateInstallation(input.installationConfig);
     const nextFrequency = input.syncFrequency ?? software.syncFrequency;
     const nextAutoSync = input.autoSync ?? software.autoSync;
+    if(nextAutoSync&&(input.sourceType&&input.sourceType!==software.sourceType||input.sourceConfig&&JSON.stringify(input.sourceConfig)!==JSON.stringify(software.sourceConfig)))throw new BadRequestException("Disable scheduled sync before changing its source, then verify it manually");
     if(input.autoSync===true&&!software.autoSync&&(!software.lastSyncedAt||software.lastSyncStatus!=="success"||input.sourceType&&input.sourceType!==software.sourceType||input.sourceConfig&&JSON.stringify(input.sourceConfig)!==JSON.stringify(software.sourceConfig)))throw new BadRequestException("Successfully sync the configured source manually before enabling scheduled synchronization");
     if (!["manual", "6h", "12h", "24h", "7d"].includes(nextFrequency)) throw new BadRequestException("Invalid sync frequency");
     if (nextAutoSync && nextFrequency === "manual") throw new BadRequestException("Choose a sync frequency when automatic sync is enabled");
@@ -335,7 +336,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (existing) throw new BadRequestException("That version already exists");
     const version = await this.versions.create({
       softwareId: software._id, version: input.version.trim(), releaseName: input.releaseName ?? "",
-      releaseDate: input.releaseDate, channel: input.channel ?? "stable", prerelease: input.prerelease ?? false,
+      releaseDate: input.releaseDate, channel: releaseChannel(input.version,!!input.prerelease,input.channel==="lts"), prerelease: !["stable","lts"].includes(releaseChannel(input.version,!!input.prerelease,input.channel==="lts")),
       recommended: false, deprecated: false, publicationStatus: "pending", sourceUrl: input.sourceUrl ?? "",
       compatibility: input.compatibility ?? [], architectures: input.architectures ?? [], operatingSystems: input.operatingSystems ?? [],
       compatible: input.compatible ?? this.assessCompatibility(software, input).compatible,
@@ -383,6 +384,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
           metadata: item.metadata ?? {}, importedAt: new Date(),
         } }, { upsert: true });
         if (result.upsertedCount) imported++; else {
+          if(item.deprecated===true&&["ubuntu-lts","os-release-page"].includes(software.sourceType))await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{deprecated:true}});
           if(software.sourceType==="dockerhub-tags"&&item.metadata?.digest)await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{metadata:item.metadata,architectures:item.architectures??[],operatingSystems:item.operatingSystems??[],sourceId:item.sourceId??""}});
           skipped++;
         }
@@ -424,6 +426,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
             { upsert: true },
           );
           if (result.upsertedCount) imported++; else {
+          if(item.deprecated===true&&["ubuntu-lts","os-release-page"].includes(software.sourceType))await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{deprecated:true}});
           if(software.sourceType==="dockerhub-tags"&&item.metadata?.digest)await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{metadata:item.metadata,architectures:item.architectures??[],operatingSystems:item.operatingSystems??[],sourceId:item.sourceId??""}});
           skipped++;
         }
@@ -485,6 +488,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     }
     if (input.channel !== undefined) version.channel = String(input.channel).slice(0, 40);
     if (input.prerelease !== undefined) version.prerelease = !!input.prerelease;
+    const inferred=releaseChannel(version.version,version.prerelease,version.channel==="lts");
+    if(!["stable","lts"].includes(inferred)){version.channel=inferred;version.prerelease=true;}
     if (input.sourceUrl !== undefined) {
       if (input.sourceUrl) { try { const url = new URL(input.sourceUrl); if (url.protocol !== "https:") throw new Error("https required"); } catch { throw new BadRequestException("Version source URL must use HTTPS"); } }
       version.sourceUrl = input.sourceUrl;
@@ -884,6 +889,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   }
 
   private validateSource(type: string, config: Record<string, string>) {
+    if(type==="os-release-page"&&!Object.hasOwn(OS_RELEASE_PAGES,config.family??""))throw new BadRequestException("Choose an approved OS release source");
     if (["github-releases","github-tags"].includes(type) && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository ?? "")) throw new BadRequestException("GitHub source requires an owner/repository");
     if (type === "modrinth" && !/^[A-Za-z0-9_-]{1,64}$/.test(config.projectId ?? "")) throw new BadRequestException("Modrinth source requires a project ID");
     if (type === "dockerhub-tags" && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository ?? "")) throw new BadRequestException("Docker Hub source requires a namespace/repository");
@@ -893,7 +899,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (type === "purpur" && config.project && config.project !== "purpur") throw new BadRequestException("Purpur source project must be purpur");
     if (["papermc-v3", "purpur-api"].includes(type) && !/^\d+\.\d+(?:\.\d+)?$/.test(config.minecraftVersion ?? "")) throw new BadRequestException("Minecraft build sources require a valid Minecraft version such as 1.21.11");
     if (type === "papermc-v3" && !["paper", "folia"].includes(config.project ?? "paper")) throw new BadRequestException("PaperMC build source supports Paper or Folia");
-    if (!["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases", "github-tags", "ubuntu-lts"].includes(type)) throw new BadRequestException("Unsupported official source adapter");
+    if (!["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases", "github-tags", "ubuntu-lts", "os-release-page"].includes(type)) throw new BadRequestException("Unsupported official source adapter");
   }
 
   private readonly sourceCache = new Map<string,{until:number;versions:DiscoveredVersion[]}>();
@@ -913,6 +919,11 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     return versions;
   }
   private async fetchSourceUncached(software: SoftwareDocument): Promise<DiscoveredVersion[]> {
+    if(software.sourceType==="os-release-page"){
+      const family=software.sourceConfig.family;
+      const response=await axios.get(OS_RELEASE_PAGES[family],{timeout:15000,maxRedirects:0,maxContentLength:2*1024*1024,responseType:"text",headers:{"Accept-Language":"en"}});
+      return parseOsReleasePage(family,response.data);
+    }
     if(software.sourceType==="ubuntu-lts"){
       const response=await axios.get("https://changelogs.ubuntu.com/meta-release-lts",{timeout:15000,maxRedirects:0,maxContentLength:1024*1024,responseType:"text"});
       return parseUbuntuLts(response.data);
@@ -925,7 +936,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
         if(!Array.isArray(response.data))throw new BadRequestException("Invalid GitHub tag metadata");
         for(const row of response.data){
           if(typeof row.name!=="string"||!/^v?\d[0-9A-Za-z.+_-]*$/.test(row.name)||! /^[a-f0-9]{40}$/.test(row.commit?.sha??""))continue;
-          discovered.push({version:row.name,sourceId:row.commit.sha,sourceUrl:"https://github.com/"+repository+"/tree/"+encodeURIComponent(row.name),metadata:{commit:row.commit.sha,incomplete:true}});
+          discovered.push({version:row.name,prerelease:/^v?\d+(?:\.\d+)+[-.](?!release$|final$|ga$)[A-Za-z]/i.test(row.name),sourceId:row.commit.sha,sourceUrl:"https://github.com/"+repository+"/tree/"+encodeURIComponent(row.name),metadata:{commit:row.commit.sha,incomplete:true}});
         }
         if(response.data.length<100)break;
       }
