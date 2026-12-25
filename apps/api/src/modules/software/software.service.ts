@@ -786,19 +786,30 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const service = await this.services.get(serviceId, actor,"software");
     if (["vps", "vds"].includes(service.type.toLowerCase())) return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, options: [] };
     const options = (await this.catalog.find({ enabled: true, serviceTypes: service.type, ...(service.type !== "minecraft" ? { customerAvailable: true } : {}) }).lean()).filter(software => customerSoftwareAvailable(software, service.type));
-    const [latestSuccess, output] = await Promise.all([
+    const softwareIds = options.map(software => software._id);
+    const [latestSuccess, versionRows] = await Promise.all([
       this.operations.findOne({ serviceId: service._id, status: "completed" }).sort({ completedAt: -1 }).select("completedAt").lean(),
-      Promise.all(options.map(async (software) => ({
-        software: {
-          id: software._id, name: software.name, identifier: software.identifier, description: software.description,
-          category: software.category, officialWebsite: software.officialWebsite, iconUrl: software.iconUrl,
-          supportedOperatingSystems: software.supportedOperatingSystems, supportedArchitectures: software.supportedArchitectures,
-          requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: service.type === "minecraft" ? !!officialMinecraftKind(software) : software.autoPublish,
-          installable: software.installationConfig?.method === "docker-image-template" && typeof software.installationConfig?.imageTemplate === "string" && (software.installationConfig.imageTemplate.includes("{version}") || Object.values((software.installationConfig.environment ?? {}) as Record<string, string>).some(value => typeof value === "string" && value.includes("{version}"))),
-        },
-        versions: (await this.versions.find({ softwareId: software._id, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean()).filter(v => !["minecraft-forge","minecraft-neoforge"].includes(software.identifier) || v.sourceId === v.version && !v.metadata?.loader),
-      }))),
+      softwareIds.length
+        ? this.versions.find({ softwareId: { $in: softwareIds }, publicationStatus: "published", deprecated: false, compatible: { $ne: false } }).sort({ recommended: -1, releaseDate: -1 }).lean()
+        : Promise.resolve([]),
     ]);
+    const versionsBySoftware = new Map<string, typeof versionRows>();
+    for (const version of versionRows) {
+      const key = String(version.softwareId);
+      const rows = versionsBySoftware.get(key) ?? [];
+      rows.push(version);
+      versionsBySoftware.set(key, rows);
+    }
+    const output = options.map(software => ({
+      software: {
+        id: software._id, name: software.name, identifier: software.identifier, description: software.description,
+        category: software.category, officialWebsite: software.officialWebsite, iconUrl: software.iconUrl,
+        supportedOperatingSystems: software.supportedOperatingSystems, supportedArchitectures: software.supportedArchitectures,
+        requiredRuntime: software.requiredRuntime, defaultVersion: software.defaultVersion, autoPublish: service.type === "minecraft" ? !!officialMinecraftKind(software) : software.autoPublish,
+        installable: software.installationConfig?.method === "docker-image-template" && typeof software.installationConfig?.imageTemplate === "string" && (software.installationConfig.imageTemplate.includes("{version}") || Object.values((software.installationConfig.environment ?? {}) as Record<string, string>).some(value => typeof value === "string" && value.includes("{version}"))),
+      },
+      versions: (versionsBySoftware.get(String(software._id)) ?? []).filter(v => !["minecraft-forge","minecraft-neoforge"].includes(software.identifier) || v.sourceId === v.version && !v.metadata?.loader),
+    }));
     return { serviceType: service.type, currentSoftware: service.software ?? null, currentVersion: service.softwareVersion ?? null, lastSuccessfulUpdate: latestSuccess?.completedAt ?? null, options: output };
   }
 
