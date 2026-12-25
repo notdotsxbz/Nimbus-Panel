@@ -3,6 +3,7 @@ import { InjectModel, Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import { env } from "../../config/env";
+import { IntegrationsService, type EmailOtpConfig } from "../integrations/integrations.service";
 import { User } from "../users/user.schema";
 
 const emailPattern=/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
@@ -25,23 +26,20 @@ EmailOtpChallengeSchema.index({expiresAt:1},{expireAfterSeconds:0});
 export class EmailOtp {
   private indexReady?:Promise<void>;
   constructor(@InjectModel(User.name) private readonly users:Model<User>,
-    @InjectModel(EmailOtpChallenge.name) private readonly challenges:Model<EmailOtpChallenge>){}
+    @InjectModel(EmailOtpChallenge.name) private readonly challenges:Model<EmailOtpChallenge>,private readonly integrations:IntegrationsService){}
   private indexes(){
     return this.indexReady??=this.challenges.createIndexes().then(()=>undefined).catch(error=>{this.indexReady=undefined;throw error;});
   }
-  status(){
-    return {enabled:process.env.NIMBUS_EMAIL_OTP_ENABLED==="true",
-      configured:!!(process.env.RESEND_API_KEY?.startsWith("re_")&&emailPattern.test(process.env.RESEND_FROM_EMAIL??""))};
-  }
+  status(){return this.integrations.emailOtpStatus();}
   private hash(value:string){return createHmac("sha256",env.integrationEncryptionKey).update("email-otp:"+value).digest("hex");}
   private async account(id:string){
     const user=await this.users.findById(id).select("+tokenVersion +discordMfaId");
     if(!user||user.suspended||user.deletedAt)throw new UnauthorizedException("Invalid account");
     return user;
   }
-  private async send(email:string,subject:string,message:string){
-    const key=process.env.RESEND_API_KEY,from=process.env.RESEND_FROM_EMAIL;
-    if(!key||!from||!this.status().configured||!emailPattern.test(email))throw new ServiceUnavailableException("Email verification is not configured correctly");
+  private async send(config:EmailOtpConfig,email:string,subject:string,message:string){
+    const key=config.apiKey,from=config.fromEmail;
+    if(!key?.startsWith("re_")||!from||!emailPattern.test(from)||!emailPattern.test(email))throw new ServiceUnavailableException("Email verification is not configured correctly");
     try{
       const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json"},body:JSON.stringify({from:"Nimbus <"+from+">",to:[email],subject,text:message}),redirect:"error",signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw new ServiceUnavailableException("Resend could not send email (HTTP "+response.status+"). Verify the sending domain and API key.");
@@ -54,16 +52,18 @@ export class EmailOtp {
   }
   async test(userId:string){
     const user=await this.account(userId);
-    await this.send(user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.");
-    return {ok:true};
+    const config=await this.integrations.emailOtpCredentials();
+    await this.send(config,user.email,"Nimbus email delivery test","Nimbus accepted this email delivery test. This email does not contain a verification code.");
+    return {ok:true,...await this.integrations.markEmailOtpTested(config,userId)};
   }
   // Only called after the existing primary authentication succeeded. Discord
   // MFA remains mandatory for users who have enabled it.
   async loginChallenge(userId:string){
-    if(!this.status().enabled)return null;
+    const config=await this.integrations.emailOtpCredentials();
+    if(!config.enabled)return null;
     const user=await this.account(userId);
     if(user.discordMfaId)throw new UnauthorizedException("Use your configured Discord verification");
-    if(!this.status().configured)throw new ServiceUnavailableException("Email verification is enabled but not configured. Contact the administrator.");
+    if(!config.apiKey?.startsWith("re_")||!emailPattern.test(config.fromEmail))throw new ServiceUnavailableException("Email verification is enabled but not configured. Contact the administrator.");
     await this.indexes();
     const now=new Date(),challenge=randomBytes(32).toString("base64url"),code=String(randomInt(0,1000000)).padStart(6,"0");
     const digest=this.hash(challenge);
@@ -72,12 +72,12 @@ export class EmailOtp {
         {$set:{challenge:digest,otpHash:this.hash(challenge+":"+code),email:user.email,tokenVersion:user.tokenVersion??0,sentAt:now,expiresAt:new Date(Date.now()+300000),attempts:0},$unset:{consumedAt:""}},
         {upsert:true,new:true});
     }catch(error){if((error as {code?:number}).code===11000)throw new ConflictException("Wait one minute before requesting another email code");throw error;}
-    try{await this.send(user.email,"Your Nimbus verification code","Your Nimbus sign-in code is: "+code+"\n\nIt expires in 5 minutes. Never share this code. If you did not sign in, ignore this email.");}
+    try{await this.send(config,user.email,"Your Nimbus verification code","Your Nimbus sign-in code is: "+code+"\n\nIt expires in 5 minutes. Never share this code. If you did not sign in, ignore this email.");}
     catch(error){await this.challenges.updateOne({challenge:digest},{$set:{consumedAt:new Date()}});throw error;}
     return {mfaRequired:true,mfaMethod:"email",challengeId:challenge};
   }
   async verify(challenge:string,code:string){
-    if(!this.status().enabled||typeof challenge!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(challenge)||typeof code!=="string"||!/^\d{6}$/.test(code))throw new UnauthorizedException("Invalid or expired verification code");
+    if(!(await this.integrations.emailOtpCredentials()).enabled||typeof challenge!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(challenge)||typeof code!=="string"||!/^\d{6}$/.test(code))throw new UnauthorizedException("Invalid or expired verification code");
     const digest=this.hash(challenge);
     const attempt=await this.challenges.findOneAndUpdate({challenge:digest,expiresAt:{$gt:new Date()},attempts:{$lt:5},consumedAt:null},{$inc:{attempts:1}},{new:true});
     if(!attempt)throw new UnauthorizedException("Code expired or too many attempts");

@@ -22,48 +22,45 @@ https://resend.com/docs/dashboard/api-keys/permissions.
 
 ## Configure and test before enabling
 
-On the main Nimbus panel VPS:
+1. Sign in as an owner or administrator and open **Admin → Customer
+   Experience → Resend · Email OTP**.
+2. Enter your Resend sending API key and an address on the verified domain
+   (for example, `verify@auth.qubixhost.cyou`), then **Save credentials**.
+   The key is encrypted in the database and never returned to the browser.
+3. Click **Send test email to my account**. Confirm the message arrives in
+   your inbox, including spam/junk if needed. API acceptance alone does not
+   prove delivery.
+4. Turn **Nimbus email OTP** on and confirm. Changes take effect for new
+   logins and registrations without an API restart. Test in a private browser
+   window while retaining an existing administrator session and SSH access.
 
-```bash
-sudoedit /opt/nimbus/.env
-```
-
-Add or replace these three values (do not duplicate entries):
-
-```dotenv
-RESEND_API_KEY=re_REPLACE_WITH_YOUR_KEY
-RESEND_FROM_EMAIL=verify@auth.qubixhost.cyou
-NIMBUS_EMAIL_OTP_ENABLED=false
-```
-
-Keep the existing file permissions restrictive. Use a sender on your actual
-verified domain. Do not copy the example key literally.
-
-```bash
-sudo systemctl restart nimbus-api
-sudo systemctl is-active nimbus-api
-```
-
-Sign in as an administrator, open **Customer Experience**, and click
-**Send test email to my account** in the Resend section. Confirm both API
-acceptance and actual inbox delivery (including spam/junk if needed). The test
-does not send a login code and does not enable enforcement.
-
-Once delivery works, edit the same environment file to set
-`NIMBUS_EMAIL_OTP_ENABLED=true`, restart the API, and test in a private
-browser window while retaining an existing administrator session and SSH access.
 Users without Discord MFA receive a six-digit code at their stored email.
-It expires in five minutes, has a one-minute resend cooldown and at most
-five verification attempts. Challenges are stored as hashes and consumed once.
-The feature applies to new sign-ins, not existing sessions.
+The verification dialog shows a green success animation after the backend
+verifies the code, or red feedback if verification fails. The code expires
+in five minutes, has a one-minute cooldown before a new challenge can be
+issued, and permits at most five attempts. Challenges are hashed and
+consumed once. Existing sessions are not interrupted.
+
+Disable OTP before changing its credentials; test again and re-enable after
+confirming delivery. Legacy environment settings (`RESEND_API_KEY`,
+`RESEND_FROM_EMAIL`, `NIMBUS_EMAIL_OTP_ENABLED`) remain supported until you
+save database settings, which then take precedence.
 
 ## Recovery
 
-If the mail provider is unavailable, email verification fails closed instead
-of signing the user in without a code. An authorized VPS administrator can
-disable this optional factor by setting `NIMBUS_EMAIL_OTP_ENABLED=false`
-and restarting nimbus-api. This does not disable existing Discord MFA.
-Investigate delivery and re-enable only after a successful test.
+If the mail provider is unavailable, email verification fails closed.
+Use an existing admin session to disable email OTP. If you are locked out,
+an authorized VPS administrator can edit the existing environment file
+(`sudoedit /opt/nimbus/.env`) and set:
 
-Never share a verification code or API key. Resend acceptance is not proof of
-inbox delivery; use the provider's delivery logs if a message does not arrive.
+```dotenv
+NIMBUS_EMAIL_OTP_EMERGENCY_DISABLE=true
+```
+
+Restart the API with `sudo systemctl restart nimbus-api`. This flag takes
+precedence over saved settings, and does not disable Discord MFA. Disable OTP
+in Customer Experience, investigate delivery, then remove the emergency flag
+and restart the API before testing and re-enabling.
+
+Never share a verification code or API key. Use Resend's delivery logs if a
+message does not arrive.

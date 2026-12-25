@@ -27,7 +27,10 @@ export function redirectForProtection() {
   if(typeof window!=="undefined" && window.location.pathname!=="/security-check") window.location.replace("/security-check?next="+encodeURIComponent(window.location.pathname+window.location.search));
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export type AuthSession = {token:string;user:SessionUser;redirect:string};
+export type EmailOtpHandler = (challengeId:string)=>Promise<AuthSession>;
+
+async function request<T>(path: string, init: RequestInit = {}, onEmailOtp?:EmailOtpHandler): Promise<T> {
   const token = typeof window !== "undefined" ? localStorage.getItem("nimbus.token") : null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -49,10 +52,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       throw new ApiError(res.status, (body as { message?: string }).message ?? res.statusText, (body as { code?: string }).code);
     }
     if (typeof window !== "undefined" && ["/auth/firebase", "/auth/register", "/auth/owner-local-bootstrap-login", "/auth/login"].includes(path) && body?.mfaRequired === true && typeof body.challengeId === "string") {
-      const email=body.mfaMethod==="email";
-      const code = window.prompt(email?"Enter the 6-digit verification code sent to your email":"Enter the 8-digit verification code sent to your Discord DMs");
+      if(body.mfaMethod==="email"){
+        clearTimeout(timer);
+        if(!onEmailOtp)throw new ApiError(401,"Please complete email verification on the sign-in page.");
+        return await onEmailOtp(body.challengeId) as T;
+      }
+      const code = window.prompt("Enter the 8-digit verification code sent to your Discord DMs");
       if (!code) throw new ApiError(401, "Verification cancelled. Sign in again.");
-      return request<T>(email?"/auth/email-otp/verify":"/auth/discord-mfa/verify", {method:"POST",body:JSON.stringify({challengeId:body.challengeId,code:code.trim()})});
+      return request<T>("/auth/discord-mfa/verify", {method:"POST",body:JSON.stringify({challengeId:body.challengeId,code:code.trim()})});
     }
     return body as T;
   } catch (err) {
@@ -65,8 +72,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   get: <T,>(path: string) => request<T>(path),
-  post: <T,>(path: string, data?: unknown) =>
-    request<T>(path, { method: "POST", body: data ? JSON.stringify(data) : undefined }),
+  post: <T,>(path: string, data?: unknown, onEmailOtp?:EmailOtpHandler) =>
+    request<T>(path, { method: "POST", body: data ? JSON.stringify(data) : undefined },onEmailOtp),
   put: <T,>(path: string, data?: unknown) =>
     request<T>(path, { method: "PUT", body: data ? JSON.stringify(data) : undefined }),
   patch: <T,>(path: string, data?: unknown) =>
@@ -123,11 +130,11 @@ export async function login(identifier: string, password: string): Promise<{ tok
   return res;
 }
 
-export async function firebaseLogin(email: string, password: string, captchaToken?: string, termsVersion?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseLogin(email: string, password: string, captchaToken?: string, termsVersion?: string, onEmailOtp?:EmailOtpHandler): Promise<AuthSession> {
   const localOwnerLogin = async () => {
     const session = await api.post<{ token: string; user: SessionUser; redirect: string }>(
       "/auth/owner-local-bootstrap-login",
-      { email, password, captchaToken, termsVersion },
+      { email, password, captchaToken, termsVersion },onEmailOtp,
     );
     localStorage.setItem("nimbus.token", session.token);
     localStorage.setItem("nimbus.user", JSON.stringify(session.user));
@@ -169,13 +176,13 @@ export async function firebaseLogin(email: string, password: string, captchaToke
     const reason = attempt.result.error?.message ?? "Firebase sign-in failed";
     throw new ApiError(attempt.response.status, reason.replaceAll("_", " ").toLowerCase());
   }
-  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/firebase", { idToken: attempt.result.idToken, captchaToken, termsVersion });
+  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/firebase", { idToken: attempt.result.idToken, captchaToken, termsVersion },onEmailOtp);
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));
   return session;
 }
 
-export async function firebaseRegister(email: string, password: string, username: string, captchaToken?: string, termsVersion?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseRegister(email: string, password: string, username: string, captchaToken?: string, termsVersion?: string, onEmailOtp?:EmailOtpHandler): Promise<AuthSession> {
   const config = await api.get<{ apiKey: string }>("/auth/firebase-config");
   const signUp = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + encodeURIComponent(config.apiKey), {
     method: "POST", headers: { "content-type": "application/json" },
@@ -198,13 +205,13 @@ export async function firebaseRegister(email: string, password: string, username
     result = signedIn;
   }
 
-  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/register", { idToken: result.idToken, username, captchaToken, termsVersion });
+  const session = await api.post<{ token: string; user: SessionUser; redirect: string }>("/auth/register", { idToken: result.idToken, username, captchaToken, termsVersion },onEmailOtp);
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));
   return session;
 }
 
-export async function firebaseGoogleRegister(googleIdToken: string, username?: string, password?: string, captchaToken?: string, termsVersion?: string): Promise<{ token: string; user: SessionUser; redirect: string }> {
+export async function firebaseGoogleRegister(googleIdToken: string, username?: string, password?: string, captchaToken?: string, termsVersion?: string, onEmailOtp?:EmailOtpHandler): Promise<AuthSession> {
   const config = await api.get<{ apiKey: string }>("/auth/firebase-config");
   const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + encodeURIComponent(config.apiKey), {
     method: "POST", headers: { "content-type": "application/json" },
@@ -230,7 +237,7 @@ export async function firebaseGoogleRegister(googleIdToken: string, username?: s
 
   const session = await api.post<{ token: string; user: SessionUser; redirect: string }>(
     username ? "/auth/register" : "/auth/firebase",
-    username ? { idToken, username, captchaToken, termsVersion } : { idToken, captchaToken, termsVersion },
+    username ? { idToken, username, captchaToken, termsVersion } : { idToken, captchaToken, termsVersion },onEmailOtp,
   );
   localStorage.setItem("nimbus.token", session.token);
   localStorage.setItem("nimbus.user", JSON.stringify(session.user));

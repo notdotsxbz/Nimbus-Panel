@@ -5,6 +5,7 @@ import {
   HttpCode,
   NotFoundException,
   Post,
+  Patch,
   Res,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -198,6 +199,13 @@ export class AuthController {
 
   @Roles("owner","admin") @Get("email-otp/status")
   emailOtpStatus(){return this.emailOtp.status();}
+
+  @Roles("owner","admin") @Patch("email-otp/settings") @Throttle({default:{ttl:60000,limit:5}})
+  async saveEmailOtp(@Body() dto:{apiKey?:unknown;fromEmail?:unknown;enabled?:unknown},@CurrentUser() user:AuthUser){
+    const status=await this.integrations.saveEmailOtp(dto,user.id);
+    await this.audit.log({actorId:user.id,action:"auth.email-otp.settings",detail:"Enabled: "+status.enabled,sensitive:true});
+    return status;
+  }
 
   @Roles("owner","admin") @Post("email-otp/test") @Throttle({default:{ttl:60000,limit:1}})
   async emailOtpTest(@CurrentUser() user:AuthUser){

@@ -1,5 +1,6 @@
 "use client";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
+import { useEmailOtpVerification } from "@/components/email-otp-verification";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
 
@@ -38,6 +39,7 @@ const steps = ["Choose email", "Choose username", "Create password", "Confirm pa
 
 export default function RegisterPage() {
   const router = useRouter();
+  const {verifyEmailOtp,dialog:emailOtpDialog}=useEmailOtpVerification();
   const {content,error:termsError}=usePortalContent();
   const [accepted,setAccepted]=useState<string>();
   const [step, setStep] = useState(1);
@@ -202,8 +204,8 @@ export default function RegisterPage() {
     setError(null);
     try {
       const session = method === "google"
-        ? await firebaseGoogleRegister(googleIdToken, username, password, captchaToken, accepted)
-        : await firebaseRegister(email.trim(), password, username, captchaToken, accepted);
+        ? await firebaseGoogleRegister(googleIdToken, username, password, captchaToken, accepted, verifyEmailOtp)
+        : await firebaseRegister(email.trim(), password, username, captchaToken, accepted, verifyEmailOtp);
       setRedirect(session.redirect);
       setSuccessOpen(true);
     } catch (err) {
@@ -216,6 +218,7 @@ export default function RegisterPage() {
   return (
     <main className="nimbus-auth-layout relative grid min-h-dvh lg:grid-cols-[1.05fr_1fr]">
       <AuthArtwork content={content}/>
+      {emailOtpDialog}
       <div className="relative z-10 flex min-w-0 min-h-dvh items-center justify-center px-5 py-10">
       <div className="glass-raised animate-rise relative z-10 w-full max-w-md p-7 sm:p-8">
         <h1 className="text-center text-xl font-semibold tracking-[0.35em]"><BrandName /></h1>
