@@ -337,3 +337,15 @@ html[data-animations="off"] .nimbus-assistant-menu,html[data-animations="off"] .
 @keyframes nimbus-auth-drift{from{transform:translateY(0)}to{transform:translateY(calc(-50% - 7px))}}
 @media(prefers-reduced-motion:reduce){.nimbus-auth-column{animation:none;will-change:auto}}
 html[data-animations="off"] .nimbus-auth-column,html.low-bandwidth .nimbus-auth-column{animation:none;will-change:auto}
+
+/* Email OTP feedback is driven by the API result, not by the entered digits. */
+.nimbus-email-otp::backdrop{background:rgba(0,0,0,.72);backdrop-filter:blur(5px)}
+.nimbus-otp-good{color:#86efac;background:rgba(34,197,94,.13);border-color:rgba(34,197,94,.55);animation:nimbus-otp-pop .5s ease both}
+.nimbus-otp-bad{color:#fda4af;background:rgba(244,63,94,.12);border-color:rgba(244,63,94,.55);animation:nimbus-otp-shake .36s ease both}
+.nimbus-otp-input-bad{border-color:#fb7185!important;animation:nimbus-otp-shake .36s ease both}
+.nimbus-otp-message-good{color:#86efac;background:rgba(34,197,94,.10);border:1px solid rgba(34,197,94,.3)}
+.nimbus-otp-message-bad{color:#fda4af;background:rgba(244,63,94,.10);border:1px solid rgba(244,63,94,.3)}
+@keyframes nimbus-otp-pop{0%{transform:scale(.7);opacity:.5}60%{transform:scale(1.18)}100%{transform:scale(1);opacity:1}}
+@keyframes nimbus-otp-shake{0%,100%{transform:translateX(0)}25%,75%{transform:translateX(-5px)}50%{transform:translateX(5px)}}
+@media(prefers-reduced-motion:reduce){.nimbus-otp-good,.nimbus-otp-bad,.nimbus-otp-input-bad{animation:none}}
+html[data-animations="off"] .nimbus-otp-good,html[data-animations="off"] .nimbus-otp-bad,html[data-animations="off"] .nimbus-otp-input-bad{animation:none}
