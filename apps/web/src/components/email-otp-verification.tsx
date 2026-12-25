@@ -114,20 +114,24 @@ function useCodeVerification(defaultMethod:"email"|"discord"){
     className="nimbus-email-otp m-auto w-[min(440px,calc(100vw-24px))] rounded-3xl border border-[var(--nb-border)] bg-[var(--nb-surface-raised)] p-3 text-[var(--nb-text)] shadow-2xl backdrop:bg-black/65"
   >
     <div className="space-y-3">
-      <Domino
-        key={method}
-        theme={theme}
-        accent={accent}
-        destination={method==="discord"?"Code sent to your Discord DMs":"Code sent to your registered email"}
-        attempts={5}
-        resendAfter={30}
-        autoFocus
-        sound={false}
-        showResend={false}
-        verify={verifyCode}
-        resend={async()=>{}}
-        onVerified={finishVerified}
-      />
+      <div className="nimbus-domino-fit">
+        <div className="nimbus-domino-scaled">
+          <Domino
+            key={method}
+            theme={theme}
+            accent={accent}
+            destination={method==="discord"?"Code sent to your Discord DMs":"Code sent to your registered email"}
+            attempts={5}
+            resendAfter={30}
+            autoFocus
+            sound={false}
+            showResend={false}
+            verify={verifyCode}
+            resend={async()=>{}}
+            onVerified={finishVerified}
+          />
+        </div>
+      </div>
       <button type="button" className="btn-ghost w-full" disabled={busy} onClick={cancel}>
         Cancel and go back
       </button>
