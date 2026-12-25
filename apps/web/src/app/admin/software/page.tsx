@@ -4,9 +4,11 @@ import { FormEvent, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, useToast } from "@/components/glass";
 
+const CATEGORY_LABELS:Record<string,string>={"web-hosting":"Web Hosting","discord-hosting":"Discord Bot Hosting","vps-hosting":"VPS Hosting","backend-hosting":"Backend Hosting",database:"Database Hosting",runtime:"Programming Runtimes","operating-system":"Operating Systems",application:"Custom Docker Applications",minecraft:"Game & Audio Services"};
+const categoryOf=(item:{identifier:string;category:string})=>item.identifier==="audio-lavalink"?"minecraft":item.category;
 type SoftwareRow = {
   _id: string; name: string; identifier: string; description: string; category: string;
-  serviceTypes: string[]; sourceType: string; sourceConfig: Record<string, string>; installationConfig?: { method?: string; imageTemplate?: string; environment?: Record<string, string>; versionProbe?: string; provider?: string; imageId?: string; minRamMb?: number; architecture?: string }; officialWebsite?: string; iconUrl?: string; supportedOperatingSystems?: string[]; supportedArchitectures?: string[]; requiredRuntime?: string; defaultVersion?: string; latestDiscoveredVersion?: string | null; latestPublishedVersion?: string | null; recommendedVersion?: string | null; versionCount?: number;
+  serviceTypes: string[]; sourceType: string; sourceConfig: Record<string, string>; installationConfig?: { method?: string; imageTemplate?: string; environment?: Record<string, string>; startupCommand?: string[]; versionProbe?: string; provider?: string; imageId?: string; minRamMb?: number; architecture?: string }; officialWebsite?: string; dockerImage?: string; iconUrl?: string; supportedOperatingSystems?: string[]; supportedArchitectures?: string[]; requiredRuntime?: string; defaultVersion?: string; latestDiscoveredVersion?: string | null; latestPublishedVersion?: string | null; recommendedVersion?: string | null; versionCount?: number;
   enabled: boolean; customerAvailable: boolean; autoPublish: boolean; autoSync: boolean; syncFrequency: string; lastSyncedAt?: string; nextSyncAt?: string; lastSyncStatus: string; syncHistory?: Array<{ startedAt: string; completedAt?: string; status: string; discovered?: number; imported?: number; skipped?: number; failed?: number; error?: string }>;
 };
 type VersionRow = { _id: string; version: string; releaseName: string; releaseDate?: string; prerelease: boolean; publicationStatus: string; recommended: boolean; deprecated: boolean; channel?: string; importedAt?: string; compatibility?: string[]; architectures?: string[]; operatingSystems?: string[]; compatible?: boolean; incompatibilityReasons?: string[]; runtimeRequirements?: Record<string, unknown>; checksum?: string; signature?: string; sourceUrl?: string };
@@ -16,6 +18,9 @@ type SyncJobRow = { _id: string; softwareId: { name?: string; identifier?: strin
 type OperationRow = { _id: string; serviceId: { name?: string; type?: string } | string; requestedBy?: { username?: string } | string; requestedSoftware: string; requestedVersion: string; previousSoftware?: string; previousVersion?: string; status: string; progress: number; error?: string; warning?: string; startedAt?: string; completedAt?: string; verification?: { running?: boolean; installedImage?: string; containerId?: string; healthStatus?: string; previousContainerRemoved?: boolean; previousContainerName?: string }; createdAt: string };
 
 export default function AdminSoftwarePage() {
+  const [search,setSearch]=useState("");
+  const [categoryFilter,setCategoryFilter]=useState("");
+  const [versionFilter,setVersionFilter]=useState("");
   const [items, setItems] = useState<SoftwareRow[]>([]);
   const [selected, setSelected] = useState<SoftwareRow | null>(null);
   const [versions, setVersions] = useState<VersionRow[]>([]);
@@ -75,7 +80,7 @@ export default function AdminSoftwarePage() {
     const supportedArchitectures = String(data.get("supportedArchitectures") ?? "").split(",").map(v => v.trim()).filter(Boolean);
     const sourceType = String(data.get("sourceType") ?? "manual");
     const sourceConfig: Record<string, string> = {};
-    if (sourceType === "github-releases" || sourceType === "dockerhub-tags") sourceConfig.repository = String(data.get("repository") ?? "").trim();
+    if (["github-releases","github-tags","dockerhub-tags"].includes(sourceType)) sourceConfig.repository = String(data.get("repository") ?? "").trim();
     if (sourceType === "modrinth") sourceConfig.projectId = String(data.get("projectId") ?? "").trim();
     if (sourceType === "dotnet-index") sourceConfig.channelVersion = String(data.get("channelVersion") ?? "").trim();
     if (sourceType === "papermc" || sourceType === "papermc-v3") sourceConfig.project = String(data.get("paperProject") ?? "paper");
@@ -83,6 +88,8 @@ export default function AdminSoftwarePage() {
     if (sourceType === "php-releases") sourceConfig.majorVersion = String(data.get("phpMajorVersion") ?? "").trim();
     const imageTemplate = String(data.get("imageTemplate") ?? "").trim();
     const installationMethod = String(data.get("installationMethod") ?? "none");
+    let startupCommand:string[]|undefined;
+    try{const raw=String(data.get("startupCommand")??"").trim();if(raw){startupCommand=JSON.parse(raw);if(!Array.isArray(startupCommand)||startupCommand.some(arg=>typeof arg!=="string"))throw new Error("Invalid command");}}catch{show("Startup command must be a JSON array of arguments.","err");return;}
     const environment: Record<string, string> = {};
     for (const line of String(data.get("environment") ?? "").split(/\r?\n/)) {
       const trimmed = line.trim();
@@ -94,7 +101,7 @@ export default function AdminSoftwarePage() {
     try {
       const payload = {
         name: data.get("name"), identifier: data.get("identifier"), description: data.get("description"),
-        officialWebsite: data.get("officialWebsite"), iconUrl: data.get("iconUrl"), supportedOperatingSystems, supportedArchitectures,
+        officialWebsite: data.get("officialWebsite"), dockerImage: data.get("dockerImage"), iconUrl: data.get("iconUrl"), supportedOperatingSystems, supportedArchitectures,
         requiredRuntime: data.get("requiredRuntime"), defaultVersion: data.get("defaultVersion"),
         category: data.get("category"), serviceTypes, sourceType, sourceConfig,
         enabled: data.get("enabled") === "true", customerAvailable: data.get("customerAvailable") === "true",
@@ -103,7 +110,7 @@ export default function AdminSoftwarePage() {
         installationConfig: installationMethod === "virtualization-image"
           ? { method: "virtualization-image", provider: "kvm-libvirt", imageId: String(data.get("osImageId") ?? "").trim(), minRamMb: Number(data.get("osMinRamMb")), architecture: String(data.get("osArchitecture") ?? "amd64") }
           : imageTemplate || installationMethod === "docker-image-template"
-            ? { method: "docker-image-template", imageTemplate, environment, versionProbe: String(data.get("versionProbe") ?? "") || undefined }
+            ? { method: "docker-image-template", imageTemplate, environment, startupCommand, versionProbe: String(data.get("versionProbe") ?? "") || undefined }
             : {},
       };
       if (editingId) await api.patch("/software/" + editingId, payload);
@@ -204,7 +211,7 @@ export default function AdminSoftwarePage() {
         releaseName: String(data.get("releaseName") ?? "").trim(),
         releaseDate: data.get("releaseDate") || undefined,
         channel,
-        prerelease: channel === "prerelease" || channel === "nightly",
+        prerelease: ["prerelease","nightly","alpha","beta"].includes(channel),
         sourceUrl: String(data.get("sourceUrl") ?? "").trim() || undefined,
         compatibility: String(data.get("compatibility") ?? "").split(",").map(value => value.trim()).filter(Boolean),
         architectures: String(data.get("architectures") ?? "").split(",").map(value => value.trim()).filter(Boolean),
@@ -241,7 +248,7 @@ export default function AdminSoftwarePage() {
       await api.patch("/software/" + selected._id + "/versions/" + editingVersion._id, {
         releaseName: String(data.get("releaseName") ?? ""),
         releaseDate: String(data.get("releaseDate") ?? "") || undefined,
-        channel, prerelease: channel === "prerelease" || channel === "nightly",
+        channel, prerelease: ["prerelease","nightly","alpha","beta"].includes(channel),
         sourceUrl: String(data.get("sourceUrl") ?? ""),
         architectures: String(data.get("architectures") ?? "").split(",").map(value => value.trim()).filter(Boolean),
         operatingSystems: String(data.get("operatingSystems") ?? "").split(",").map(value => value.trim()).filter(Boolean),
@@ -281,21 +288,23 @@ export default function AdminSoftwarePage() {
         <label className="space-y-1 text-sm">Official website<input name="officialWebsite" type="url" className="input w-full" placeholder="https://example.com" defaultValue={editingId ? selected?.officialWebsite : ""} /></label>
         <label className="space-y-1 text-sm">Icon URL<input name="iconUrl" type="url" className="input w-full" placeholder="https://example.com/icon.png" defaultValue={editingId ? selected?.iconUrl : ""} /></label>
         <label className="space-y-1 text-sm">Identifier<input name="identifier" required readOnly={!!editingId} pattern="[a-z0-9][a-z0-9._-]{1,63}" className="input w-full" placeholder="nodejs" defaultValue={editingId ? selected?.identifier : ""} /></label>
-        <label className="space-y-1 text-sm">Category<input name="category" className="input w-full" defaultValue={editingId ? selected?.category : "runtime"} /></label>
+        <label className="space-y-1 text-sm">Category<input name="category" list="hosting-categories" className="input w-full" defaultValue={editingId ? selected?.category : "runtime"} /><datalist id="hosting-categories">{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</datalist></label>
         <label className="space-y-1 text-sm">Service types<input name="serviceTypes" required className="input w-full" placeholder="discord,website,backend" defaultValue={editingId ? selected?.serviceTypes.join(",") : ""} /></label>
-        <label className="space-y-1 text-sm">Version source<select name="sourceType" className="input w-full" defaultValue={editingId ? selected?.sourceType : "manual"}><option value="manual">Manual</option><option value="github-releases">GitHub Releases</option><option value="minecraft-manifest">Official Minecraft Vanilla versions</option><option value="nodejs-index">Official Node.js releases</option><option value="modrinth">Modrinth project</option><option value="dockerhub-tags">Docker Hub tags</option><option value="go-index">Official Go releases</option><option value="dotnet-index">Official .NET channel</option><option value="papermc">PaperMC project versions</option><option value="papermc-v3">PaperMC build releases (Fill v3)</option><option value="purpur">Purpur Minecraft versions</option><option value="purpur-api">Purpur build releases</option><option value="forge-promotions">Forge latest/recommended promotions</option><option value="fabric-meta">Fabric Minecraft versions</option><option value="quilt-meta">Quilt Minecraft versions</option><option value="java-adoptium">Eclipse Temurin Java</option><option value="forge-maven">Minecraft Forge</option><option value="neoforge-maven">Minecraft NeoForge</option><option value="python-releases">Official Python releases</option><option value="php-releases">Official PHP releases</option><option value="lavalink-releases">Official Lavalink releases</option><option value="mongodb-releases">Official MongoDB releases</option></select></label>
+        <label className="space-y-1 text-sm">Version source<select name="sourceType" className="input w-full" defaultValue={editingId ? selected?.sourceType : "manual"}><option value="manual">Manual</option><option value="github-releases">GitHub Releases</option><option value="github-tags">Upstream GitHub tags (metadata only)</option><option value="ubuntu-lts">Ubuntu LTS releases (OS metadata only)</option><option value="minecraft-manifest">Official Minecraft Vanilla versions</option><option value="nodejs-index">Official Node.js releases</option><option value="modrinth">Modrinth project</option><option value="dockerhub-tags">Docker Hub tags</option><option value="go-index">Official Go releases</option><option value="dotnet-index">Official .NET channel</option><option value="papermc">PaperMC project versions</option><option value="papermc-v3">PaperMC build releases (Fill v3)</option><option value="purpur">Purpur Minecraft versions</option><option value="purpur-api">Purpur build releases</option><option value="forge-promotions">Forge latest/recommended promotions</option><option value="fabric-meta">Fabric Minecraft versions</option><option value="quilt-meta">Quilt Minecraft versions</option><option value="java-adoptium">Eclipse Temurin Java</option><option value="forge-maven">Minecraft Forge</option><option value="neoforge-maven">Minecraft NeoForge</option><option value="python-releases">Official Python releases</option><option value="php-releases">Official PHP releases</option><option value="lavalink-releases">Official Lavalink releases</option><option value="mongodb-releases">Official MongoDB releases</option></select></label>
         <label className="space-y-1 text-sm">GitHub / Docker Hub repository<input name="repository" className="input w-full" placeholder="owner/repository or namespace/repository" defaultValue={editingId ? selected?.sourceConfig?.repository : ""} /></label>
         <label className="space-y-1 text-sm">Modrinth project ID<input name="projectId" className="input w-full" defaultValue={editingId ? selected?.sourceConfig?.projectId : ""} /></label>
         <label className="space-y-1 text-sm">.NET channel version<input name="channelVersion" className="input w-full" placeholder="8.0 or 10.0" defaultValue={editingId ? selected?.sourceConfig?.channelVersion : ""} /></label>
         <label className="space-y-1 text-sm">PaperMC project<select name="paperProject" className="input w-full" defaultValue={editingId ? selected?.sourceConfig?.project ?? "paper" : "paper"}><option value="paper">Paper</option><option value="folia">Folia</option><option value="velocity">Velocity</option><option value="waterfall">Waterfall</option></select></label>
         <label className="space-y-1 text-sm">Minecraft version for PaperMC/Purpur builds<input name="minecraftVersion" className="input w-full" placeholder="1.21.11" defaultValue={editingId ? selected?.sourceConfig?.minecraftVersion ?? "" : ""} /></label>
         <label className="space-y-1 text-sm">PHP release line (8 or 8.4)<input name="phpMajorVersion" className="input w-full" placeholder="8 or 8.4" defaultValue={editingId ? selected?.sourceConfig?.majorVersion ?? "" : ""} /></label>
+        <label className="space-y-1 text-sm sm:col-span-2">Official Docker image reference (informational)<input name="dockerImage" className="input w-full" defaultValue={editingId ? selected?.dockerImage : ""} placeholder="library/node" /></label>
         <label className="space-y-1 text-sm sm:col-span-2">Docker image template (optional)<input name="imageTemplate" className="input w-full" placeholder="itzg/minecraft-server:java21 (use VERSION={version} below)" defaultValue={editingId ? selected?.installationConfig?.imageTemplate : ""} /></label>
         <label className="space-y-1 text-sm">Installation adapter<select name="installationMethod" className="input w-full" defaultValue={editingId ? selected?.installationConfig?.method ?? "none" : "none"}><option value="none">Catalog only / not installable</option><option value="docker-image-template">Docker image template</option><option value="virtualization-image">KVM/libvirt OS image metadata</option></select></label>
         <label className="space-y-1 text-sm">KVM OS image ID<input name="osImageId" className="input w-full" placeholder="kvm/ubuntu-2404" defaultValue={editingId ? selected?.installationConfig?.imageId : ""} /></label>
         <label className="space-y-1 text-sm">Minimum VM RAM (MB)<input name="osMinRamMb" type="number" min={512} max={262144} className="input w-full" defaultValue={editingId ? selected?.installationConfig?.minRamMb ?? 1024 : 1024} /></label>
         <label className="space-y-1 text-sm">OS architecture<select name="osArchitecture" className="input w-full" defaultValue={editingId ? selected?.installationConfig?.architecture ?? "amd64" : "amd64"}><option value="amd64">amd64</option><option value="arm64">arm64</option></select></label>
         <p className="text-xs text-amber-200 sm:col-span-2">KVM/libvirt OS entries are catalog metadata only. This repository does not yet contain a virtualization Node Agent/provider, so no OS reinstall or apply action is offered.</p>
+        <label className="space-y-1 text-sm sm:col-span-2">Startup command (JSON argument array; optional)<input name="startupCommand" className="input w-full font-mono" defaultValue={editingId&&selected?.installationConfig?.startupCommand?JSON.stringify(selected.installationConfig.startupCommand):""} placeholder='["node","index.js"]' /></label>
         <label className="space-y-1 text-sm sm:col-span-2">Installer environment overrides (KEY=VALUE, one per line)<textarea name="environment" className="input min-h-24 w-full font-mono" placeholder={"TYPE=PAPER\nEULA=TRUE"} defaultValue={editingId ? Object.entries(selected?.installationConfig?.environment ?? {}).map(([key, value]) => key + "=" + value).join("\n") : ""} /></label>
         <label className="space-y-1 text-sm">Application version verification<select name="versionProbe" className="input w-full" defaultValue={editingId ? selected?.installationConfig?.versionProbe ?? "" : ""}><option value="">Container image / environment only</option><option value="minecraft-log">Minecraft startup log version</option><option value="nodejs-version">Node.js runtime version</option><option value="python-version">Python runtime version</option><option value="php-version">PHP runtime version</option><option value="go-version">Go runtime version</option><option value="java-version">Java runtime version</option><option value="dotnet-version">.NET runtime version</option><option value="mongodb-version">MongoDB server version</option></select></label>
         <p className="text-xs text-muted">Choose a runtime probe when the container includes the corresponding executable. Minecraft uses VERSION={"{version}"} and its startup log; runtime probes execute a fixed version command inside the new container before the version is saved.</p>
@@ -315,11 +324,11 @@ export default function AdminSoftwarePage() {
     </GlassCard>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <GlassCard className="overflow-hidden">
-        <div className="border-b border-white/10 px-5 py-4 font-semibold">Catalog</div>
-        {items.map(item => <button key={item._id} onClick={() => void openSoftware(item)} className={`block w-full border-b border-white/5 px-5 py-4 text-left hover:bg-white/5 ${selected?._id === item._id ? "bg-white/5" : ""}`}>
+        <div className="space-y-3 border-b border-white/10 px-5 py-4"><div className="font-semibold">Catalog · {items.length} entries</div><input className="input w-full" placeholder="Search software, ID or image" value={search} onChange={e=>setSearch(e.target.value)}/><div className="grid gap-2 sm:grid-cols-2"><select className="input" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All categories</option>{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select><select className="input" value={versionFilter} onChange={e=>setVersionFilter(e.target.value)}><option value="">All versions</option><option value="synced">Has versions</option><option value="empty">No versions</option><option value="recommended">Has recommended version</option></select></div></div>
+        {items.filter(item=>(!categoryFilter||categoryOf(item)===categoryFilter)&&(!search||[item.name,item.identifier,item.dockerImage,item.description].join(" ").toLowerCase().includes(search.toLowerCase()))&&(!versionFilter||(versionFilter==="synced"?!!item.versionCount:versionFilter==="empty"?!item.versionCount:!!item.recommendedVersion))).map(item => <button key={item._id} onClick={() => void openSoftware(item)} className={`block w-full border-b border-white/5 px-5 py-4 text-left hover:bg-white/5 ${selected?._id === item._id ? "bg-white/5" : ""}`}>
           <span className="flex items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-xs text-muted">{item.enabled ? "Enabled" : "Disabled"}</span></span>
-          <span className="mt-1 block text-xs text-muted">{item.identifier} · {item.serviceTypes.join(", ")}</span>
-          <span className="mt-1 block text-xs text-muted">Latest: {item.latestDiscoveredVersion ?? "Not synced"} · Recommended: {item.recommendedVersion ?? "None"} · {item.versionCount ?? 0} versions</span>
+          <span className="mt-1 block text-xs text-muted">{item.identifier} · {CATEGORY_LABELS[categoryOf(item)]??item.category}</span>
+          <span className="mt-1 block text-xs text-muted">Latest: {item.latestDiscoveredVersion ?? "Not synced"} · Recommended: {item.recommendedVersion ?? "None"} · {item.versionCount ?? 0} versions</span><span className="mt-1 block text-xs text-muted">Default: {item.defaultVersion || "Not selected"} · {item.category==="operating-system"||item.category==="vps-hosting"?"VM metadata":item.installationConfig?.method==="docker-image-template"?"Container adapter":"Catalog only"}</span>{item.dockerImage&&<span className="mt-1 block break-all text-xs text-muted">Image: {item.dockerImage}</span>}
         </button>)}
         {!items.length && <p className="p-5 text-sm text-muted">No software entries yet.</p>}
       </GlassCard>
@@ -339,7 +348,7 @@ export default function AdminSoftwarePage() {
             <strong className="text-sm sm:col-span-2">Edit version {editingVersion.version}</strong>
             <input name="releaseName" className="input min-w-0" placeholder="Release name" defaultValue={editingVersion.releaseName} />
             <input name="releaseDate" type="date" className="input min-w-0" defaultValue={editingVersion.releaseDate?.slice(0, 10) ?? ""} />
-            <select name="channel" className="input min-w-0" defaultValue={editingVersion.channel ?? (editingVersion.prerelease ? "prerelease" : "stable")}><option value="stable">Stable</option><option value="lts">LTS</option><option value="prerelease">Prerelease</option><option value="nightly">Nightly</option></select>
+            <select name="channel" className="input min-w-0" defaultValue={editingVersion.channel ?? (editingVersion.prerelease ? "prerelease" : "stable")}><option value="stable">Stable</option><option value="lts">LTS</option><option value="prerelease">Prerelease</option><option value="alpha">Alpha</option><option value="beta">Beta</option><option value="nightly">Nightly</option></select>
             <input name="sourceUrl" type="url" className="input min-w-0" placeholder="HTTPS release source URL" defaultValue={editingVersion.sourceUrl ?? ""} />
             <input name="architectures" className="input min-w-0" placeholder="Architectures" defaultValue={editingVersion.architectures?.join(",") ?? ""} />
             <input name="operatingSystems" className="input min-w-0" placeholder="Operating systems" defaultValue={editingVersion.operatingSystems?.join(",") ?? ""} />
@@ -353,7 +362,7 @@ export default function AdminSoftwarePage() {
             <p className="text-sm font-medium sm:col-span-2">Quick add a version</p><input name="version" required className="input min-w-0" placeholder="Version number" aria-label="Version number" />
             <details className="sm:col-span-2"><summary className="cursor-pointer text-xs text-muted">Optional release and compatibility details</summary><div className="mt-2 grid gap-2 sm:grid-cols-2"><input name="releaseName" className="input min-w-0" placeholder="Release name" />
             <input name="releaseDate" type="date" className="input min-w-0" aria-label="Release date" />
-            <select name="channel" className="input min-w-0" defaultValue="stable"><option value="stable">Stable</option><option value="lts">LTS</option><option value="prerelease">Prerelease</option><option value="nightly">Nightly</option></select>
+            <select name="channel" className="input min-w-0" defaultValue="stable"><option value="stable">Stable</option><option value="lts">LTS</option><option value="prerelease">Prerelease</option><option value="alpha">Alpha</option><option value="beta">Beta</option><option value="nightly">Nightly</option></select>
             <input name="sourceUrl" type="url" className="input min-w-0 sm:col-span-2" placeholder="HTTPS release source URL" />
             <input name="architectures" className="input min-w-0" placeholder="Architectures: amd64,arm64" />
             <input name="operatingSystems" className="input min-w-0" placeholder="Operating systems: linux,windows" />
