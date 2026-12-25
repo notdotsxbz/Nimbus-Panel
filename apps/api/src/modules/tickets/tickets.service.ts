@@ -103,6 +103,7 @@ export class TicketsService {
     const updated=await this.tickets.findByIdAndUpdate(id,{$set:{aiEnabled:enabled,aiJob:"",...(enabled?{handoffSummary:""}:{handoffSummary:this.summarize(ticket.messages)})}},{new:true});
     await this.audit.log({actorId:user.id,action:"tickets.ai.toggle",targetId:id,detail:String(enabled)});
     if(!enabled)await this.notifications.ticketAlert(id,"Ticket handed to support",ticket.subject,undefined,user.id);
+    else if(ticket.messages.at(-1)?.authorRole==="customer")await this.scheduleAI(id);
     return updated;
   }
   private summarize(messages: {authorRole:string;body:string}[]){
