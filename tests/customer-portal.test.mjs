@@ -234,8 +234,10 @@ test("only registration uses the server-verified animated OTP dialog",async()=>{
   const source=web(page);assert.match(source,/useEmailOtpVerification\(\)/);assert.match(source,/\{emailOtpDialog\}/);assert.match(source,/verifyEmailOtp\)/);
  }
  const dialog=web("components/email-otp-verification.tsx");
- assert.match(dialog,/await api.post<AuthSession>\(request.method==="email"\?"\/auth\/email-otp\/verify":"\/auth\/discord-mfa\/verify"/);
- assert.match(dialog,/setState\("success"\)/);assert.match(dialog,/Incorrect OTP/);
+ assert.match(dialog,/const endpoint=request.method==="email"\?"\/auth\/email-otp\/verify":"\/auth\/discord-mfa\/verify"/);
+ assert.match(dialog,/await api.post<AuthSession>\(endpoint,/);
+ assert.match(dialog,/OtpDominoSix/);assert.match(dialog,/OtpDominoEight/);assert.match(dialog,/showResend=\{false\}/);assert.match(dialog,/attempts=\{5\}/);
+ assert.match(dialog,/setState|onVerified/);assert.match(web("components/otp-domino/OtpDomino.tsx"),/Incorrect code/);
  assert.match(web("app/globals.css"),/nimbus-otp-good/);assert.match(web("app/globals.css"),/nimbus-otp-bad/);
  assert.match(web("app/admin/portal/page.tsx"),/Resend · Email OTP/);
 });
@@ -306,6 +308,41 @@ test("Discord bridge verifies service secret, requires fresh 2FA, binds one-time
   assert.equal((await bridge.power(u.discordMfaId,sid,{action:"start"})).data.status,"starting");
   u.tokenVersion++;await assert.rejects(bridge.power(u.discordMfaId,sid,{action:"start"}),/revoked/);
  }finally{if(prev===undefined)delete process.env.PANEL_BRIDGE_TOKEN;else process.env.PANEL_BRIDGE_TOKEN=prev;}
+});
+
+test("API request correlation rejects unsafe IDs and emits secret-free JSON metadata",async()=>{
+ const {requestCorrelation}=require("../apps/api/dist/common/request-correlation.js");
+ const {EventEmitter}=await import("node:events");
+ const req={headers:{"x-request-id":"bad\\nrequest"},method:"GET",route:{path:"/auth/me"}};
+ const res=new EventEmitter();res.statusCode=200;const headers={};res.setHeader=(key,value)=>{headers[key]=value;};
+ let nextCalled=false,logged;
+ const original=console.log;console.log=value=>{logged=value;};
+ try{
+  requestCorrelation()(req,res,()=>{nextCalled=true;});
+  assert.equal(nextCalled,true);
+  assert.match(headers["X-Request-ID"],/^[0-9a-f-]{36}$/);
+  res.emit("finish");
+  const record=JSON.parse(logged);
+  assert.equal(record.event,"http.request");
+  assert.equal(record.requestId,headers["X-Request-ID"]);
+  assert.equal(record.route,"/auth/me");
+  assert.equal(record.statusCode,200);
+  assert.equal(Object.hasOwn(record,"query"),false);
+ }finally{console.log=original;}
+});
+test("Discord bridge resolves unique human-readable server names only within the linked customer's services",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const id=new Types.ObjectId(),actor={id:String(new Types.ObjectId()),role:"customer"};
+ let visible=[{_id:id,name:"Survival SMP"}];
+ const services={
+  listFor:async(user,_filter,permission)=>{assert.equal(user.id,actor.id);assert.equal(permission,"overview");return visible;},
+  get:async(serviceId,user,permission)=>{assert.equal(serviceId,String(id));assert.equal(user.id,actor.id);assert.equal(permission,"overview");return visible[0];},
+ };
+ const bridge=new DiscordBridge({}, {}, services, {}, {}, {}, {}, {}, {}, {}, {});
+ assert.equal(await bridge.owned("Survival SMP",actor),String(id));
+ await assert.rejects(bridge.owned("Another Customer Server",actor),/Service not found/);
+ visible=[{_id:id,name:"Survival SMP"},{_id:new Types.ObjectId(),name:"Survival SMP"}];
+ await assert.rejects(bridge.owned("Survival SMP",actor),/More than one/);
 });
 
 test("Discord setup rotates session without logging out the confirming browser",async()=>{

@@ -14,7 +14,8 @@
     "@novnc/novnc": "^1.7.0",
     "next": "^16.4.5",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "gsap": "^3.15.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

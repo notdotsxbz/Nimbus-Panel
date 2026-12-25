@@ -349,3 +349,17 @@ html[data-animations="off"] .nimbus-auth-column,html.low-bandwidth .nimbus-auth-
 @keyframes nimbus-otp-shake{0%,100%{transform:translateX(0)}25%,75%{transform:translateX(-5px)}50%{transform:translateX(5px)}}
 @media(prefers-reduced-motion:reduce){.nimbus-otp-good,.nimbus-otp-bad,.nimbus-otp-input-bad{animation:none}}
 html[data-animations="off"] .nimbus-otp-good,html[data-animations="off"] .nimbus-otp-bad,html[data-animations="off"] .nimbus-otp-input-bad{animation:none}
+
+
+/* OTP Domino has a fixed 380 × 492 scene. Scale its wrapper on small screens
+   instead of changing the scene's coordinate system or animation transforms. */
+.nimbus-domino-fit { width:100%; height:492px; display:flex; justify-content:center; overflow:visible; }
+.nimbus-domino-scaled { width:380px; height:492px; flex:0 0 380px; transform-origin:top center; }
+@media (max-width: 420px) {
+  .nimbus-domino-fit { height:423px; }
+  .nimbus-domino-scaled { transform:scale(.86); }
+}
+@media (max-width: 380px) {
+  .nimbus-domino-fit { height:384px; }
+  .nimbus-domino-scaled { transform:scale(.78); }
+}
