@@ -266,19 +266,21 @@ export class DiscordBridge {
     try{parsed=parsePlayerList(result.lines.join("\n"));}catch{throw new BadRequestException("This Minecraft software does not provide a supported player list");}
     return {data:{server:service.name,...parsed}};
   }
-  async subdomains(discordId:string,id:string,body:{action?:unknown;hostname?:unknown}){
+  async subdomains(discordId:string,id:string,body:{action?:unknown;hostname?:unknown;confirm?:unknown}){
     const action=body?.action??"list";
     const {actor}=await this.actor(discordId,action==="create"||action==="delete");
-    const serviceId=await this.owned(id,actor,"overview");
-    const service=await this.services.get(serviceId,actor,"overview");
+    const serviceId=await this.owned(id,actor,"properties");
+    const service=await this.services.get(serviceId,actor,"properties");
     const domains=await this.domains.listFor(actor);
     const assigned=domains.filter((domain:any)=>String(domain.serviceId??"")===serviceId);
     if(action==="list")return {data:{domains:assigned.map((domain:any)=>({id:String(domain._id),hostname:domain.hostname,verification:domain.verification,ssl:domain.ssl?.status??"unknown"}))}};
     if(action==="create"){
+      if(!["minecraft","website","backend","discord"].includes(service.type))throw new BadRequestException("Nimbus subdomains are not available for this service type");
       const row=await this.domains.createSubdomain(actor.username,service.type,serviceId,actor.id);
       return {data:{hostname:row.hostname,verification:row.verification,ssl:row.ssl?.status??"pending"}};
     }
     if(action==="delete"){
+      if(body?.confirm!==true)throw new BadRequestException("Confirm subdomain deletion first");
       const hostname=typeof body?.hostname==="string"?body.hostname.trim():"";
       if(!hostname)throw new BadRequestException("Enter the exact hostname to remove");
       const row=assigned.find((domain:any)=>domain.hostname.toLowerCase()===hostname.toLowerCase());
@@ -289,8 +291,8 @@ export class DiscordBridge {
   }
   async startup(discordId:string,id:string){
     const {actor}=await this.actor(discordId);
-    const serviceId=await this.owned(id,actor,"overview");
-    const service=await this.services.get(serviceId,actor,"overview");
+    const serviceId=await this.owned(id,actor,"properties");
+    const service=await this.services.get(serviceId,actor,"properties");
     const envVars=service.envVars instanceof Map?Array.from(service.envVars.keys()):Object.keys((service.envVars??{}) as Record<string,unknown>);
     return {data:{server:service.name,command:service.startupCommand??[],environmentVariableNames:envVars}};
   }
