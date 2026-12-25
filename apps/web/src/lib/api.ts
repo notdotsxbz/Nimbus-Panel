@@ -49,9 +49,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       throw new ApiError(res.status, (body as { message?: string }).message ?? res.statusText, (body as { code?: string }).code);
     }
     if (typeof window !== "undefined" && ["/auth/firebase", "/auth/register", "/auth/owner-local-bootstrap-login", "/auth/login"].includes(path) && body?.mfaRequired === true && typeof body.challengeId === "string") {
-      const code = window.prompt("Enter the 8-digit verification code sent to your Discord DMs");
-      if (!code) throw new ApiError(401, "Discord verification cancelled. Sign in again.");
-      return request<T>("/auth/discord-mfa/verify", {method:"POST",body:JSON.stringify({challengeId:body.challengeId,code:code.trim()})});
+      const email=body.mfaMethod==="email";
+      const code = window.prompt(email?"Enter the 6-digit verification code sent to your email":"Enter the 8-digit verification code sent to your Discord DMs");
+      if (!code) throw new ApiError(401, "Verification cancelled. Sign in again.");
+      return request<T>(email?"/auth/email-otp/verify":"/auth/discord-mfa/verify", {method:"POST",body:JSON.stringify({challengeId:body.challengeId,code:code.trim()})});
     }
     return body as T;
   } catch (err) {
