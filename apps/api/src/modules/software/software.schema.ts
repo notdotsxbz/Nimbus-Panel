@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { HydratedDocument, Types } from "mongoose";
 
-export const SOFTWARE_SOURCE_TYPES = ["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases"] as const;
+export const SOFTWARE_SOURCE_TYPES = ["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases", "github-tags", "ubuntu-lts", "os-release-page"] as const;
 export type SoftwareSourceType = (typeof SOFTWARE_SOURCE_TYPES)[number];
 
 @Schema({ collection: "software_catalog", timestamps: true })
@@ -10,6 +10,7 @@ export class Software {
   @Prop({ required: true, unique: true, lowercase: true, trim: true, index: true }) identifier!: string;
   @Prop({ default: "" }) description!: string;
   @Prop({ default: "" }) officialWebsite!: string;
+  @Prop({ default: "" }) dockerImage!: string;
   @Prop({ default: "" }) iconUrl!: string;
   @Prop({ type: [String], default: [] }) supportedOperatingSystems!: string[];
   @Prop({ type: [String], default: [] }) supportedArchitectures!: string[];

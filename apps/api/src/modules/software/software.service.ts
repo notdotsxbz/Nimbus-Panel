@@ -1,3 +1,4 @@
+import { HOSTING_PRESETS, EXISTING_IMAGES, releaseChannel, parseUbuntuLts, OS_RELEASE_PAGES, parseOsReleasePage } from "./hosting-presets";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout, loaderGameVersion } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -20,6 +21,8 @@ type DiscoveredVersion = {
   releaseName?: string;
   releaseDate?: string;
   prerelease?: boolean;
+  channel?: string;
+  deprecated?: boolean;
   sourceUrl?: string;
   sourceId?: string;
   compatibility?: string[];
@@ -105,13 +108,14 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       { name: "Ubuntu 24.04 OS Image", identifier: "os-ubuntu-2404", description: "Admin-only KVM/libvirt OS image metadata. Applying an image remains unavailable until a virtualization provider is installed.", category: "operating-system", serviceTypes: ["vps", "vds"], sourceType: "manual", officialWebsite: "https://ubuntu.com/", supportedOperatingSystems: ["linux"], supportedArchitectures: ["amd64"], installationConfig: { method: "virtualization-image", provider: "kvm-libvirt", imageId: "kvm/ubuntu-2404", minRamMb: 1024, architecture: "amd64" } },
       { name: "Debian 12 OS Image", identifier: "os-debian-12", description: "Admin-only KVM/libvirt OS image metadata. Applying an image remains unavailable until a virtualization provider is installed.", category: "operating-system", serviceTypes: ["vps", "vds"], sourceType: "manual", officialWebsite: "https://www.debian.org/", supportedOperatingSystems: ["linux"], supportedArchitectures: ["amd64"], installationConfig: { method: "virtualization-image", provider: "kvm-libvirt", imageId: "kvm/debian-12", minRamMb: 1024, architecture: "amd64" } },
     ];
-    for (const preset of presets) {
-      await this.catalog.updateOne({ identifier: preset.identifier }, { $setOnInsert: { ...preset, enabled: true, customerAvailable: false, autoSync: false, autoPublish: false, syncFrequency: "manual", syncHistory: [] } }, { upsert: true });
+    for (const preset of [...presets, ...HOSTING_PRESETS]) {
+      await this.catalog.updateOne({ identifier: preset.identifier }, { $setOnInsert: { ...preset, enabled: true, customerAvailable: false, autoSync: false, autoPublish: false, syncFrequency: preset.syncFrequency ?? "manual", syncHistory: [] } }, { upsert: true });
       if (preset.identifier === "minecraft-forge" || preset.identifier === "minecraft-neoforge") {
         // Upgrade only the original empty built-in entries; preserve administrator configuration.
         await this.catalog.updateOne({identifier:preset.identifier,sourceType:preset.sourceType,"installationConfig.method":null},{$set:{installationConfig:preset.installationConfig,description:preset.description}});
       }
     }
+    for(const [identifier,dockerImage] of Object.entries(EXISTING_IMAGES)) await this.catalog.updateOne({identifier,dockerImage:{$exists:false}},{$set:{dockerImage}});
   }
   onModuleDestroy() { if (this.syncTimer) clearInterval(this.syncTimer); }
 
@@ -212,15 +216,20 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const catalog = await this.catalog.find().sort({ name: 1 }).lean();
     if (!catalog.length) return catalog;
     const ids = catalog.map(item => item._id);
-    const versions = await this.versions.find({ softwareId: { $in: ids } }).select("softwareId version recommended publicationStatus deprecated compatible releaseDate importedAt").sort({ releaseDate: -1, importedAt: -1 }).lean();
+    const versions = await this.versions.find({ softwareId: { $in: ids } }).select("softwareId version recommended publicationStatus deprecated prerelease compatible releaseDate importedAt").sort({ releaseDate: -1, importedAt: -1 }).lean();
     const summary = new Map<string, { latestDiscoveredVersion: string | null; latestPublishedVersion: string | null; recommendedVersion: string | null; versionCount: number }>();
     for (const item of catalog) summary.set(item._id.toString(), { latestDiscoveredVersion: null, latestPublishedVersion: null, recommendedVersion: null, versionCount: 0 });
+    const dateLessLatest=new Map<string,string>();
     for (const version of versions) {
       const entry = summary.get(version.softwareId.toString());
       if (!entry) continue;
       entry.versionCount++;
-      if (!entry.latestDiscoveredVersion) entry.latestDiscoveredVersion = version.version;
-      if (!entry.latestPublishedVersion && version.publicationStatus === "published" && !version.deprecated && version.compatible !== false) entry.latestPublishedVersion = version.version;
+      if (!version.prerelease && !version.deprecated) {
+        const key=version.softwareId.toString();
+        if(!entry.latestDiscoveredVersion){entry.latestDiscoveredVersion=version.version;if(!version.releaseDate)dateLessLatest.set(key,version.version);}
+        else if(!version.releaseDate&&dateLessLatest.has(key)&&version.version.localeCompare(dateLessLatest.get(key)!,undefined,{numeric:true})>0){entry.latestDiscoveredVersion=version.version;dateLessLatest.set(key,version.version);}
+      }
+      if (!entry.latestPublishedVersion && version.publicationStatus === "published" && !version.deprecated && !version.prerelease && version.compatible !== false) entry.latestPublishedVersion = version.version;
       if (version.recommended) entry.recommendedVersion = version.version;
     }
     return catalog.map(item => ({ ...item, ...summary.get(item._id.toString()) }));
@@ -240,10 +249,10 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     this.validateInstallation(input.installationConfig ?? {});
     const createFrequency = input.syncFrequency ?? "manual";
     if (!["manual", "6h", "12h", "24h", "7d"].includes(createFrequency)) throw new BadRequestException("Invalid sync frequency");
-    if (input.autoSync && createFrequency === "manual") throw new BadRequestException("Choose a sync frequency when automatic sync is enabled");
+    if(input.autoSync)throw new BadRequestException("Create the entry and successfully sync its source manually before enabling scheduled synchronization");
     const software = await this.catalog.create({
       name: input.name.trim(), identifier: input.identifier, description: input.description ?? "",
-      officialWebsite: input.officialWebsite ?? "", iconUrl: input.iconUrl ?? "",
+      officialWebsite: input.officialWebsite ?? "", dockerImage: input.dockerImage ?? "", iconUrl: input.iconUrl ?? "",
       supportedOperatingSystems: input.supportedOperatingSystems ?? [], supportedArchitectures: input.supportedArchitectures ?? [],
       requiredRuntime: input.requiredRuntime ?? "", defaultVersion: input.defaultVersion ?? "",
       category: input.category ?? "runtime", serviceTypes: [...new Set(input.serviceTypes)],
@@ -264,10 +273,12 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (input.installationConfig) this.validateInstallation(input.installationConfig);
     const nextFrequency = input.syncFrequency ?? software.syncFrequency;
     const nextAutoSync = input.autoSync ?? software.autoSync;
+    if(nextAutoSync&&(input.sourceType&&input.sourceType!==software.sourceType||input.sourceConfig&&JSON.stringify(input.sourceConfig)!==JSON.stringify(software.sourceConfig)))throw new BadRequestException("Disable scheduled sync before changing its source, then verify it manually");
+    if(input.autoSync===true&&!software.autoSync&&(!software.lastSyncedAt||software.lastSyncStatus!=="success"||input.sourceType&&input.sourceType!==software.sourceType||input.sourceConfig&&JSON.stringify(input.sourceConfig)!==JSON.stringify(software.sourceConfig)))throw new BadRequestException("Successfully sync the configured source manually before enabling scheduled synchronization");
     if (!["manual", "6h", "12h", "24h", "7d"].includes(nextFrequency)) throw new BadRequestException("Invalid sync frequency");
     if (nextAutoSync && nextFrequency === "manual") throw new BadRequestException("Choose a sync frequency when automatic sync is enabled");
     if (input.serviceTypes !== undefined && (!Array.isArray(input.serviceTypes) || !input.serviceTypes.length || input.serviceTypes.some(value => typeof value !== "string" || !/^[a-z0-9_-]{2,32}$/.test(value)))) throw new BadRequestException("Choose valid service types");
-    const allowed = ["name", "description", "officialWebsite", "iconUrl", "supportedOperatingSystems", "supportedArchitectures", "requiredRuntime", "defaultVersion", "category", "serviceTypes", "sourceType", "sourceConfig", "installationConfig", "enabled", "customerAvailable", "autoSync", "syncFrequency", "autoPublish"] as const;
+    const allowed = ["name", "description", "officialWebsite", "dockerImage", "iconUrl", "supportedOperatingSystems", "supportedArchitectures", "requiredRuntime", "defaultVersion", "category", "serviceTypes", "sourceType", "sourceConfig", "installationConfig", "enabled", "customerAvailable", "autoSync", "syncFrequency", "autoPublish"] as const;
     for (const key of allowed) if (input[key] !== undefined) (software as any)[key] = input[key];
     await software.save();
     await this.audit.log({ actorId: actor.id, action: "software.updated", targetType: "software", targetId: id, sensitive: true });
@@ -325,7 +336,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (existing) throw new BadRequestException("That version already exists");
     const version = await this.versions.create({
       softwareId: software._id, version: input.version.trim(), releaseName: input.releaseName ?? "",
-      releaseDate: input.releaseDate, channel: input.channel ?? "stable", prerelease: input.prerelease ?? false,
+      releaseDate: input.releaseDate, channel: releaseChannel(input.version,!!input.prerelease,input.channel==="lts"), prerelease: !["stable","lts"].includes(releaseChannel(input.version,!!input.prerelease,input.channel==="lts")),
       recommended: false, deprecated: false, publicationStatus: "pending", sourceUrl: input.sourceUrl ?? "",
       compatibility: input.compatibility ?? [], architectures: input.architectures ?? [], operatingSystems: input.operatingSystems ?? [],
       compatible: input.compatible ?? this.assessCompatibility(software, input).compatible,
@@ -365,14 +376,18 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
         const compatibility = this.assessCompatibility(software, item);
         const result = await this.versions.updateOne({ softwareId: software._id, version: item.version }, { $setOnInsert: {
           softwareId: software._id, version: item.version, releaseName: item.releaseName ?? "", releaseDate: item.releaseDate ? new Date(item.releaseDate) : undefined,
-          channel: item.prerelease ? "prerelease" : "stable", prerelease: !!item.prerelease, publicationStatus: software.autoPublish && !item.prerelease && item.compatible !== false && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(item.version) && typeof item.sourceUrl === "string" && item.sourceUrl.startsWith("https://") && item.metadata?.incomplete !== true ? "published" : "pending",
+          channel: item.channel ?? releaseChannel(item.version, item.prerelease, !!item.metadata?.lts), deprecated: !!item.deprecated, prerelease: !!item.prerelease, publicationStatus: software.autoPublish && software.installationConfig?.method==="docker-image-template" && !item.prerelease && !item.deprecated && item.compatible !== false && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(item.version) && typeof item.sourceUrl === "string" && item.sourceUrl.startsWith("https://") && item.metadata?.incomplete !== true ? "published" : "pending",
           sourceUrl: item.sourceUrl ?? "", sourceId: item.sourceId ?? "", compatibility: item.compatibility ?? [],
           architectures: item.architectures ?? [], operatingSystems: item.operatingSystems ?? [],
           ...this.assessCompatibility(software, item), runtimeRequirements: item.runtimeRequirements ?? {},
           checksum: item.checksum ?? (typeof item.metadata?.checksum === "string" ? item.metadata.checksum : ""), signature: item.signature ?? "",
           metadata: item.metadata ?? {}, importedAt: new Date(),
         } }, { upsert: true });
-        if (result.upsertedCount) imported++; else skipped++;
+        if (result.upsertedCount) imported++; else {
+          if(item.deprecated===true&&["ubuntu-lts","os-release-page"].includes(software.sourceType))await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{deprecated:true}});
+          if(software.sourceType==="dockerhub-tags"&&item.metadata?.digest)await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{metadata:item.metadata,architectures:item.architectures??[],operatingSystems:item.operatingSystems??[],sourceId:item.sourceId??""}});
+          skipped++;
+        }
       } catch { failed++; }
     }
     software.lastSyncedAt = new Date(); software.lastSyncAttemptAt = new Date(); software.lastSyncStatus = failed ? "partial" : "success";
@@ -401,8 +416,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
             { $setOnInsert: {
               softwareId: software._id, version: item.version, releaseName: item.releaseName ?? "",
               releaseDate: item.releaseDate ? new Date(item.releaseDate) : undefined,
-              channel: item.prerelease ? "prerelease" : "stable", prerelease: !!item.prerelease,
-              publicationStatus: software.autoPublish && !item.prerelease && compatibility.compatible && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(item.version) && typeof item.sourceUrl === "string" && item.sourceUrl.startsWith("https://") && item.metadata?.incomplete !== true ? "published" : "pending",
+              channel: item.channel ?? releaseChannel(item.version, item.prerelease, !!item.metadata?.lts), deprecated: !!item.deprecated, prerelease: !!item.prerelease,
+              publicationStatus: software.autoPublish && software.installationConfig?.method==="docker-image-template" && !item.prerelease && !item.deprecated && compatibility.compatible && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(item.version) && typeof item.sourceUrl === "string" && item.sourceUrl.startsWith("https://") && item.metadata?.incomplete !== true ? "published" : "pending",
               sourceUrl: item.sourceUrl ?? "", sourceId: item.sourceId ?? "",
               compatibility: item.compatibility ?? [], architectures: item.architectures ?? [], operatingSystems: item.operatingSystems ?? [],
               ...this.assessCompatibility(software, item), runtimeRequirements: item.runtimeRequirements ?? {},
@@ -410,7 +425,11 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
             } },
             { upsert: true },
           );
-          if (result.upsertedCount) imported++; else skipped++;
+          if (result.upsertedCount) imported++; else {
+          if(item.deprecated===true&&["ubuntu-lts","os-release-page"].includes(software.sourceType))await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{deprecated:true}});
+          if(software.sourceType==="dockerhub-tags"&&item.metadata?.digest)await this.versions.updateOne({softwareId:software._id,version:item.version},{$set:{metadata:item.metadata,architectures:item.architectures??[],operatingSystems:item.operatingSystems??[],sourceId:item.sourceId??""}});
+          skipped++;
+        }
         } catch { failed++; }
       }
       software.lastSyncedAt = new Date();
@@ -469,6 +488,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     }
     if (input.channel !== undefined) version.channel = String(input.channel).slice(0, 40);
     if (input.prerelease !== undefined) version.prerelease = !!input.prerelease;
+    const inferred=releaseChannel(version.version,version.prerelease,version.channel==="lts");
+    if(!["stable","lts"].includes(inferred)){version.channel=inferred;version.prerelease=true;}
     if (input.sourceUrl !== undefined) {
       if (input.sourceUrl) { try { const url = new URL(input.sourceUrl); if (url.protocol !== "https:") throw new Error("https required"); } catch { throw new BadRequestException("Version source URL must use HTTPS"); } }
       version.sourceUrl = input.sourceUrl;
@@ -519,6 +540,20 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     await this.audit.log({ actorId: actor.id, action: "software.service.upgrade_cleanup_completed", targetType: "service", targetId: operation.serviceId.toString(), detail: operationId, sensitive: true });
     return operation;
   }
+  private async verifiedDockerTag(software:SoftwareDocument,version:SoftwareVersionDocument,nodeId:string,image:string):Promise<string>{
+    if(software.sourceType!=="dockerhub-tags")return image;
+    const repository=software.sourceConfig.repository;
+    const expected=repository.replace(/^library\//,"")+":"+version.version;
+    if(image!==expected&&image!==repository+":"+version.version)throw new BadRequestException("Docker installer must match the synchronized upstream repository and exact tag");
+    const digest=version.metadata?.digest;
+    if(typeof digest!=="string"||!/^sha256:[a-f0-9]{64}$/.test(digest))throw new BadRequestException("Sync a Docker tag with a verified manifest digest before installing");
+    const node=await this.nodes.get(nodeId);
+    const aliases:Record<string,string>={x86_64:"amd64",x64:"amd64",aarch64:"arm64"};
+    const architecture=String(node.architecture??"").toLowerCase();
+    const platform=aliases[architecture]??architecture;
+    if(!platform||!Array.isArray(version.metadata?.linuxArchitectures)||!version.metadata.linuxArchitectures.includes(platform))throw new BadRequestException("Docker tag has no verified compatible Linux architecture for this node");
+    return repository.replace(/^library\//,"")+"@"+digest;
+  }
   private async assertNodeOsCompatibility(software: SoftwareDocument, nodeId: string) {
     const supportedOs = software.supportedOperatingSystems ?? [];
     const supportedArchitectures = software.supportedArchitectures ?? [];
@@ -553,6 +588,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (!software) throw new NotFoundException("Software catalog entry not found");
     if (!version) throw new NotFoundException("Software version not found");
     if (version.softwareId.toString() !== software._id.toString()) throw new BadRequestException("Selected version does not belong to the selected software");
+    if (software.category==="operating-system"||software.category==="vps-hosting") throw new BadRequestException("OS catalog entries require a virtualization provider");
     if (!software.enabled || !software.serviceTypes.includes(serviceType)) throw new BadRequestException("This software is not enabled for the selected service type");
     if (version.publicationStatus !== "published" || version.deprecated || version.compatible === false) throw new BadRequestException("Choose a published, non-deprecated and compatible version");
     await this.assertNodeOsCompatibility(software, input.nodeId);
@@ -565,6 +601,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const safeVersion = version.version.replace(/[^A-Za-z0-9_.-]/g, "");
     if (!safeVersion || safeVersion !== version.version) throw new BadRequestException("The selected version cannot be safely used in a container tag");
     let dockerImage = template.replaceAll("{version}", safeVersion);
+    dockerImage=await this.verifiedDockerTag(software,version,input.nodeId,dockerImage);
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
     if (serviceType === "minecraft" && isMinecraftImage(dockerImage)) {
@@ -576,7 +613,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const startedAt = new Date();
     const { backgroundInstall, ...serviceInput } = input;
     const operation = backgroundInstall === true ? { id: new Types.ObjectId(), softwareId: software._id, versionId: version._id, requestedBy: new Types.ObjectId(actor.id) } : undefined;
-    const result = await this.services.create({ ...serviceInput, dockerImage, envVars: resolvedEnvironment, software: software.identifier, softwareVersion: version.version, versionProbe, expectedVersion: versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion }, actor, operation);
+    const result = await this.services.create({ ...serviceInput, startupCommand: Array.isArray(config.startupCommand)?config.startupCommand as string[]:serviceInput.startupCommand, dockerImage, envVars: resolvedEnvironment, software: software.identifier, softwareVersion: version.version, versionProbe, expectedVersion: versionProbe === "java-version" ? safeVersion.split("+")[0] : safeVersion }, actor, operation);
     if (operation) return result; // The durable job writes the final operation history.
     const completedAt = new Date();
     const installSucceeded = result.status === "online";
@@ -618,6 +655,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     const safeVersion = version.version.replace(/[^A-Za-z0-9_.-]/g, "");
     if (!safeVersion || safeVersion !== version.version) throw new BadRequestException("The selected version cannot be safely used as a container tag");
     let dockerImage = template.replaceAll("{version}", safeVersion);
+    dockerImage=await this.verifiedDockerTag(software,version,service.nodeId.toString(),dockerImage);
     if (!/^[A-Za-z0-9._:/@-]+$/.test(dockerImage)) throw new BadRequestException("Configured container image is invalid");
     const resolvedEnvironment = Object.fromEntries(Object.entries(configuredEnvironment).map(([key, value]) => [key, value.replaceAll("{version}", safeVersion)]));
     if (service.type === "minecraft" && isMinecraftImage(dockerImage)) {
@@ -796,6 +834,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   }
 
   private validateSoftwareMetadata(input: Partial<Software>) {
+    if(input.dockerImage!==undefined && (typeof input.dockerImage!=="string"||input.dockerImage.length>255||! /^[A-Za-z0-9._:/@-]*$/.test(input.dockerImage)))throw new BadRequestException("Invalid Docker image reference");
     for (const key of ["officialWebsite", "iconUrl"] as const) {
       const value = input[key];
       if (value === undefined || value === "") continue;
@@ -813,6 +852,7 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   }
 
   private validateInstallation(config: Record<string, unknown>) {
+    if(config.startupCommand!==undefined&&(!Array.isArray(config.startupCommand)||config.startupCommand.length>64||config.startupCommand.some(value=>typeof value!=="string"||value.length>512||value.includes(String.fromCharCode(0)))))throw new BadRequestException("Startup command must be an array of arguments");
     const method = typeof config.method === "string" ? config.method : "";
     const template = typeof config.imageTemplate === "string" ? config.imageTemplate : "";
     if (!method && !template) {
@@ -849,7 +889,8 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
   }
 
   private validateSource(type: string, config: Record<string, string>) {
-    if (type === "github-releases" && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository ?? "")) throw new BadRequestException("GitHub source requires an owner/repository");
+    if(type==="os-release-page"&&!Object.hasOwn(OS_RELEASE_PAGES,config.family??""))throw new BadRequestException("Choose an approved OS release source");
+    if (["github-releases","github-tags"].includes(type) && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository ?? "")) throw new BadRequestException("GitHub source requires an owner/repository");
     if (type === "modrinth" && !/^[A-Za-z0-9_-]{1,64}$/.test(config.projectId ?? "")) throw new BadRequestException("Modrinth source requires a project ID");
     if (type === "dockerhub-tags" && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repository ?? "")) throw new BadRequestException("Docker Hub source requires a namespace/repository");
     if (type === "dotnet-index" && !/^\d+\.\d+$/.test(config.channelVersion ?? "")) throw new BadRequestException(".NET source requires a channel version such as 8.0 or 10.0");
@@ -858,10 +899,50 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     if (type === "purpur" && config.project && config.project !== "purpur") throw new BadRequestException("Purpur source project must be purpur");
     if (["papermc-v3", "purpur-api"].includes(type) && !/^\d+\.\d+(?:\.\d+)?$/.test(config.minecraftVersion ?? "")) throw new BadRequestException("Minecraft build sources require a valid Minecraft version such as 1.21.11");
     if (type === "papermc-v3" && !["paper", "folia"].includes(config.project ?? "paper")) throw new BadRequestException("PaperMC build source supports Paper or Folia");
-    if (!["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases"].includes(type)) throw new BadRequestException("Unsupported official source adapter");
+    if (!["manual", "github-releases", "minecraft-manifest", "nodejs-index", "modrinth", "dockerhub-tags", "go-index", "dotnet-index", "papermc", "papermc-v3", "purpur", "purpur-api", "forge-promotions", "fabric-meta", "quilt-meta", "java-adoptium", "forge-maven", "neoforge-maven", "python-releases", "php-releases", "lavalink-releases", "mongodb-releases", "github-tags", "ubuntu-lts", "os-release-page"].includes(type)) throw new BadRequestException("Unsupported official source adapter");
   }
 
+  private readonly sourceCache = new Map<string,{until:number;versions:DiscoveredVersion[]}>();
   private async fetchSource(software: SoftwareDocument): Promise<DiscoveredVersion[]> {
+    this.validateSource(software.sourceType,software.sourceConfig ?? {});
+    const key=JSON.stringify([software.sourceType,software.sourceConfig,software.identifier]);
+    const cached=this.sourceCache.get(key);
+    if(cached&&cached.until>Date.now())return cached.versions;
+    const rows=await this.fetchSourceUncached(software);
+    const versions=rows.filter(row=>typeof row.version==="string"&&/^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(row.version)).map(row=>{
+      const channel=row.channel??releaseChannel(row.version,row.prerelease,!!row.metadata?.lts);
+      return {...row,channel,prerelease:!!row.prerelease||!["stable","lts"].includes(channel)};
+    });
+    if(!versions.length)throw new BadRequestException("Official source returned no valid versions");
+    if(this.sourceCache.size>=128)this.sourceCache.delete(this.sourceCache.keys().next().value!);
+    this.sourceCache.set(key,{until:Date.now()+300000,versions});
+    return versions;
+  }
+  private async fetchSourceUncached(software: SoftwareDocument): Promise<DiscoveredVersion[]> {
+    if(software.sourceType==="os-release-page"){
+      const family=software.sourceConfig.family;
+      const response=await axios.get(OS_RELEASE_PAGES[family],{timeout:15000,maxRedirects:0,maxContentLength:2*1024*1024,responseType:"text",headers:{"Accept-Language":"en"}});
+      return parseOsReleasePage(family,response.data);
+    }
+    if(software.sourceType==="ubuntu-lts"){
+      const response=await axios.get("https://changelogs.ubuntu.com/meta-release-lts",{timeout:15000,maxRedirects:0,maxContentLength:1024*1024,responseType:"text"});
+      return parseUbuntuLts(response.data);
+    }
+    if(software.sourceType==="github-tags"){
+      const repository=software.sourceConfig.repository;
+      const discovered:DiscoveredVersion[]=[];
+      for(let page=1;page<=10;page++){
+        const response=await axios.get("https://api.github.com/repos/"+repository+"/tags?per_page=100&page="+page,{timeout:15000,maxRedirects:0,maxContentLength:4*1024*1024,headers:{Accept:"application/vnd.github+json","User-Agent":"NIMBUS-Software-Manager"}});
+        if(!Array.isArray(response.data))throw new BadRequestException("Invalid GitHub tag metadata");
+        for(const row of response.data){
+          if(typeof row.name!=="string"||!/^v?\d[0-9A-Za-z.+_-]*$/.test(row.name)||! /^[a-f0-9]{40}$/.test(row.commit?.sha??""))continue;
+          discovered.push({version:row.name,prerelease:/^v?\d+(?:\.\d+)+[-.](?!release$|final$|ga$)[A-Za-z]/i.test(row.name),sourceId:row.commit.sha,sourceUrl:"https://github.com/"+repository+"/tree/"+encodeURIComponent(row.name),metadata:{commit:row.commit.sha,incomplete:true}});
+        }
+        if(response.data.length<100)break;
+      }
+      return discovered;
+    }
+
     if (software.sourceType === "github-releases") {
       const repo = software.sourceConfig.repository;
       const results: DiscoveredVersion[] = [];
@@ -1114,15 +1195,16 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
       const discovered: DiscoveredVersion[] = [];
       for (let page = 1; page <= 10; page++) {
         const response = await axios.get("https://hub.docker.com/v2/repositories/" + encodeURIComponent(repository.split("/")[0]) + "/" + encodeURIComponent(repository.split("/")[1]) + "/tags?page_size=100&page=" + page, { timeout: 15000, headers: { Accept: "application/json" } });
-        const rows = (response.data as { results?: any[] }).results ?? [];
-        discovered.push(...rows.filter(row => row.name && row.name !== "latest").map(row => ({
-          version: String(row.name), releaseDate: row.last_updated, prerelease: /(alpha|beta|rc|preview|dev)/i.test(String(row.name)),
+        const rows = (response.data as { results?: any[] }).results;
+        if(!Array.isArray(rows))throw new BadRequestException("Invalid Docker Hub tag metadata");
+        discovered.push(...rows.filter(row => typeof row.name==="string" && /^v?\d/.test(row.name) && Array.isArray(row.images)).map(row => ({
+          version: String(row.name), releaseDate: row.last_updated, prerelease: releaseChannel(String(row.name))!=="stable",
           sourceUrl: "https://hub.docker.com/r/" + repository + "/tags?name=" + encodeURIComponent(String(row.name)),
           sourceId: String(row.digest ?? row.id ?? ""),
           compatibility: Array.isArray(row.images) ? [...new Set<string>(row.images.map((image: any) => String(image.architecture ?? "")).filter(Boolean))] : [],
           architectures: Array.isArray(row.images) ? [...new Set<string>(row.images.map((image: any) => String(image.architecture ?? "")).filter(Boolean))] : [],
           operatingSystems: Array.isArray(row.images) ? [...new Set<string>(row.images.map((image: any) => String(image.os ?? "").toLowerCase()).filter(Boolean))] : [],
-          metadata: { architectures: Array.isArray(row.images) ? [...new Set(row.images.map((image: any) => String(image.architecture ?? "")).filter(Boolean))] : [], os: Array.isArray(row.images) ? [...new Set<string>(row.images.map((image: any) => String(image.os ?? "")).filter(Boolean))] : [] },
+          metadata: { linuxArchitectures: row.images.filter((image:any)=>image.os==="linux"&&typeof image.architecture==="string").map((image:any)=>image.architecture), digest: /^sha256:[a-f0-9]{64}$/.test(row.digest??"")?row.digest:undefined, architectures: Array.isArray(row.images) ? [...new Set(row.images.map((image: any) => String(image.architecture ?? "")).filter(Boolean))] : [], os: Array.isArray(row.images) ? [...new Set<string>(row.images.map((image: any) => String(image.os ?? "")).filter(Boolean))] : [] },
         })));
         if (rows.length < 100) break;
       }
