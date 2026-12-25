@@ -14,7 +14,7 @@ automatic publishing disabled. No running server is upgraded by a sync.
    installation configuration. Click Fetch versions, inspect the preview,
    import the appropriate versions or run the existing manual sync action.
 4. After a successful sync, select a schedule (24h for runtime/container feeds,
-   6h for Ubuntu LTS metadata). Scheduled sync uses durable retry jobs. Manual
+   6h for OS release metadata). Scheduled sync uses durable retry jobs. Manual
    source entries have no automatic feed.
 5. Approve an appropriate version and choose a recommended/default version.
    Check actual Docker architecture, digest and image startup behavior in a
@@ -34,8 +34,8 @@ automatic publishing disabled. No running server is upgraded by a sync.
 
 - Runtimes: Bun (upstream GitHub releases), Ruby and Rust (Docker tags).
 - Databases: Valkey (upstream Docker tags), SQLite (upstream GitHub tags).
-- Operating systems: Ubuntu (Ubuntu LTS feed), Debian, AlmaLinux, Rocky Linux,
-  Fedora, Alpine (official release page, manual metadata management).
+- Operating systems: Ubuntu (Ubuntu LTS feed), Debian, Rocky Linux and Alpine (official release-page metadata adapters), AlmaLinux,
+  Fedora (official release page, manual metadata management).
 - Web: Nginx, Apache HTTP Server, Caddy, WordPress, Node.js, Static HTML
   (Docker tags); OpenLiteSpeed, Laravel (upstream tags), PHP-FPM (PHP feed).
 - Discord: Node.js and Python bot runtimes (Docker tags), Discord.js,
