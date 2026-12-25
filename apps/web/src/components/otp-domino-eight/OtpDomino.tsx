@@ -93,9 +93,9 @@ function useReducedMotion() {
 }
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-const NOTES = ['note-1', 'note-2', 'note-3', 'note-4', 'note-5', 'note-6'] as const
-const DROPS = ['drop-1', 'drop-2', 'drop-3', 'drop-4', 'drop-5', 'drop-6'] as const
-const CLACKS = ['clack-1', 'clack-2', 'clack-3', 'clack-4', 'clack-5', 'clack-6'] as const
+const NOTES = ['note-1', 'note-2', 'note-3', 'note-4', 'note-5', 'note-6', 'note-7', 'note-8'] as const
+const DROPS = ['drop-1', 'drop-2', 'drop-3', 'drop-4', 'drop-5', 'drop-6', 'drop-7', 'drop-8'] as const
+const CLACKS = ['clack-1', 'clack-2', 'clack-3', 'clack-4', 'clack-5', 'clack-6', 'clack-7', 'clack-8'] as const
 
 /** Where the fallen row lies once the camera looks straight down: the button's place in the picture. */
 const BUTTON = {
