@@ -316,3 +316,37 @@ test("Discord setup rotates session without logging out the confirming browser",
  const result=await controller.confirmMfa({id:String(user._id),sessionIssuedAt:Math.floor(Date.now()/1000)},{challengeId:"challenge",code:"12345678"},{cookie:(_name,value)=>{cookie=value;}});
  assert.equal(result.token,"new-session");assert.equal(cookie,"new-session");assert.equal(claims.tokenVersion,3);assert.equal(claims.discordMfaVerified,true);
 });
+
+test("empty reasoning-only reply retries within a free-only budget and returns visible text",async()=>{
+  const assistant=new HostingAssistant({}, {openRouterKey:async()=>"secret-test"});
+  const original=global.fetch;let requests=0;
+  try{
+    global.fetch=async(_url,opts)=>{
+      const body=JSON.parse(opts.body);requests++;
+      assert.equal(body.model,FREE_MODEL);
+      assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
+      assert.ok(body.max_tokens>=1600);
+      return requests===1?Response.json({choices:[{finish_reason:"length",message:{content:null,reasoning:"private"}}]}):Response.json({choices:[{message:{content:[{type:"text",text:"Start with a moderate allocation and measure performance."}]}}]});
+    };
+    const result=await assistant.ask(customer,{message:"I have 20 friends; recommend RAM, storage and CPU for a smooth cheap server."});
+    assert.equal(requests,2);assert.match(result.answer,/measure performance/);assert.doesNotMatch(result.answer,/private/);
+  }finally{global.fetch=original;}
+});
+
+test("hosting catalog presets are unique, OS metadata cannot masquerade as Docker provisioning, release channels distinguish prereleases",()=>{
+  const {HOSTING_PRESETS,releaseChannel,parseUbuntuLts}=require("../apps/api/dist/modules/software/hosting-presets.js");
+  assert.equal(new Set(HOSTING_PRESETS.map(row=>row.identifier)).size,HOSTING_PRESETS.length);
+  assert.ok(HOSTING_PRESETS.length>=35);
+  for(const row of HOSTING_PRESETS.filter(row=>row.category==="operating-system"||row.category==="vps-hosting")){
+    assert.ok(row.serviceTypes.every(type=>["vps","vds"].includes(type)));
+    assert.notEqual(row.installationConfig.method,"docker-image-template");
+  }
+  assert.equal(releaseChannel("1.2.3-beta.1"),"beta");
+  assert.equal(releaseChannel("1.2.3-alpha.1"),"alpha");
+  assert.equal(releaseChannel("1.2.3-rc1"),"prerelease");
+  assert.equal(releaseChannel("22.1.0-alpine"),"stable");
+  assert.equal(releaseChannel("22.1.0",false,true),"lts");
+  const os=parseUbuntuLts("Dist: test\nVersion: 20.04 LTS\nSupported: 0\n\nDist: test2\nVersion: 24.04 LTS\nSupported: 1\n");
+  assert.equal(os.length,2);assert.equal(os[0].deprecated,true);assert.equal(os[1].deprecated,false);
+  assert.deepEqual(parseUbuntuLts("unknown response"),[]);
+});
