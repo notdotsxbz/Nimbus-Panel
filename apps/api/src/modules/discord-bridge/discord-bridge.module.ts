@@ -411,4 +411,5 @@ class BridgeController {
   @Post("servers/:id/versions/set") async setVersion(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Param("id") id:string,@Body() b:{version?:unknown;confirm?:unknown}){return this.bridge.versions(await this.id(a,d),id,{...b,action:"set"});}
   @Post("support/tickets") @Throttle({default:{ttl:60000,limit:5}}) async support(@Headers("authorization") a:string,@Headers("x-discord-user-id") d:string,@Body() b:{subject?:unknown;body?:unknown;message?:unknown;priority?:unknown}){return this.bridge.support(await this.id(a,d),b);}
 }
+@Module({imports:[MongooseModule.forFeature([{name:DiscordPanelLink.name,schema:LinkSchema},{name:User.name,schema:UserSchema}]),ServicesModule,AuditModule,TicketsModule,IntegrationsModule,NodesModule,BackupsModule,DomainsModule,SoftwareModule],controllers:[LinkController,BridgeController],providers:[DiscordBridge]})
 export class DiscordBridgeModule{}
