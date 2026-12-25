@@ -101,7 +101,7 @@ export class DiscordBridge {
   async list(discordId:string){const {actor}=await this.actor(discordId);const ids=new Set((await this.services.listFor(actor)).map(s=>String(s._id)));return {servers:(await this.services.listLive(actor)).filter(s=>ids.has(String(s._id))).map(s=>this.summary(s))};}
   private async owned(idOrName:string,actor:AuthUser):Promise<string>{
     const value=idOrName.trim();
-    if(!value||value.length>100||/[\\u0000-\\u001f\\u007f]/.test(value))throw new NotFoundException("Service not found");
+    if(!value||value.length>100||/[\u0000-\u001f\u007f]/.test(value))throw new NotFoundException("Service not found");
     let serviceId=value;
     if(!/^[a-f0-9]{24}$/i.test(value)){
       const matches=(await this.services.listFor(actor)).filter(s=>s.name.normalize("NFKC").toLocaleLowerCase()===value.normalize("NFKC").toLocaleLowerCase());
@@ -131,7 +131,7 @@ export class DiscordBridge {
     this.limit("power:"+serviceId,6);
     const result=await this.services.power(serviceId,action,actor);
     await this.audit.log({actorId:actor.id,action:"discord.bridge.power."+action,targetId:serviceId,targetType:"service",sensitive:true});
-    return {data:{id:serviceId,status:result.status}};
+    return {data:{id,status:result.status}};
   }
   async support(discordId:string,body:{subject?:unknown;body?:unknown;message?:unknown;priority?:unknown}){
     const {actor}=await this.actor(discordId,true);
