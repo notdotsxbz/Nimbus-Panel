@@ -216,8 +216,8 @@ export class AuthController {
   }
 
   @Roles("owner","admin") @Post("email-otp/test") @Throttle({default:{ttl:60000,limit:1}})
-  async emailOtpTest(@CurrentUser() user:AuthUser){
-    const result=await this.emailOtp.test(user.id);
+  async emailOtpTest(@CurrentUser() user:AuthUser,@Body() expected?:{templateId?:unknown;otpVariable?:unknown;fromEmail?:unknown}){
+    const result=await this.emailOtp.test(user.id,expected&&Object.keys(expected).length?expected:undefined);
     await this.audit.log({actorId:user.id,action:"auth.email-otp.test",sensitive:true});
     return result;
   }
