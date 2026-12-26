@@ -56,7 +56,7 @@ jobs:
         run: node tests/service-modules.mjs
 
       - name: Customer service navigation regression tests
-        run: node --test tests/customer-service-navigation.test.mjs
+        run: node --test tests/customer-service-navigation.test.mjs tests/branded-loader.test.mjs
 
       - name: Build web
         run: npm run build --workspace @nimbus/web

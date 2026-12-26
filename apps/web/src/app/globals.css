@@ -215,34 +215,35 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 
 ::selection { background: color-mix(in srgb, var(--nb-primary) 25%, transparent); }
 
-/* ASTREVONE branded rocket loading transition */
-.nimbus-rocket-loader { position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #050814; color: #fff;  }
-.nimbus-rocket-stage { position: relative; height: 175px; width: 160px; display: flex; justify-content: center; align-items: center; }
-.nimbus-rocket { position: relative; z-index: 2; filter: drop-shadow(0 0 18px rgba(96,165,250,.35)); animation: nimbus-rocket-hover .55s ease-in-out infinite alternate; }
-.nimbus-rocket-flame { transform-origin: 50px 94px; animation: nimbus-flame .16s ease-in-out infinite alternate; }
-.nimbus-rocket-flame-inner { transform-origin: 50px 94px; animation: nimbus-flame .12s ease-in-out infinite alternate-reverse; }
-.nimbus-rocket-smoke { position: absolute; bottom: 0; width: 44px; height: 22px; border-radius: 50%; background: rgba(148,163,184,.22); filter: blur(12px); animation: nimbus-smoke .5s ease-in-out infinite alternate; }
-.nimbus-rocket-brand { font-size: 1.35rem; letter-spacing: .48em; margin-left: .48em; font-weight: 700; }
-.nimbus-rocket-powered { font-size: .78rem; color: #94a3b8; letter-spacing: .12em; animation: nimbus-powered-glow 1s ease-in-out infinite alternate; }
-.nimbus-rocket-powered strong { color: #e2e8f0; letter-spacing: .17em; }
-.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-stage { animation: nimbus-rocket-launch .32s cubic-bezier(.55,.03,.9,.35) both; }
-.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket { animation: none; }
-.nimbus-rocket-loader[data-phase="launching"] .nimbus-rocket-flame { animation-duration: .08s; }
-.nimbus-rocket-loader[data-phase="fading"] .nimbus-rocket-stage { visibility: hidden; }
-.nimbus-rocket-loader[data-phase="fading"] { animation: nimbus-loader-out .18s ease-out both; }
-@keyframes nimbus-rocket-launch {
-  from { transform: translateY(0); opacity: 1; }
-  15% { transform: translateY(5px); opacity: 1; }
-  90% { opacity: 1; }
-  to { transform: translateY(calc(-100vh - 180px)); opacity: 0; }
+/* ASTREVONE: original video, black stage and a bounded intro transition. */
+.nimbus-video-loader {
+  position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center;
+  background: #000; color: #fff; opacity: 1;
+  transition: opacity .18s ease-out;
+  animation: nimbus-video-failsafe 8s step-end forwards;
 }
-@keyframes nimbus-loader-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes nimbus-loader-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes nimbus-rocket-hover { from { transform: translateY(3px); } to { transform: translateY(-5px); } }
-@keyframes nimbus-flame { from { transform: scaleY(.75); } to { transform: scaleY(1.15); } }
-@keyframes nimbus-smoke { from { transform: scale(1); opacity: .4; } to { transform: scale(1.5); opacity: .9; } }
-@keyframes nimbus-powered-glow { from { opacity: .55; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .nimbus-rocket-loader, .nimbus-rocket, .nimbus-rocket-flame, .nimbus-rocket-flame-inner, .nimbus-rocket-smoke, .nimbus-rocket-powered { animation: none !important; } }
+.nimbus-video-loader[data-phase="fading"] { opacity: 0; pointer-events: none; }
+.nimbus-video-lockup { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.nimbus-video-stage {
+  position: relative; overflow: hidden; width: min(84vw, 420px);
+  aspect-ratio: 4 / 1; background: #000;
+}
+.nimbus-video-stage video {
+  position: absolute; top: 50%; left: 50%; width: 370%; max-width: none; height: auto;
+  transform: translate(-50%, -50%); display: block;
+}
+.nimbus-video-powered { font-size: .8rem; color: #a3a3a3; letter-spacing: .05em; text-align: center; }
+.nimbus-video-powered strong { color: #fff; font-weight: 650; letter-spacing: .11em; }
+.nimbus-video-skip {
+  position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); right: max(24px, env(safe-area-inset-right));
+  color: #a3a3a3; font-size: .75rem; padding: 12px; background: transparent;
+}
+.nimbus-video-skip:hover, .nimbus-video-skip:focus-visible { color: #fff; }
+.nimbus-video-skip:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
+/* If hydration never starts, the overlay must not permanently block the app. */
+@keyframes nimbus-video-failsafe { to { visibility: hidden; pointer-events: none; } }
+@media (prefers-reduced-motion: reduce) { .nimbus-video-loader { display: none; } }
+html[data-animations="off"] .nimbus-video-loader, html.low-bandwidth .nimbus-video-loader { display: none; }
 
 /* Global administrator-selected font; keep code and terminal monospace. */
 body.font-sans, body .font-sans { font-family: var(--nb-brand-font, system-ui, sans-serif); }
@@ -318,9 +319,6 @@ html[data-animations="off"] .nimbus-pill-tab::before { transition:none!important
 .nimbus-assistant-menu > * { animation:nimbus-assistant-in .3s ease both; }
 .nimbus-assistant-menu > :nth-child(2){animation-delay:.04s}.nimbus-assistant-menu > :nth-child(3){animation-delay:.08s}.nimbus-assistant-menu > :nth-child(4){animation-delay:.12s}
 @keyframes nimbus-assistant-in { from { opacity:0; transform:translateX(22px); } to { opacity:1; transform:translateX(0); } }
-.nimbus-rocket-loader { background:var(--nb-bg); color:var(--nb-text); }
-.nimbus-rocket { filter:drop-shadow(0 0 18px color-mix(in srgb,var(--nb-primary) 30%,transparent)); }
-.nimbus-rocket-powered { color:var(--nb-text-muted); }.nimbus-rocket-powered strong{color:var(--nb-text)}
 @media(prefers-reduced-motion:reduce){.nimbus-specular::after,.nimbus-assistant-menu,.nimbus-assistant-menu>*{animation:none!important;transition:none!important}}
 html[data-animations="off"] .nimbus-assistant-menu,html[data-animations="off"] .nimbus-assistant-menu>*,html.low-bandwidth .nimbus-assistant-menu,html.low-bandwidth .nimbus-assistant-menu>*{animation:none!important}
 
