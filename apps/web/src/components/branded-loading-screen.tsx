@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NativeIntroAnimation } from "./native-intro-animation";
+import { initializeIntroSession } from "@/lib/intro-session";
 
 type Intro={videoUrl:string;custom:boolean;audioMode:"muted"|"video"|"mp3";audioUrl:string|null};
 const MIN_VISIBLE_MS=3000;
@@ -33,12 +34,12 @@ export function BrandedLoadingScreen() {
     finishTimer.current=window.setTimeout(finish,Math.max(0,MIN_VISIBLE_MS-elapsed));
   },[finish]);
   useEffect(()=>{
+    if(initializeIntroSession()==="skip"){setPhase("hidden");return;}
     const root=document.documentElement;
     const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
     if(motion.matches){setPhase("hidden");return;}
-    // A fresh document mounts this component on every route, including
-    // authenticated dashboard/admin/service refreshes. The vector intro is
-    // lightweight enough for Low Bandwidth mode; never fetch media in that mode.
+    // First visit in this tab only. The vector intro is lightweight enough
+    // for Low Bandwidth mode; never fetch media in that mode.
     let lowBandwidth=root.classList.contains("low-bandwidth");
     try{lowBandwidth=lowBandwidth||window.localStorage.getItem("nimbus.lowBandwidth")==="1";}catch{/* storage unavailable */}
     let live=true;

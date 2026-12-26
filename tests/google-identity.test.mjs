@@ -68,10 +68,16 @@ test("both auth pages use one committed button target and retain authentication 
     assert.doesNotMatch(source,/google\.accounts\.id\.renderButton|accounts\.google\.com\/gsi\/client/);
   }
   assert.match(button,/const container = target.current/);
-  assert.match(button,/<div ref=\{target\} inert=\{disabled \|\| status !== "ready"\}/);
+  assert.match(button,/provider && !disabled && <div ref=\{target\}/);
+  assert.match(button,/if \(!provider \|\| disabled\)/);
+  assert.doesNotMatch(button,/ref=\{target\}[^>]*inert=/);
+  assert.match(button,/<button type="button" disabled[^>]*>\{label\}<\/button>/);
+  assert.match(button,/Complete the required security checks/);
   assert.match(button,/Retry Google/);
   assert.match(button,/!active \|\| target.current !== container/);
   assert.match(button,/status === "unconfigured"/);
+  assert.doesNotMatch(button,/hidden=\{status === "unconfigured"\}/);
+  assert.match(button,/querySelector\("iframe, button, \[role=\'button\']"\)/);
   assert.match(login,/if \(!allowed.current\)/);
   assert.match(login,/captcha.current === undefined/);
   assert.match(login,/firebaseGoogleRegister\(credential, undefined, undefined, captcha.current, consent.current,verifyDiscordOtp\)/);

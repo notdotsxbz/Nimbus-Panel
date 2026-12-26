@@ -52,9 +52,12 @@ test("legacy selection migrates to built-in animation without deleting custom me
   assert.match(admin, /value="upload" disabled=\{!settings\?\.videoId\}/);
 });
 
-test("every document refresh uses the root intro, including low bandwidth authenticated pages", () => {
+test("only the first tab visit uses the root intro, including low bandwidth authenticated pages", () => {
   assert.match(layout, /<BrandedLoadingScreen\s*\/>[\s\S]*\{children\}/);
   assert.doesNotMatch(component, /usePathname|useRouter|pathname\s*===/);
+  assert.match(layout, /id="nimbus-intro-session"/);
+  assert.match(component, /if\(initializeIntroSession\(\)==="skip"\)\{setPhase\("hidden"\);return;\}/);
+  assert.match(css, /html\[data-nimbus-intro="skip"\] \.nimbus-video-loader \{ display: none; \}/);
   assert.match(component, /window.localStorage.getItem\("nimbus.lowBandwidth"\)==="1"/);
   assert.match(component, /if\(lowBandwidth\)\{window.clearTimeout\(configTimer\);start\(\);\}\s*else void fetch/);
   assert.match(component, /if\(motion.matches\)\{setPhase\("hidden"\);return;\}/);

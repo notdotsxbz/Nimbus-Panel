@@ -263,6 +263,8 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 .nimbus-video-skip:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 /* If hydration never starts, the overlay must not permanently block the app. */
 @keyframes nimbus-video-failsafe { to { visibility: hidden; pointer-events: none; } }
+/* Hide the server-rendered intro before hydration on all repeat tab loads. */
+html[data-nimbus-intro="skip"] .nimbus-video-loader { display: none; }
 @media (prefers-reduced-motion: reduce) { .nimbus-video-loader { display: none; } }
 /* Low Bandwidth keeps the lightweight vector intro; the client skips media requests. */
 

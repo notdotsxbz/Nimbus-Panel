@@ -81,7 +81,7 @@ export default function LoginPage() {
           <button type="submit" className="btn-primary w-full" disabled={busy || !ready || !termsReady(content,accepted)}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
 
-        <div className="mt-5"><GoogleAuthButton onCredential={onGoogleCredential} disabled={!ready || busy || !termsReady(content,accepted)}/></div>
+        <div className="mt-5"><GoogleAuthButton onCredential={onGoogleCredential} disabled={!ready || busy || !termsReady(content,accepted)} disabledReason={busy?"Signing in…":!ready?"Complete security verification first.":"Accept the terms and conditions to continue."}/></div>
 
         <p className="mt-5 text-center text-sm text-muted">New here? <Link className="text-white underline underline-offset-4" href="/register">Create an account</Link></p>
         <p className="mt-6 text-center text-[11px] leading-relaxed text-muted">
