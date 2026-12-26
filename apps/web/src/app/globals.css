@@ -266,6 +266,73 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .nimbus-video-loader { display: none; } }
 html.low-bandwidth .nimbus-video-loader { display: none; }
 
+
+/* Default intro: the supplied crown/ripple sequence is rendered by the browser,
+   independent of downloaded video, decoder support and site animation settings. */
+.nimbus-video-lockup:has(.nimbus-native-stage) { position:relative; }
+.nimbus-native-stage + .nimbus-video-powered { position:absolute; top:calc(50% + clamp(22px, 4vw, 40px)); }
+.nimbus-native-stage {
+  width: min(94vw, 900px, 125vh);
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.nimbus-ripple-intro { display:block; width:100%; height:100%; overflow:hidden; }
+.nimbus-ripple-intro.nimbus-ripple-intro, .nimbus-ripple-intro.nimbus-ripple-intro * {
+  animation-duration: 4s !important;
+  animation-iteration-count: 1 !important;
+  animation-fill-mode: both;
+}
+.nimbus-ripple-intro { animation: nimbus-ripple-lifetime 4s linear both; }
+.nimbus-ripple-crown { transform-origin: 160px 90px; animation: nimbus-crown-motion 4s ease-in-out both; }
+.nimbus-ripple-dot { animation: nimbus-dot-motion 4s linear both; }
+.nimbus-ripple-outer, .nimbus-ripple-middle, .nimbus-ripple-inner { transform-origin: 160px 90px; }
+.nimbus-ripple-outer { animation: nimbus-ring-outer 4s ease-out both; }
+.nimbus-ripple-middle { animation: nimbus-ring-middle 4s ease-out both; }
+.nimbus-ripple-inner { animation: nimbus-ring-inner 4s ease-in-out both; }
+.nimbus-ripple-title { transform-box:fill-box; animation: nimbus-title-reveal 4s ease-out both; }
+.nimbus-video-loader[data-phase="initial"] .nimbus-ripple-intro,
+.nimbus-video-loader[data-phase="initial"] .nimbus-ripple-intro * { animation-play-state:paused; }
+@keyframes nimbus-ripple-lifetime { from,to { opacity:1; } }
+@keyframes nimbus-crown-motion {
+  0%,5% { transform:translateX(0) scale(1); opacity:1; }
+  9% { transform:translateX(0) scale(.05); opacity:0; }
+  12% { transform:translateX(0) scale(.05); opacity:0; }
+  18%,50% { transform:translateX(0) scale(1); opacity:1; }
+  56% { transform:translateX(0) scale(1); opacity:1; }
+  65%,100% { transform:translateX(-45px) scale(1); opacity:1; }
+}
+@keyframes nimbus-dot-motion { 0%,6%,15%,100% { opacity:0; } 8%,12% { opacity:1; } }
+@keyframes nimbus-ring-outer {
+  0%,10% { opacity:0; transform:scale(.02); }
+  19% { opacity:.4; transform:scale(.40); }
+  45% { opacity:.25; transform:scale(.95); }
+  58%,100% { opacity:0; transform:scale(1); }
+}
+@keyframes nimbus-ring-middle {
+  0%,16% { opacity:0; transform:scale(.04); }
+  25% { opacity:.4; transform:scale(.35); }
+  50% { opacity:.18; transform:scale(.94); }
+  67%,100% { opacity:0; transform:scale(1); }
+}
+@keyframes nimbus-ring-inner {
+  0%,9% { opacity:0; transform:scale(.015); }
+  17% { opacity:1; transform:scale(.29); }
+  29%,45% { opacity:1; transform:scale(.23); }
+  51% { opacity:.85; transform:scale(.20); }
+  57%,100% { opacity:0; transform:scale(.12); }
+}
+@keyframes nimbus-title-reveal {
+  0%,64% { opacity:0; clip-path:inset(0 100% 0 0); }
+  66% { opacity:1; clip-path:inset(0 93% 0 0); }
+  82%,100% { opacity:1; clip-path:inset(0 0 0 0); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .nimbus-ripple-intro.nimbus-ripple-intro, .nimbus-ripple-intro.nimbus-ripple-intro * { animation:none !important; }
+  .nimbus-ripple-crown { transform:translateX(-45px); opacity:1; }
+  .nimbus-ripple-rings, .nimbus-ripple-dot { display:none; }
+  .nimbus-ripple-title { opacity:1; clip-path:none; }
+}
+
 /* Global administrator-selected font; keep code and terminal monospace. */
 body.font-sans, body .font-sans { font-family: var(--nb-brand-font, system-ui, sans-serif); }
 button, input, select, textarea { font-family: inherit; }
