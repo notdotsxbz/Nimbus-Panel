@@ -59,7 +59,7 @@ jobs:
         run: node --test tests/customer-service-navigation.test.mjs tests/branded-loader.test.mjs
 
       - name: Google sign-in loader regression tests
-        run: node --experimental-strip-types --test tests/google-identity.test.mjs
+        run: node --experimental-strip-types --test tests/google-identity.test.mjs tests/intro-session.test.mjs
 
       - name: Build web
         run: npm run build --workspace @nimbus/web
