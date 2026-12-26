@@ -4,8 +4,10 @@ import { NextRequest, NextResponse } from "next/server";
 // The private endpoint is not derived from a visitor-controlled Host header.
 export async function proxy(req:NextRequest) {
   const path=req.nextUrl.pathname;
-  // This single bundled public intro contains no account or service data.
-  if(path==="/media/logo_sliding_name.mp4"||path==="/media/logo_sliding_name.webm")return NextResponse.next();
+  // Only the exact bundled public intro files contain no account or service data.
+  // Both normal video requests and HEAD/range requests must reach static hosting
+  // before verification, including when protection is temporarily unavailable.
+  if((req.method==="GET"||req.method==="HEAD")&&(path==="/media/intro-v3.mp4"||path==="/media/logo_sliding_name.mp4"||path==="/media/logo_sliding_name.webm"))return NextResponse.next();
   if(path==="/security-check")return NextResponse.next({headers:{"Cache-Control":"private, no-store"}});
   try{
     const api=process.env.NIMBUS_INTERNAL_API_URL || "http://127.0.0.1:4000";

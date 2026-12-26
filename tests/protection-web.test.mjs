@@ -15,7 +15,7 @@ test("production Next proxy gates direct panel and login routes and allows verif
   const reserve=createServer();reserve.listen(0,"127.0.0.1");await once(reserve,"listening");const port=reserve.address().port;reserve.close();await once(reserve,"close");
   const dir=resolve("apps/web/.next/standalone/apps/web");
   const child=spawn(process.execPath,["server.js"],{cwd:dir,env:{...process.env,HOSTNAME:"127.0.0.1",PORT:String(port),NIMBUS_INTERNAL_API_URL:"http://127.0.0.1:"+api.address().port},stdio:"ignore"});
-  const get=(path,headers={})=>fetch("http://127.0.0.1:"+port+path,{redirect:"manual",headers});
+  const get=(path,headers={},method="GET")=>fetch("http://127.0.0.1:"+port+path,{redirect:"manual",headers,method});
   try{
     let ready=false;for(let i=0;i<100;i++){try{await get("/security-check");ready=true;break;}catch{await new Promise(r=>setTimeout(r,100));}}
     assert.equal(ready,true);
@@ -44,10 +44,28 @@ test("production Next proxy gates direct panel and login routes and allows verif
     assert.equal((await partial.arrayBuffer()).byteLength,32);
     const fallback=await get("/media/logo_sliding_name.webm");
     assert.equal(fallback.status,200);assert.match(fallback.headers.get("content-type"),/^video\/webm/);
+    // The actual current bundled asset must also load prior to verification.
+    const current=await get("/media/intro-v3.mp4");
+    assert.equal(current.status,200);
+    assert.match(current.headers.get("content-type"),/^video\/mp4/);
+    const currentBytes=Buffer.from(await current.arrayBuffer());
+    assert.equal(currentBytes.length,722179);
+    assert.equal(currentBytes.subarray(4,8).toString(),"ftyp");
+    const currentHead=await get("/media/intro-v3.mp4",{},"HEAD");
+    assert.equal(currentHead.status,200);
+    assert.equal(Number(currentHead.headers.get("content-length")),currentBytes.length);
+    const currentRange=await get("/media/intro-v3.mp4",{range:"bytes=0-31"});
+    assert.equal(currentRange.status,206);
+    assert.equal(currentRange.headers.get("content-range"),"bytes 0-31/"+currentBytes.length);
+    assert.equal((await currentRange.arrayBuffer()).byteLength,32);
+    assert.equal((await get("/media/intro-v3.mp4",{},"POST")).status,307);
+    assert.equal((await get("/media/intro-v3.mp4/extra")).status,307);
     assert.equal((await get("/media/other.mp4")).status,307);
     assert.equal((await get("/admin/settings",{cookie:"nimbus_clearance=valid"})).status,200);
     enabled=false;assert.equal((await get("/login")).status,200);
     failure=true;assert.equal((await get("/login")).status,503);
     assert.equal((await get("/media/logo_sliding_name.mp4")).status,200);
+    assert.equal((await get("/media/intro-v3.mp4")).status,200);
+    assert.equal((await get("/media/other.mp4")).status,503);
   }finally{child.kill();api.close();await once(child,"exit");}
 });
