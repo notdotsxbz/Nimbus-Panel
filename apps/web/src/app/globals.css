@@ -220,7 +220,17 @@ html.low-bandwidth .animate-rise { animation: none !important; }
   position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center;
   background: #000; color: #fff; opacity: 1;
   transition: opacity .18s ease-out;
-  animation: nimbus-video-failsafe 18s step-end forwards;
+}
+/* The failsafe is only for missing hydration. Once playback starts, the
+   component owns its lifetime, independent of decorative animation settings. */
+.nimbus-video-loader[data-phase="initial"] {
+  animation: nimbus-video-failsafe 30s step-end forwards;
+  animation-duration: 30s !important;
+}
+.nimbus-video-placeholder {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: #000; color: #fff; font-size: clamp(1.5rem, 6vw, 3rem);
+  font-weight: 700; letter-spacing: .12em;
 }
 .nimbus-video-loader[data-phase="fading"] { opacity: 0; pointer-events: none; }
 .nimbus-video-lockup { display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -254,7 +264,7 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 /* If hydration never starts, the overlay must not permanently block the app. */
 @keyframes nimbus-video-failsafe { to { visibility: hidden; pointer-events: none; } }
 @media (prefers-reduced-motion: reduce) { .nimbus-video-loader { display: none; } }
-html[data-animations="off"] .nimbus-video-loader, html.low-bandwidth .nimbus-video-loader { display: none; }
+html.low-bandwidth .nimbus-video-loader { display: none; }
 
 /* Global administrator-selected font; keep code and terminal monospace. */
 body.font-sans, body .font-sans { font-family: var(--nb-brand-font, system-ui, sans-serif); }
