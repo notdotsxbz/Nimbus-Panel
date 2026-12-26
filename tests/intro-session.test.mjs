@@ -57,3 +57,28 @@ test("hydration fallback preserves the pre-paint decision and agrees on full rel
     }
   }
 });
+
+import { DEFAULT_INTRO, normalizeIntro, playIntro } from "../apps/web/src/lib/intro-config.ts";
+
+test("bundled default retains original video audio; admin overrides still work",()=>{
+  assert.deepEqual(normalizeIntro(null),DEFAULT_INTRO);
+  assert.deepEqual(normalizeIntro({custom:false,videoUrl:"/media/logo_sliding_name.mp4",audioMode:"muted"}),DEFAULT_INTRO);
+  assert.equal(normalizeIntro({...DEFAULT_INTRO,audioMode:"muted"}).audioMode,"muted");
+  const custom={videoUrl:"/api/v1/portal/intro/media/video/id",custom:true,audioMode:"mp3",audioUrl:"/api/v1/portal/intro/media/audio/id"};
+  assert.deepEqual(normalizeIntro(custom),custom);
+});
+test("audible autoplay is attempted first without switching to muted on success",async()=>{
+  const states=[];
+  const video={muted:true,play:async()=>{states.push(video.muted);}};
+  assert.equal(await playIntro(video,true,()=>true),true);
+  assert.deepEqual(states,[false]);
+});
+test("blocked sound immediately retries muted; cancellation prevents fallback",async()=>{
+  const states=[];
+  const video={muted:true,play:async()=>{states.push(video.muted);if(!video.muted)throw new Error("Autoplay blocked");}};
+  assert.equal(await playIntro(video,true,()=>true),false);
+  assert.deepEqual(states,[false,true]);
+  states.length=0;
+  await assert.rejects(playIntro(video,true,()=>false),/Autoplay blocked/);
+  assert.deepEqual(states,[false]);
+});

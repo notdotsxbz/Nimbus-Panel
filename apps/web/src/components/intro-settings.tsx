@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
-import { NativeIntroAnimation } from "./native-intro-animation";
+import { DEFAULT_INTRO_URL } from "@/lib/intro-config";
 
 type Settings={videoSource:"default"|"upload"|"url";videoUrl:string;audioMode:"muted"|"video"|"mp3";videoId?:string;audioId?:string};
 const MAX=2*1024**3;
@@ -10,9 +10,8 @@ export function IntroSettingsCard(){
   const [settings,setSettings]=useState<Settings>();
   const [source,setSource]=useState<Settings["videoSource"]>("default");
   const [url,setUrl]=useState("");
-  const [audio,setAudio]=useState<Settings["audioMode"]>("muted");
+  const [audio,setAudio]=useState<Settings["audioMode"]>("video");
   const [busy,setBusy]=useState(false);
-  const [previewKey,setPreviewKey]=useState(0);
   const [progress,setProgress]=useState<number|null>(null);
   const [notice,setNotice]=useState("");
   const [error,setError]=useState(false);
@@ -46,25 +45,24 @@ export function IntroSettingsCard(){
   }
   async function save(){
     setBusy(true);setError(false);setNotice("");
-    try{apply(await api.patch<Settings>("/portal/intro/settings",{videoSource:source,...(source==="url"?{videoUrl:url.trim()}:{}),audioMode:source==="default"&&audio==="video"?"muted":audio}));setNotice("Intro settings saved.");}
+    try{apply(await api.patch<Settings>("/portal/intro/settings",{videoSource:source,...(source==="url"?{videoUrl:url.trim()}:{}),audioMode:audio}));setNotice("Intro settings saved.");}
     catch(e){setError(true);setNotice(e instanceof Error?e.message:"Save failed");}finally{setBusy(false);}
   }
-  const preview=source==="upload"&&settings?.videoId?"/api/v1/portal/intro/media/video/"+settings.videoId:source==="url"&&settings?.videoSource==="url"?settings.videoUrl:"";
+  const preview=source==="default"?DEFAULT_INTRO_URL:source==="upload"&&settings?.videoId?"/api/v1/portal/intro/media/video/"+settings.videoId:source==="url"&&settings?.videoSource==="url"?settings.videoUrl:"";
   return <GlassCard className="space-y-4 p-6">
-    <div><h2 className="font-semibold">Intro loading screen</h2><p className="mt-1 text-sm text-muted">Choose the built-in four-second crown ripple animation or a custom MP4. MP4 and MP3 files may each be up to 2 GB. Custom videos play for up to 15 seconds; sound requires visitor interaction.</p></div>
+    <div><h2 className="font-semibold">Intro loading screen</h2><p className="mt-1 text-sm text-muted">Choose the bundled four-second MP4 or a custom MP4. MP4 and MP3 files may each be up to 2 GB. Videos play for up to 15 seconds. Video audio starts automatically when permitted; otherwise visitors can enable sound.</p></div>
     <fieldset disabled={busy||!settings} className="space-y-4">
       <label className="block text-sm">Video source
-        <select className="input mt-1 w-full" value={source} onChange={e=>{const value=e.target.value as Settings["videoSource"];setSource(value);if(value==="default"&&audio==="video")setAudio("muted");setPreviewKey(k=>k+1);}}>
-          <option value="default">Built-in crown ripple (no video file)</option><option value="upload" disabled={!settings?.videoId}>Uploaded MP4</option><option value="url">Direct MP4 video link</option>
+        <select className="input mt-1 w-full" value={source} onChange={e=>{const value=e.target.value as Settings["videoSource"];setSource(value);}}>
+          <option value="default">Default Nimbus intro (MP4 with audio)</option><option value="upload" disabled={!settings?.videoId}>Uploaded MP4</option><option value="url">Direct MP4 video link</option>
         </select>
       </label>
       <label className="block text-sm">Upload MP4 <input type="file" accept=".mp4,video/mp4" className="input mt-1 block w-full" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void upload("video",file);}}/></label>
       {source==="url"&&<label className="block text-sm">Public HTTPS MP4 URL<input className="input mt-1 w-full" type="url" maxLength={2000} placeholder="https://example.com/intro.mp4" value={url} onChange={e=>setUrl(e.target.value)}/><span className="mt-1 block text-xs text-muted">Direct public MP4 only, not a YouTube page or a private signed link. The visitor's browser loads it from the external host.</span></label>}
-      {source==="default"&&<div className="max-w-lg space-y-2"><div className="aspect-video rounded-xl bg-black overflow-hidden"><NativeIntroAnimation key={previewKey}/></div><button type="button" className="btn-secondary" onClick={()=>setPreviewKey(k=>k+1)}>Replay animation</button></div>}
       {preview&&<video key={preview} src={preview} controls playsInline preload="metadata" className="aspect-video w-full max-w-lg rounded-xl bg-black object-contain"/>}
       <label className="block text-sm">Intro audio
         <select className="input mt-1 w-full" value={audio} onChange={e=>setAudio(e.target.value as Settings["audioMode"])}>
-          <option value="muted">Muted</option><option value="video" disabled={source==="default"}>Use the video's own audio</option><option value="mp3" disabled={!settings?.audioId}>Use uploaded MP3</option>
+          <option value="muted">Muted</option><option value="video">Use the video's own audio</option><option value="mp3" disabled={!settings?.audioId}>Use uploaded MP3</option>
         </select>
       </label>
       <label className="block text-sm">Upload MP3 <input type="file" accept=".mp3,audio/mpeg" className="input mt-1 block w-full" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void upload("audio",file);}}/></label>

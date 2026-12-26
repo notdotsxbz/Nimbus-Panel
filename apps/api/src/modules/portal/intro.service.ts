@@ -18,8 +18,9 @@ const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 type Kind = "video" | "audio";
 type IntroSettings = { _id:string; videoSource:"default"|"upload"|"url"; videoUrl:string; audioMode:"muted"|"video"|"mp3"; videoId?:string; audioId?:string; introRevision?:number };
 type Session = { id:string; owner:string; total:number; offset:number; updated:number };
-const NATIVE_INTRO_REVISION=2;
-const DEFAULT:IntroSettings={_id:"portal-intro",videoSource:"default",videoUrl:"",audioMode:"muted"};
+const INTRO_REVISION=3;
+const DEFAULT_INTRO_URL="/media/intro-v3.mp4";
+const DEFAULT:IntroSettings={_id:"portal-intro",videoSource:"default",videoUrl:"",audioMode:"video"};
 const ext=(kind:Kind)=>kind==="video"?"mp4":"mp3";
 const mime=(kind:Kind)=>kind==="video"?"video/mp4":"audio/mpeg";
 const execute=promisify(execFile);
@@ -51,16 +52,15 @@ export class IntroService {
   async settings(){
     const saved=await this.collection().findOne({_id:DEFAULT._id});
     const settings={...DEFAULT,...saved};
-    // This release replaces the broken legacy intro with native animation.
-    // Keep uploaded media and URLs intact; an admin can select them again.
-    if(saved?.introRevision!==NATIVE_INTRO_REVISION)settings.videoSource="default";
-    if(settings.videoSource==="default"&&settings.audioMode==="video")settings.audioMode="muted";
+    // Activate the supplied bundled MP4 and its soundtrack on this revision.
+    // Keep previous uploads and links so administrators can reselect them.
+    if(saved?.introRevision!==INTRO_REVISION){settings.videoSource="default";settings.audioMode="video";}
     return settings;
   }
   async publicSettings(){
     const s=await this.settings();
     return {
-      videoUrl:s.videoSource==="url"?s.videoUrl:s.videoSource==="upload"&&s.videoId?"/api/v1/portal/intro/media/video/"+s.videoId:"/media/logo_sliding_name.mp4",
+      videoUrl:s.videoSource==="url"?s.videoUrl:s.videoSource==="upload"&&s.videoId?"/api/v1/portal/intro/media/video/"+s.videoId:DEFAULT_INTRO_URL,
       custom:s.videoSource!=="default",
       audioMode:s.audioMode==="mp3"&&!s.audioId?"muted":s.audioMode,
       audioUrl:s.audioMode==="mp3"&&s.audioId?"/api/v1/portal/intro/media/audio/"+s.audioId:null
@@ -78,17 +78,18 @@ export class IntroService {
       if(body.videoSource!=="default"&&body.videoSource!=="upload"&&body.videoSource!=="url")throw new BadRequestException("Invalid video source");
       if(body.videoSource==="upload"&&!current.videoId)throw new BadRequestException("Upload an MP4 first");
       patch.videoSource=body.videoSource;
-      patch.introRevision=NATIVE_INTRO_REVISION;
+      patch.introRevision=INTRO_REVISION;
     }
     if(body.videoUrl!==undefined)patch.videoUrl=introVideoLink(body.videoUrl);
     if((patch.videoSource??current.videoSource)==="url")introVideoLink(patch.videoUrl??current.videoUrl);
     if(body.audioMode!==undefined){
       if(body.audioMode!=="muted"&&body.audioMode!=="video"&&body.audioMode!=="mp3")throw new BadRequestException("Invalid audio mode");
       if(body.audioMode==="mp3"&&!current.audioId)throw new BadRequestException("Upload an MP3 first");
-      if(body.audioMode==="video"&&(patch.videoSource??current.videoSource)==="default")throw new BadRequestException("The built-in animation has no video audio; use muted or uploaded MP3.");
       patch.audioMode=body.audioMode;
     }
     if(!Object.keys(patch).length)throw new BadRequestException("No changes");
+    patch.introRevision=INTRO_REVISION;
+    if(body.videoSource===undefined)patch.videoSource=current.videoSource;
     return this.set(patch,actor,"portal.intro.updated");
   }
   private pending(kind:Kind){return resolve(this.root,"pending-"+kind+"."+ext(kind));}
@@ -163,7 +164,7 @@ export class IntroService {
       const previous=await this.settings();const published=this.file(kind,id);
       await rename(pending,published);
       try{
-        await this.collection().updateOne({_id:DEFAULT._id},{$set:kind==="video"?{videoId:id,videoSource:"upload",introRevision:NATIVE_INTRO_REVISION}:{audioId:id,audioMode:"mp3"}},{upsert:true});
+        await this.collection().updateOne({_id:DEFAULT._id},{$set:kind==="video"?{videoId:id,videoSource:"upload",introRevision:INTRO_REVISION}:{audioId:id,audioMode:"mp3",videoSource:previous.videoSource,introRevision:INTRO_REVISION}},{upsert:true});
       }catch(error){await rm(published,{force:true});this.sessions.delete(kind);throw error;}
       this.sessions.delete(kind);
       const old=kind==="video"?previous.videoId:previous.audioId;

@@ -436,7 +436,7 @@ test("intro chunk upload is owner/admin only, bounded, offset checked and incomp
  service.root=dir;
  const request=(bytes,length=bytes.length)=>Object.assign(Readable.from([bytes]),{headers:{"content-type":"application/octet-stream","content-length":String(length)},aborted:false});
  try{
-  assert.equal((await service.publicSettings()).videoUrl,"/media/logo_sliding_name.mp4");
+  assert.equal((await service.publicSettings()).videoUrl,"/media/intro-v3.mp4");
   await assert.rejects(service.start("video",{name:"intro.mp4",size:24},customer),/Forbidden/);
   const session=await service.start("video",{name:"intro.mp4",size:24},owner);
   await assert.rejects(service.chunk("video",session.id,"0",request(Buffer.alloc(12)),admin),/not found/i);
@@ -447,7 +447,7 @@ test("intro chunk upload is owner/admin only, bounded, offset checked and incomp
   assert.equal((await service.chunk("video",session.id,"12",request(Buffer.alloc(12)),owner)).offset,24);
   await assert.rejects(service.finish("video",session.id,owner),/not valid/);
   await service.cancel("video",session.id,owner);
-  assert.equal((await service.publicSettings()).videoUrl,"/media/logo_sliding_name.mp4");
+  assert.equal((await service.publicSettings()).videoUrl,"/media/intro-v3.mp4");
   await assert.rejects(service.update({videoSource:"upload"},owner),/Upload/);
   await service.update({videoSource:"url",videoUrl:"https://example.com/intro.mp4",audioMode:"video"},owner);
   assert.equal((await service.publicSettings()).audioMode,"video");
@@ -455,14 +455,14 @@ test("intro chunk upload is owner/admin only, bounded, offset checked and incomp
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test("built-in animation replaces legacy intro selection without deleting uploaded media or links",async()=>{
+test("bundled MP4 with audio replaces legacy intro selection without deleting uploaded media or links",async()=>{
  const {IntroService}=require("../apps/api/dist/modules/portal/intro.service.js");
  const videoId="12345678-1234-4123-8123-123456789abc";
  let row={_id:"portal-intro",videoSource:"upload",videoId,videoUrl:"https://example.com/old.mp4",audioMode:"video"};
  const before={...row};
  const service=new IntroService({collection:()=>({findOne:async()=>row,updateOne:async(_query,update)=>{row={...row,...update.$set};}})},{log:async()=>{}});
  assert.equal((await service.publicSettings()).custom,false);
- assert.equal((await service.publicSettings()).audioMode,"muted");
+ assert.equal((await service.publicSettings()).audioMode,"video");
  assert.equal((await service.settings()).videoId,videoId);
  assert.equal((await service.settings()).videoUrl,before.videoUrl);
  assert.deepEqual(row,before);
@@ -472,7 +472,9 @@ test("built-in animation replaces legacy intro selection without deleting upload
  await service.update({videoSource:"default",audioMode:"muted"},owner);
  assert.equal((await service.publicSettings()).custom,false);
  assert.equal((await service.settings()).videoId,videoId);
- await assert.rejects(service.update({audioMode:"video"},owner),/built-in animation/i);
+ await service.update({audioMode:"video"},owner);
+ assert.equal((await service.publicSettings()).audioMode,"video");
+ assert.equal((await service.publicSettings()).videoUrl,"/media/intro-v3.mp4");
 });
 
 test("published intro media is served from a hidden directory with ranges, without exposing staged files",async()=>{
