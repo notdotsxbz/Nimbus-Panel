@@ -1,8 +1,9 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
-import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
+import { GlassCard, Modal, useToast } from "@/components/glass";
 
 interface FileEntry {
   name: string;
@@ -35,22 +36,50 @@ export function FileManager({
   const [editor, setEditor] = useState<{ path: string; content: string; dirty: boolean } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [activeAction, setActiveAction] = useState<string | null>(null);
+  const actionLock = useRef(false);
+  const [menu, setMenu] = useState<{ entry: FileEntry; left: number; top: number } | null>(null);
+  const menuAnchor = useRef<HTMLButtonElement | null>(null);
+  const menuPanel = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { show, node } = useToast();
 
+  const loadSequence = useRef(0);
   const load = useCallback(async (p: string) => {
+    const sequence = ++loadSequence.current;
     try {
       const out = await api.get<{ entries: FileEntry[] }>(`/services/${serviceId}/files?path=${encodeURIComponent(p)}`);
-      setEntries(out.entries ?? []);
+      if (sequence === loadSequence.current) setEntries(out.entries ?? []);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       show(err instanceof Error ? err.message : "Failed to list files", "err");
       setEntries([]);
     }
   }, [serviceId, show]);
 
   useEffect(() => {
+    setEntries(null);
     void load(path);
   }, [load, path]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => { setMenu(null); menuAnchor.current?.focus(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); close(); }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const buttons = Array.from(menuPanel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+        if (!buttons.length) return;
+        event.preventDefault();
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+      }
+    };
+    menuPanel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    window.addEventListener("keydown",onKey);
+    window.addEventListener("resize",close);
+    return () => { window.removeEventListener("keydown",onKey); window.removeEventListener("resize",close); };
+  }, [menu]);
 
   const join = (base: string, name: string) => (base === "/" ? `/${name}` : `${base}/${name}`);
 
@@ -91,24 +120,58 @@ export function FileManager({
     }
   };
 
-  const deleteEntry = async (name: string) => {
-    if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
-    try {
-      await api.post(`/services/${serviceId}/files/delete`, { path: join(path, name) });
-      void load(path);
-    } catch (err) {
-      show(err instanceof Error ? err.message : "Delete failed", "err");
+  const runAction = async (action: string, entry: FileEntry) => {
+    setMenu(null);
+    menuAnchor.current?.focus();
+    if (actionLock.current || uploading) return;
+    if (action === "Edit") { await openFile(entry.name); return; }
+    const source = join(path,entry.name);
+    let to: string | undefined;
+    if (action === "Delete") {
+      if (!confirm('Delete "' + entry.name + '"? This cannot be undone.')) return;
+    } else if (action === "Rename") {
+      const name = prompt("New name:",entry.name);
+      if (!name || name === entry.name) return;
+      if (name.includes("/") || name.includes("\\") || name === "." || name === "..") return show("Invalid name","err");
+      to = join(path,name);
+    } else if (action === "Move" || action === "Copy" || action === "Compress") {
+      const fallback = action === "Copy" ? source + "-copy" : action === "Compress" ? source + ".zip" : source;
+      const value = prompt(action === "Compress" ? "ZIP archive path:" : action + " to (full path, including name):",fallback);
+      if (!value || value === source) return;
+      if (!value.startsWith("/")) return show("Enter a path starting with /","err");
+      to = value;
     }
-  };
-
-  const renameEntry = async (oldName: string) => {
-    const to = prompt("New name:", oldName);
-    if (!to || to === oldName || to.includes("/") || to.includes("..")) return;
+    actionLock.current = true;
+    setActiveAction(action);
     try {
-      await api.post(`/services/${serviceId}/files/rename`, { path: join(path, oldName), to: join(path, to) });
-      void load(path);
+      if (action === "Download") {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(),125_000);
+        try {
+          const response = await api.raw("/services/"+serviceId+"/files/download?path="+encodeURIComponent(source),{signal:controller.signal});
+          if (!response.ok) throw new Error((await response.json().catch(()=>({}))).message || "Download failed (HTTP "+response.status+")");
+          const length = Number(response.headers.get("content-length"));
+          if (!response.headers.has("content-length") || !Number.isSafeInteger(length) || length < 0 || length > 100*1024*1024) throw new Error("Invalid download size");
+          const blob = await response.blob();
+          if (blob.size !== length) throw new Error("Incomplete download");
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = entry.name + (entry.type === "dir" ? ".zip" : "");
+          document.body.appendChild(link);
+          try { link.click(); } finally { link.remove(); setTimeout(()=>URL.revokeObjectURL(url),60_000); }
+          show("Download ready","ok");
+        } finally { clearTimeout(timer); }
+      } else {
+        await api.post("/services/"+serviceId+"/files/"+action.toLowerCase(),{path:source,to});
+        show(action+" completed","ok");
+        await load(path);
+      }
     } catch (err) {
-      show(err instanceof Error ? err.message : "Rename failed", "err");
+      show(err instanceof Error ? err.message : action+" failed","err");
+    } finally {
+      setActiveAction(null);
+      actionLock.current = false;
     }
   };
 
@@ -135,19 +198,20 @@ export function FileManager({
       {/* toolbar */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="glass-soft flex flex-1 flex-wrap items-center gap-1 px-3 py-2 font-mono text-xs">
-          <button className="hover:underline" onClick={() => setPath("/")}>root</button>
+          <button className="hover:underline" disabled={!!activeAction || uploading} onClick={() => setPath("/")}>root</button>
           {crumbs.map((c, i) => (
             <span key={i}>
               {" / "}
-              <button className="hover:underline" onClick={() => setPath("/" + crumbs.slice(0, i + 1).join("/"))}>{c}</button>
+              <button className="hover:underline" disabled={!!activeAction || uploading} onClick={() => setPath("/" + crumbs.slice(0, i + 1).join("/"))}>{c}</button>
             </span>
           ))}
         </div>
-        <button className="btn-ghost !px-3 text-xs" onClick={() => setCreateOpen(true)}>+ New</button>
-        <button className="btn-ghost !px-3 text-xs" disabled={uploading} onClick={() => fileInput.current?.click()}>{uploading ? "Uploading…" : "Upload (100 MiB)"}</button>
+        <button className="btn-ghost !px-3 text-xs" disabled={!!activeAction || uploading} onClick={() => setCreateOpen(true)}>+ New</button>
+        <button className="btn-ghost !px-3 text-xs" disabled={uploading || !!activeAction} onClick={() => fileInput.current?.click()}>{uploading ? "Uploading…" : "Upload (100 MiB)"}</button>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
       </div>
 
+      {activeAction ? <p role="status" className="mt-2 text-xs text-muted">{activeAction} in progress…</p> : null}
       {/* listing */}
       <div className="mt-3 overflow-x-auto">
         {entries === null ? (
@@ -169,7 +233,7 @@ export function FileManager({
               {path !== "/" ? (
                 <tr className="border-b border-white/5">
                   <td className="px-3 py-2" colSpan={5}>
-                    <button className="text-muted hover:underline" onClick={() => setPath(path.split("/").slice(0, -1).join("/") || "/")}>← parent directory</button>
+                    <button className="text-muted hover:underline" disabled={!!activeAction || uploading} onClick={() => setPath(path.split("/").slice(0, -1).join("/") || "/")}>← parent directory</button>
                   </td>
                 </tr>
               ) : null}
@@ -179,19 +243,20 @@ export function FileManager({
                   <tr key={e.name} className="border-b border-white/5 hover:bg-white/[0.03]">
                     <td className="px-3 py-2">
                       {e.type === "dir" ? (
-                        <button className="inline-flex items-center gap-2 text-left font-medium hover:underline" onClick={() => setPath(p)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-sky-300" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18" fill="none"/></svg>{e.name}</button>
+                        <button className="inline-flex items-center gap-2 text-left font-medium hover:underline" disabled={!!activeAction || uploading} onClick={() => setPath(p)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-sky-300" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18" fill="none"/></svg>{e.name}</button>
                       ) : (
-                        <button className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => void openFile(e.name)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d="M6 3h8l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="currentColor" fillOpacity=".09"/><path d="M14 3v5h4M9 12h5m-5 4h5"/></svg>{e.name}</button>
+                        <button className="inline-flex items-center gap-2 text-left hover:underline" disabled={!!activeAction || uploading} onClick={() => void openFile(e.name)}><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d="M6 3h8l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="currentColor" fillOpacity=".09"/><path d="M14 3v5h4M9 12h5m-5 4h5"/></svg>{e.name}</button>
                       )}
                     </td>
                     <td className="tnum px-3 py-2 text-xs text-muted">{e.type === "dir" ? "—" : fmtSize(e.size)}</td>
                     <td className="px-3 py-2 text-xs text-muted">{new Date(e.modTime).toLocaleString()}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted">{e.mode}</td>
                     <td className="px-3 py-2 text-right">
-                      <div className="flex justify-end gap-1.5">
-                        <button className="btn-ghost !px-2 !py-0.5 text-[10px]" onClick={() => void renameEntry(e.name)}>Rename</button>
-                        <button className="btn-danger !px-2 !py-0.5 text-[10px]" onClick={() => void deleteEntry(e.name)}>Delete</button>
-                      </div>
+                      <button className="btn-ghost !px-3 !py-1 text-lg leading-none" aria-label={"Actions for "+e.name} aria-haspopup="dialog" aria-expanded={menu?.entry.name === e.name} disabled={!!activeAction || uploading} onClick={(event) => {
+                        menuAnchor.current = event.currentTarget;
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setMenu({entry:e,left:Math.max(8,Math.min(rect.right-224,window.innerWidth-232)),top:Math.max(8,Math.min(rect.bottom+6,window.innerHeight-350))});
+                      }}>⋯</button>
                     </td>
                   </tr>
                 );
@@ -200,6 +265,28 @@ export function FileManager({
           </table>
         )}
       </div>
+
+      {menu && createPortal(
+        <div className="fixed inset-0 z-[80]" onClick={() => { setMenu(null); menuAnchor.current?.focus(); }}>
+          <div ref={menuPanel} role="dialog" aria-label={"Actions for "+menu.entry.name} onClick={event=>event.stopPropagation()} className="fixed w-56 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl border border-white/15 bg-[#17191f] p-2 text-white shadow-2xl" style={{left:menu.left,top:menu.top}}>
+            <p className="truncate px-2 pb-2 pt-1 text-xs text-white/50" title={menu.entry.name}>{menu.entry.name}</p>
+            {[
+              ["Edit","M4 16v4h4L20 8l-4-4L4 16zm10-10 4 4"],
+              ["Rename","M4 5h16M12 5v14M8 19h8"],
+              ["Move","M4 12h16m-6-6 6 6-6 6M4 5v14"],
+              ["Copy","M8 8h12v12H8zM4 16V4h12"],
+              ["Download","M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"],
+              ["Compress","M4 5h16v4H4zM6 9v11h12V9m-8 4h4"],
+              ["Delete","M4 6h16M9 6V3h6v3M7 6l1 14h8l1-14M10 10v6m4-6v6"],
+            ].map(([label,d])=>(
+              <button key={label} type="button" disabled={label==="Edit" && (menu.entry.type==="dir" || menu.entry.size>512*1024)} onClick={()=>void runAction(label,menu.entry)} className={"flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm outline-none hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-30 "+(label==="Delete"?"mt-1 border-t border-white/10 text-rose-300":"")}>
+                <svg aria-hidden="true" className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>, document.body
+      )}
 
       {/* editor */}
       <Modal wide open={editor !== null} title={`Edit: ${editor?.path ?? ""}`} onClose={() => editor?.dirty && !confirm("Discard unsaved changes?") ? undefined : setEditor(null)}>

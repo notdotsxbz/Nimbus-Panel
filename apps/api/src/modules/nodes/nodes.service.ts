@@ -471,6 +471,17 @@ export class NodesService {
     return result.data;
   }
 
+  /** Stream an authorized file (or folder ZIP) without buffering it in the API. */
+  async streamServiceFile(node: NodeDocument, serviceId: string, path: string, signal: AbortSignal) {
+    const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
+    const token = decryptAgentToken(credential?.agentTokenEncrypted);
+    return axios.get(`${node.agentUrl}/files/${serviceId}/download?path=${encodeURIComponent(path)}`, {
+      headers: { authorization: `Bearer ${token}`, "x-nimbus-node": node._id!.toString() },
+      responseType: "stream", timeout: 120_000, signal, maxRedirects: 0, proxy: false,
+      httpsAgent: new HttpsAgent({ rejectUnauthorized: false }),
+    });
+  }
+
   async streamBackupArchive(node: NodeDocument, serviceId: string, backupId: string) {
     const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
     const token = decryptAgentToken(credential?.agentTokenEncrypted);
