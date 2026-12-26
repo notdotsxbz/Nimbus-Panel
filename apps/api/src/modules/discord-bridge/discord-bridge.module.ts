@@ -59,14 +59,14 @@ export class DiscordBridge {
   }
   private async user(id:Types.ObjectId|string){
     const u=await this.users.findById(id).select("+discordMfaId +tokenVersion");
-    if(!u||u.role!=="customer"||u.suspended||u.deletedAt||u.mustChangePassword||u.registrationEmailOtpPending||!u.discordMfaId)throw new ForbiddenException("Customer Discord verification required");
+    if(!u||u.role!=="customer"||u.suspended||u.deletedAt||u.mustChangePassword||u.registrationEmailOtpPending||!u.discordMfaId)throw new ForbiddenException({code:"discord_account_ineligible",message:"Customer Discord verification required"});
     await this.maintenance.assertAccess(u.role);return u;
   }
   async generate(actor:AuthUser){
     if(!(await this.configured()))throw new ServiceUnavailableException("Discord bridge not configured");
     const u=await this.user(actor.id);
     const now=Date.now(),verifiedAt=new Date((actor.sessionIssuedAt??0)*1000);
-    if(!actor.discordMfaVerified||actor.sessionTokenVersion!==(u.tokenVersion??0)||now-verifiedAt.getTime()>RECENT||verifiedAt.getTime()>now)throw new ForbiddenException("Sign in with Discord 2FA again before linking");
+    if(!actor.discordMfaVerified||actor.sessionTokenVersion!==(u.tokenVersion??0)||now-verifiedAt.getTime()>RECENT||verifiedAt.getTime()>now)throw new ForbiddenException({code:"discord_reverification_required",message:"Sign in with Discord 2FA again before linking"});
     const code=randomBytes(24).toString("base64url"),expiresAt=new Date(now+300000);
     try{
       await this.links.updateOne({userId:u._id},{$set:{discordId:u.discordMfaId,tokenVersion:u.tokenVersion??0,verifiedAt,linked:false,codeHash:digest(code),expiresAt}},{upsert:true});
@@ -89,7 +89,7 @@ export class DiscordBridge {
     const row=await this.links.findOne(filter);
     if(!row)throw new ConflictException("Expired, invalid or used link code");
     const u=await this.user(row.userId);
-    if(u.discordMfaId!==discordId||(u.tokenVersion??0)!==row.tokenVersion||Date.now()-row.verifiedAt.getTime()>RECENT)throw new ForbiddenException("Panel verification expired");
+    if(u.discordMfaId!==discordId||(u.tokenVersion??0)!==row.tokenVersion||Date.now()-row.verifiedAt.getTime()>RECENT)throw new ForbiddenException({code:"discord_reverification_required",message:"Panel verification expired"});
     const changed=await this.links.findOneAndUpdate({...filter,_id:row._id,tokenVersion:row.tokenVersion},{$set:{linked:true},$unset:{codeHash:"",expiresAt:""}},{new:true});
     if(!changed)throw new ConflictException("Link code already used");
     await this.audit.log({actorId:String(u._id),action:"discord.bridge.linked",sensitive:true});
@@ -97,10 +97,10 @@ export class DiscordBridge {
   }
   private async actor(discordId:string,recent=false){
     const row=await this.links.findOne({discordId,linked:true});
-    if(!row)throw new ForbiddenException("Link your account in Nimbus first");
+    if(!row)throw new ForbiddenException({code:"discord_link_required",message:"Link your account in Nimbus first"});
     const u=await this.user(row.userId);
-    if(u.discordMfaId!==discordId||(u.tokenVersion??0)!==row.tokenVersion)throw new ForbiddenException("Account link revoked; sign in and link again");
-    if(recent&&Date.now()-row.verifiedAt.getTime()>RECENT)throw new ForbiddenException("Refresh Discord link after signing in with 2FA");
+    if(u.discordMfaId!==discordId||(u.tokenVersion??0)!==row.tokenVersion)throw new ForbiddenException({code:"discord_link_revoked",message:"Account link revoked; sign in and link again"});
+    if(recent&&Date.now()-row.verifiedAt.getTime()>RECENT)throw new ForbiddenException({code:"discord_reverification_required",message:"Refresh Discord link after signing in with 2FA"});
     return {actor:{id:String(u._id),email:u.email,username:u.username,role:"customer" as const},verifiedAt:row.verifiedAt,user:u};
   }
   async account(discordId:string){
@@ -314,8 +314,14 @@ export class DiscordBridge {
   }
   async plugins(discordId:string,id:string,body:{action?:unknown;plugin?:unknown;versionId?:unknown;confirm?:unknown;query?:unknown}){
     const {actor}=await this.actor(discordId,body?.action==="install"||body?.action==="remove");
-    const serviceId=await this.owned(id,actor,"plugins");
-    const service=await this.services.get(serviceId,actor,"plugins");
+    const serviceId=await this.owned(id,actor,"plugins").catch(error=>{
+      if(error instanceof ForbiddenException)throw new ForbiddenException({code:"discord_plugin_permission_denied",message:"Plugin permission required"});
+      throw error;
+    });
+    const service=await this.services.get(serviceId,actor,"plugins").catch(error=>{
+      if(error instanceof ForbiddenException)throw new ForbiddenException({code:"discord_plugin_permission_denied",message:"Plugin permission required"});
+      throw error;
+    });
     const loader=pluginLoader(service.software??"");
     if(service.type!=="minecraft"||!loader||!service.softwareVersion)throw new BadRequestException("Select a supported Minecraft plugin/mod software version in the panel first");
     const directory=pluginInstallDirectory(loader);
@@ -371,8 +377,11 @@ export class DiscordBridge {
         if(data.length!==file.size||createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase())throw new Error("Checksum mismatch");
       } catch {throw new HttpException({code:"plugin_download_failed",message:"Plugin download could not be verified"},502);}
       const refreshed=await this.actor(discordId,true);
-      if(refreshed.actor.id!==actor.id)throw new ForbiddenException("Account link changed");
-      const latest=await this.services.get(serviceId,refreshed.actor,"plugins");
+      if(refreshed.actor.id!==actor.id)throw new ForbiddenException({code:"discord_link_revoked",message:"Account link changed"});
+      const latest=await this.services.get(serviceId,refreshed.actor,"plugins").catch(error=>{
+        if(error instanceof ForbiddenException)throw new ForbiddenException({code:"discord_plugin_permission_denied",message:"Plugin permission required"});
+        throw error;
+      });
       if(latest.software!==service.software||latest.softwareVersion!==service.softwareVersion||String(latest.nodeId)!==String(service.nodeId)||latest.type!=="minecraft"||unavailable(latest.status)||latest.deletionPending)throw new HttpException({code:"plugin_service_changed",message:"Server changed during download"},409);
       try {await this.nodes.uploadServiceFile(node,serviceId,directory+file.filename,data,data.length);}
       catch {throw new HttpException({code:"plugin_upload_failed",message:"Hosting node could not save plugin"},502);}
