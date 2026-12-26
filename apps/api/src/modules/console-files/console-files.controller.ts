@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
-import type { Request } from "express";
+import { pipeline } from "node:stream/promises";
+import { BadRequestException, Body, Controller, Get, HttpException, Param, Post, Query, Req, Res } from "@nestjs/common";
+import type { Request, Response } from "express";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
@@ -292,15 +293,92 @@ export class ConsoleFilesController {
     return out;
   }
 
-  @Post("services/:id/files/rename")
-  async rename(
-    @Param("id") id: string,
-    @CurrentUser() user: AuthUser,
-    @Body() dto: { path?: string; to?: string },
-  ) {
+  private filePath(value: unknown): string {
+    if (typeof value !== "string" || !value.startsWith("/") || value.length > 4096 ||
+        /[\\\x00-\x1f\x7f]/.test(value) ||
+        value.slice(1).split("/").some(p => !p || p === "." || p === ".." || Buffer.byteLength(p) > 255)) {
+      throw new BadRequestException("Use an absolute file path inside the service, not the root directory.");
+    }
+    return value;
+  }
+
+  private fileFailure(error: unknown): never {
+    const response = (error as { response?: { status?: number; data?: { destroy?: () => void } } })?.response;
+    response?.data?.destroy?.();
+    const status = response?.status;
+    if (status === 409) throw new HttpException("Destination already exists. Choose a different name.", 409);
+    if (status === 413) throw new HttpException("Operation exceeds 100 MiB or 4096 entries.", 413);
+    if (status === 429) throw new HttpException("The node is busy. Try again shortly.", 429);
+    if (status === 404) throw new HttpException("File or operation unavailable. Check that the node agent is updated.", 404);
+    if (status === 400) throw new BadRequestException("Check the source and destination paths, permissions, and file types.");
+    throw new HttpException("The node could not complete the file operation. Check the file list before retrying.", 502);
+  }
+
+  private async fileOperation(id: string, user: AuthUser, op: "rename" | "move" | "copy" | "compress", dto: { path?: string; to?: string }) {
     const { service, node } = await this.agentTarget(id,user,"files");
-    return this.nodes.agentCall(node, `/files/${service._id}/rename?path=${encodeURIComponent(dto.path ?? "/")}`, { to: dto.to });
+    const source = this.filePath(dto?.path);
+    const to = this.filePath(dto?.to);
+    if (source === to || to.startsWith(source + "/")) throw new BadRequestException("Choose a different destination outside the source.");
+    if (op === "compress" && !to.toLowerCase().endsWith(".zip")) throw new BadRequestException("Archive name must end in .zip.");
+    let result;
+    try {
+      result = await this.nodes.agentCall(node, "/files/"+service._id+"/"+op+"?path="+encodeURIComponent(source), { to }, "POST", 27_000);
+    } catch (error) { this.fileFailure(error); }
+    if (result?.ok !== true) throw new BadRequestException("Node did not confirm the file operation.");
+    await this.audit.log({ actorId: user.id, action: "files." + op, targetId: id, detail: source + " → " + to });
+    return result;
+  }
+
+  @Post("services/:id/files/rename")
+  rename(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: {path?:string;to?:string}) {
+    return this.fileOperation(id,user,"rename",dto);
+  }
+  @Post("services/:id/files/move")
+  move(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: {path?:string;to?:string}) {
+    return this.fileOperation(id,user,"move",dto);
+  }
+  @Post("services/:id/files/copy")
+  copy(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: {path?:string;to?:string}) {
+    return this.fileOperation(id,user,"copy",dto);
+  }
+  @Post("services/:id/files/compress")
+  compress(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: {path?:string;to?:string}) {
+    return this.fileOperation(id,user,"compress",dto);
+  }
+
+  @Get("services/:id/files/download")
+  async download(@Param("id") id: string, @CurrentUser() user: AuthUser, @Query("path") path: string, @Res() res: Response) {
+    const {service,node} = await this.agentTarget(id,user,"files");
+    const source = this.filePath(path);
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    res.once("close",onClose);
+    const timer = setTimeout(onClose,120_000);
+    try {
+      const upstream = await this.nodes.streamServiceFile(node,service._id.toString(),source,abort.signal);
+      const size = Number(upstream.headers["content-length"]);
+      if (!Number.isSafeInteger(size) || size < 0 || size > 100*1024*1024) {
+        upstream.data.destroy();
+        throw new HttpException("Download exceeds 100 MiB or has an invalid size.",413);
+      }
+      const name = source.split("/").pop()! + (upstream.headers["x-nimbus-archive"] === "zip" ? ".zip" : "");
+      const encoded = encodeURIComponent(name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16));
+      res.setHeader("Content-Type","application/octet-stream");
+      res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encoded);
+      res.setHeader("Content-Length",String(size));
+      res.setHeader("Cache-Control","private, no-store");
+      res.setHeader("X-Content-Type-Options","nosniff");
+      await this.audit.log({actorId:user.id,action:"files.download",targetId:id,detail:source});
+      await pipeline(upstream.data,res);
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      res.removeHeader("Content-Length"); res.removeHeader("Content-Disposition"); res.removeHeader("Content-Type");
+      if (error instanceof HttpException) throw error;
+      this.fileFailure(error);
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      res.off("close",onClose);
+    }
   }
 }
-
-

@@ -59,6 +59,10 @@ func handleFiles(s *AgentServer) http.HandlerFunc {
 		}
 		op := parts[2]
 		rel := r.URL.Query().Get("path")
+		if op == "rename" || op == "move" || op == "copy" || op == "compress" || op == "download" {
+			handleManagedFileOperation(w, r, dir, op, rel)
+			return
+		}
 		target, rerr := resolveBelow(dir, rel)
 		if rerr != nil {
 			http.Error(w, rerr.Error(), http.StatusBadRequest)
@@ -154,25 +158,6 @@ func handleFiles(s *AgentServer) http.HandlerFunc {
 				return
 			}
 			if err := os.RemoveAll(target); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			writeJSON(w, map[string]any{"ok": true})
-
-		case "rename":
-			var req struct {
-				To string `json:"to"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				http.Error(w, "invalid body", http.StatusBadRequest)
-				return
-			}
-			dest, derr := resolveBelow(dir, req.To)
-			if derr != nil {
-				http.Error(w, derr.Error(), http.StatusBadRequest)
-				return
-			}
-			if err := os.Rename(target, dest); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
