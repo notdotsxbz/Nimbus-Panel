@@ -153,3 +153,44 @@ test("dashboard counts unique customers with owned current services or ready VMs
  svc.runtimeViews=async()=>[];
  assert.equal((await svc.stats()).customerCount,3);
 });
+
+test("Discord plugin list preserves structured files",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const bridge=Object.create(DiscordBridge.prototype);
+ bridge.actor=async()=>({actor}); bridge.owned=async()=> "service";
+ bridge.services={get:async()=>({type:"minecraft",software:"minecraft-paper",softwareVersion:"1.21.4",name:"testing"})};
+ bridge.serviceNode=async()=>({});
+ bridge.nodes={agentCall:async()=>({entries:[{name:"Test.jar",type:"file",size:20}]})};
+ const {data}=await bridge.plugins("discord","testing",{action:"list"});
+ assert.equal(data.files.entries[0].name,"Test.jar");
+ assert.equal(data.files.total,1);
+});
+test("Discord install resolves slug to canonical ID and rejects corrupt artifacts",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const {createHash}=require("node:crypto");
+ const axios=require("axios").default;
+ const original=axios.get;
+ const bytes=Buffer.from("jar fixture");
+ const hash=createHash("sha512").update(bytes).digest("hex");
+ const service={type:"minecraft",software:"minecraft-paper",softwareVersion:"1.21.4",name:"testing",status:"active",nodeId:"node"};
+ const bridge=Object.create(DiscordBridge.prototype);
+ bridge.actor=async()=>({actor}); bridge.owned=async()=> "service"; bridge.limit=()=>{};
+ bridge.services={get:async()=>service};bridge.serviceNode=async()=>({});
+ bridge.integrations={modrinthToken:async()=>null};
+ bridge.audit={log:async()=>{}};
+ let uploads=0, corrupt=false;
+ bridge.nodes={uploadServiceFile:async(node,id,path,data)=>{uploads++;assert.equal(path,"/plugins/Test.jar");assert.deepEqual(data,bytes);return {ok:true};}};
+ axios.get=async(url,options)=>{
+  if(url.endsWith("/project/test-plugin")) return {data:{id:"abcd",project_type:"plugin",server_side:"required"}};
+  if(url.endsWith("/project/abcd/version")) return {data:[{id:"vers1",project_id:"abcd",version_type:"release",version_number:"1.0",game_versions:["1.21.4"],loaders:["paper"],files:[{filename:"Test.jar",url:"https://cdn.modrinth.com/data/abcd/Test.jar",size:bytes.length,hashes:{sha512:hash},primary:true}]}]};
+  assert.equal(url,"https://cdn.modrinth.com/data/abcd/Test.jar");assert.equal(options.maxRedirects,0);assert.equal(options.maxContentLength,bytes.length);
+  return {data:corrupt?Buffer.from("bad"):bytes};
+ };
+ try{
+  const result=await bridge.plugins("discord","testing",{action:"install",plugin:"test-plugin",versionId:null});
+  assert.equal(result.data.restartRequired,true);assert.equal(uploads,1);
+  corrupt=true;
+  await assert.rejects(bridge.plugins("discord","testing",{action:"install",plugin:"test-plugin"}),e=>e.getResponse().code==="plugin_download_failed");
+  assert.equal(uploads,1);
+ }finally{axios.get=original;}
+});
