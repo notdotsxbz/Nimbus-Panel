@@ -194,3 +194,19 @@ test("Discord install resolves slug to canonical ID and rejects corrupt artifact
   assert.equal(uploads,1);
  }finally{axios.get=original;}
 });
+
+test("Discord MFA template is valid PNG and changes with the code",()=>{
+ const {renderDiscordOtpCard}=require("../apps/api/dist/modules/auth/discord-otp-card.js");
+ const a=renderDiscordOtpCard("12345678"), b=renderDiscordOtpCard("87654321");
+ assert.deepEqual([...a.subarray(0,8)],[137,80,78,71,13,10,26,10]);
+ assert.equal(a.readUInt32BE(16),720);assert.equal(a.readUInt32BE(20),1035);
+ assert.notDeepEqual(a,b);assert.throws(()=>renderDiscordOtpCard("bad"));
+});
+test("Discord bridge distinguishes expired verification without weakening the fresh check",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const bridge=Object.create(DiscordBridge.prototype);
+ bridge.links={findOne:async()=>({userId:"test",tokenVersion:1,verifiedAt:new Date(Date.now()-11*60000)})};
+ bridge.user=async()=>({discordMfaId:"discord",tokenVersion:1,_id:"test",email:"test@example.test",username:"test"});
+ await assert.rejects(bridge.actor("discord",true),e=>e.getResponse().code==="discord_reverification_required");
+ assert.equal((await bridge.actor("discord",false)).actor.id,"test");
+});
