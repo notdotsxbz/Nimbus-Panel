@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 require("reflect-metadata");
-const {ProtectionService,ProtectionController,issueClearance,validClearance,machineRoute}=require("../apps/api/dist/modules/protection/protection.module.js");
+const {ProtectionService,ProtectionController,issueClearance,validClearance,machineRoute,discordMachineRoute}=require("../apps/api/dist/modules/protection/protection.module.js");
 const {syncCloudflareProtection}=require("../apps/api/dist/modules/protection/cloudflare.js");
 const {requestProtection}=require("../apps/api/dist/common/request-protection.js");
 const express=require("express");
@@ -83,6 +83,39 @@ test("machine exceptions are narrow, administrator endpoints carry role metadata
   assert.equal(machineRoute("POST","/api/v1/external/services/a/power/start/extra"),false);
   assert.deepEqual(Reflect.getMetadata("nimbus:roles",ProtectionController.prototype.set),["owner","admin"]);
   assert.deepEqual(Reflect.getMetadata("nimbus:roles",ProtectionController.prototype.admin),["owner","admin"]);
+});
+test("authenticated Discord bridge works under attack without granting browser clearance",async()=>{
+  const f=fixture(), token="test-bridge-secret-not-for-production";
+  let configuredToken=token;
+  f.integrations.discordBridgeToken=async()=>configuredToken;
+  f.svc.state=async()=>({enabled:true,epoch:"test"});
+  const app=express();
+  app.use(requestProtection());
+  app.use(f.svc.middleware());
+  app.all(/^\/api\/v1\//,(_req,res)=>res.json({reachedRoute:true}));
+  const server=app.listen(0,"127.0.0.1");await once(server,"listening");
+  const base="http://127.0.0.1:"+server.address().port;
+  const auth={authorization:"Bearer "+token,"x-discord-user-id":"123456789012345678"};
+  const request=(path,method="GET",headers=auth)=>fetch(base+"/api/v1/"+path,{method,headers});
+  try{
+    for(const [method,path] of [
+      ["GET","discord/account"],["GET","discord/servers"],["GET","discord/servers/Test%20Server/allocations"],
+      ["GET","discord/servers/a/activity"],["GET","discord/servers/a/console"],
+      ["POST","discord/servers/a/command"],["POST","discord/account/link/consume"],
+      ["POST","discord/servers/a/files/upload"],["DELETE","discord/account/link"]
+    ])assert.equal((await request(path,method)).status,200,path);
+    for(const headers of [{}, {...auth,authorization:"Bearer wrong"}, {...auth,"x-discord-user-id":"invalid"}]){
+      const response=await request("discord/account","GET",headers);
+      assert.equal(response.status,403);assert.equal((await response.json()).code,"UNDER_ATTACK");
+    }
+    for(const [method,path] of [
+      ["GET","discord-link"],["GET","auth/firebase-config"],["GET","admin/users"],
+      ["GET","discord/servers/a/console/extra"],["POST","discord/account"],["GET","discord/unknown"]
+    ])assert.equal((await request(path,method)).status,403,path);
+    configuredToken=null;assert.equal((await request("discord/account")).status,403);
+    configuredToken=token+"-rotated";assert.equal((await request("discord/account")).status,403);
+    assert.equal(discordMachineRoute("GET","/api/v1/discord-link"),false);
+  }finally{server.close();await once(server,"close");}
 });
 test("Cloudflare updates only Nimbus rule; preserve unrelated rules",async()=>{
   const calls=[];

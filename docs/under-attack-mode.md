@@ -4,8 +4,10 @@ This feature adds application-level challenge enforcement, not a replacement for
 network-level DDoS mitigation. Cloudflare's edge rule is scoped to the panel's
 configured WEB_URL hostname and browser HTML navigations; the origin enforces
 verification for API requests, page navigation, and VM console access. Existing
-authenticated node enrollment/heartbeat and scoped external API key endpoints
-remain usable and rate limited. No Minecraft gameplay ports are modified.
+authenticated node enrollment/heartbeat, scoped external API key endpoints,
+and explicitly supported Discord bridge requests remain usable and rate limited.
+Discord bridge requests must present their configured bearer secret and Discord
+identity; normal link, ownership, permission and recent MFA checks still apply. No Minecraft gameplay ports are modified.
 
 ## Configure before activation
 
