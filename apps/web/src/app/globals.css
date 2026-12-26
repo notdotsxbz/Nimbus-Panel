@@ -220,7 +220,7 @@ html.low-bandwidth .animate-rise { animation: none !important; }
   position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center;
   background: #000; color: #fff; opacity: 1;
   transition: opacity .18s ease-out;
-  animation: nimbus-video-failsafe 8s step-end forwards;
+  animation: nimbus-video-failsafe 18s step-end forwards;
 }
 .nimbus-video-loader[data-phase="fading"] { opacity: 0; pointer-events: none; }
 .nimbus-video-lockup { display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -232,6 +232,15 @@ html.low-bandwidth .animate-rise { animation: none !important; }
   position: absolute; top: 50%; left: 50%; width: 370%; max-width: none; height: auto;
   transform: translate(-50%, -50%); display: block;
 }
+.nimbus-video-stage.nimbus-custom-video {
+  width: min(90vw, 860px, 105vh); aspect-ratio: 16 / 9;
+}
+.nimbus-video-stage.nimbus-custom-video video { width: 100%; height: 100%; object-fit: contain; }
+.nimbus-video-sound {
+  position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); left: max(24px, env(safe-area-inset-left));
+  color: #fff; font-size: .8rem; padding: 12px; background: transparent;
+}
+.nimbus-video-sound:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 .nimbus-video-powered { font-size: .8rem; color: #a3a3a3; letter-spacing: .05em; text-align: center; }
 .nimbus-video-powered strong { color: #fff; font-weight: 650; letter-spacing: .11em; }
 .nimbus-video-skip {

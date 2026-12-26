@@ -49,3 +49,13 @@ Open **Admin → Customer Experience** (also linked from Settings).
 
 Live OpenRouter and Firebase calls require deployment credentials. Local tests
 mock upstream responses; no real key or production data is used.
+
+## Intro loading screen
+
+Admin → Customer Experience → Intro loading screen. Owner/admin can use the default Nimbus clip, upload an MP4, or provide a direct public HTTPS MP4 link (no server-side fetching). Use muted playback, video's own sound, or upload an MP3. The browser starts muted and offers Enable sound; audible autoplay is not guaranteed. Only use media you own or are authorized to share. All published media is public to panel visitors. Do not paste signed/private URLs.
+
+Each file may be up to 2 GiB (2,147,483,648 bytes). The browser sends sequential 16 MiB chunks through the existing API proxy; no 2 GiB HTTP request or in-memory buffer is used. Each kind has a single staged upload; the previous published media remains active until validation and publication succeed. The server uses ffprobe to check the media. Use H.264/AAC MP4 for widest compatibility and short clips: the intro plays at most 15 seconds, with a hard timeout and Skip intro. Reduced motion or low-bandwidth preferences skip the animation. External links may fail if the host blocks browser playback or range requests.
+
+For an existing VPS install, run `sudo apt-get update && sudo apt-get install -y ffmpeg` before uploading. Fresh installations install ffmpeg. Ensure at least 128 MiB of free disk space beyond the incoming media and space for the current media. The systemd working directory is /opt/nimbus: files are kept under /opt/nimbus/.nimbus-intro, outside Git/build output. Stop the API during a coordinated backup/restore and include this directory alongside MongoDB; normal database-only backups do not include it. This local-disk storage supports the existing single API instance; use shared media storage and distributed upload locks before horizontal scaling. Interrupted uploads can be restarted; an API restart discards in-memory staging state and the next upload of that kind replaces the staged file.
+
+Acceptance: upload a real MP4 then play the preview; upload MP3, switch modes, save and reload the public login; check sound only starts after consent; confirm owner/admin-only operations, customer rejection, invalid type and oversized files, range response, upload interruption, default restore, and Under Attack Mode still protecting admin/upload endpoints.

@@ -1,68 +1,75 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Initial document intro only. Autoplay is muted and never blocks indefinitely. */
+type Intro={videoUrl:string;custom:boolean;audioMode:"muted"|"video"|"mp3";audioUrl:string|null};
+const DEFAULT:Intro={videoUrl:"/media/logo_sliding_name.mp4",custom:false,audioMode:"muted",audioUrl:null};
 export function BrandedLoadingScreen() {
-  const [phase, setPhase] = useState<"initial" | "playing" | "fading" | "hidden">("initial");
-  const finish = useCallback(() => {
-    setPhase(previous => previous === "hidden" || previous === "fading" ? previous : "fading");
-  }, []);
+  const [phase,setPhase]=useState<"initial"|"playing"|"fading"|"hidden">("initial");
+  const [intro,setIntro]=useState<Intro>(DEFAULT);
+  const [sound,setSound]=useState(false);
+  const videoRef=useRef<HTMLVideoElement>(null);
+  const audioRef=useRef<HTMLAudioElement>(null);
+  const soundRef=useRef(false);
+  const finish=useCallback(()=>{
+    videoRef.current?.pause();audioRef.current?.pause();
+    setPhase(previous=>previous==="hidden"||previous==="fading"?previous:"fading");
+  },[]);
+  useEffect(()=>{
+    const root=document.documentElement;
+    const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
+    if(motion.matches||root.dataset.animations==="off"||root.classList.contains("low-bandwidth")){setPhase("hidden");return;}
+    let live=true;
+    const controller=new AbortController();
+    const configTimer=window.setTimeout(()=>controller.abort(),1200);
+    const timer=window.setTimeout(finish,17000);
+    void fetch("/api/v1/portal/intro",{cache:"no-store",signal:controller.signal}).then(async response=>{
+      if(!response.ok)return;
+      const data=await response.json() as Intro;
+      if(live&&typeof data.videoUrl==="string"&&typeof data.custom==="boolean"&&["muted","video","mp3"].includes(data.audioMode))setIntro(data);
+    }).catch(()=>{}).finally(()=>{if(live){window.clearTimeout(configTimer);setPhase(p=>p==="initial"?"playing":p);}});
+    const reduce=(event:MediaQueryListEvent)=>{if(event.matches){videoRef.current?.pause();audioRef.current?.pause();setPhase("hidden");}};
+    motion.addEventListener("change",reduce);
+    return()=>{live=false;controller.abort();window.clearTimeout(configTimer);window.clearTimeout(timer);motion.removeEventListener("change",reduce);};
+  },[finish]);
+  useEffect(()=>{
+    if(phase!=="fading")return;
+    const timer=window.setTimeout(()=>setPhase("hidden"),180);
+    return()=>window.clearTimeout(timer);
+  },[phase]);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (motion.matches || root.dataset.animations === "off" || root.classList.contains("low-bandwidth")) {
-      setPhase("hidden");
-      return;
+  function synchronizeAudio(){
+    const video=videoRef.current,audio=audioRef.current;
+    if(!soundRef.current||intro.audioMode!=="mp3"||!video||!audio||video.paused)return;
+    if(Math.abs(audio.currentTime-video.currentTime)>.25)audio.currentTime=video.currentTime;
+    void audio.play().catch(()=>{soundRef.current=false;setSound(false);});
+  }
+  function toggleSound(){
+    const video=videoRef.current,audio=audioRef.current;
+    if(!video)return;
+    const next=!soundRef.current;soundRef.current=next;setSound(next);
+    if(intro.audioMode==="video"){
+      video.muted=!next;
+      if(next)void video.play().catch(()=>{video.muted=true;soundRef.current=false;setSound(false);});
+    }else if(intro.audioMode==="mp3"&&audio){
+      if(next){audio.currentTime=video.currentTime;void audio.play().catch(()=>{soundRef.current=false;setSound(false);});}
+      else audio.pause();
     }
-    setPhase("playing");
-    const timer = window.setTimeout(finish, 7200);
-    const reduce = (event: MediaQueryListEvent) => { if (event.matches) setPhase("hidden"); };
-    motion.addEventListener("change", reduce);
-    return () => {
-      window.clearTimeout(timer);
-      motion.removeEventListener("change", reduce);
-    };
-  }, [finish]);
-
-  useEffect(() => {
-    if (phase !== "fading") return;
-    const timer = window.setTimeout(() => setPhase("hidden"), 180);
-    return () => window.clearTimeout(timer);
-  }, [phase]);
-
-  if (phase === "hidden") return null;
-  return (
-    <div className="nimbus-video-loader" data-phase={phase}>
-      <div className="nimbus-video-lockup" role="status" aria-live="polite">
-        <span className="sr-only">Loading Nimbus</span>
-        <div className="nimbus-video-stage" aria-hidden="true">
-          {phase !== "initial" && (
-            <video
-              src="/media/logo_sliding_name.mp4"
-              width={1286}
-              height={724}
-              autoPlay
-              muted
-              playsInline
-              preload="auto"
-              disablePictureInPicture
-              onCanPlay={event => {
-                const video = event.currentTarget;
-                // Set the actual DOM property before explicitly requesting playback.
-                // Native autoplay remains as a fallback; the bounded timeout releases the overlay.
-                video.muted = true;
-                if (video.paused && !video.ended) void video.play().catch(() => {});
-              }}
-              onEnded={finish}
-              onError={finish}
-            />
-          )}
-        </div>
-        <div className="nimbus-video-powered">Powered by <strong>ASTREVONE</strong></div>
+  }
+  if(phase==="hidden")return null;
+  return <div className="nimbus-video-loader" data-phase={phase}>
+    <div className="nimbus-video-lockup" role="status" aria-live="polite">
+      <span className="sr-only">Loading Nimbus</span>
+      <div className={"nimbus-video-stage"+(intro.custom?" nimbus-custom-video":"")} aria-hidden="true">
+        {phase!=="initial"&&<video ref={videoRef} src={intro.videoUrl} width={1286} height={724} autoPlay muted={!(sound&&intro.audioMode==="video")} playsInline preload="metadata" disablePictureInPicture
+          onCanPlay={event=>{const video=event.currentTarget;video.muted=!(soundRef.current&&intro.audioMode==="video");if(phase==="playing"&&video.paused&&!video.ended)void video.play().catch(()=>{});}}
+          onPlaying={synchronizeAudio} onSeeked={synchronizeAudio} onPause={()=>audioRef.current?.pause()}
+          onTimeUpdate={event=>{if(event.currentTarget.currentTime>=15)finish();}} onEnded={finish} onError={finish}/>}
+        {phase!=="initial"&&intro.audioMode==="mp3"&&intro.audioUrl&&<audio ref={audioRef} src={intro.audioUrl} preload="metadata"/>}
       </div>
-      <button type="button" className="nimbus-video-skip" onClick={finish}>Skip intro</button>
+      <div className="nimbus-video-powered">Powered by <strong>ASTREVONE</strong></div>
     </div>
-  );
+    {phase==="playing"&&intro.audioMode!=="muted"&&<button type="button" className="nimbus-video-sound" aria-pressed={sound} onClick={toggleSound}>{sound?"Mute sound":"Enable sound"}</button>}
+    <button type="button" className="nimbus-video-skip" onClick={finish}>Skip intro</button>
+  </div>;
 }

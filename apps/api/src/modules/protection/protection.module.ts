@@ -128,7 +128,8 @@ export class ProtectionService {
         const limit=path==="/api/v1/protection/verify"?12:240;
         if(total>=3000||(!internalStatus&&count>=limit)){res.setHeader("Retry-After","60");res.status(429).json({message:"Too many requests. Retry shortly."});return;}
         total++;if(!internalStatus)clients.set(key,count+1);
-        if((method==="GET"&&path==="/api/v1/protection/status")||(method==="POST"&&path==="/api/v1/protection/verify")||machineRoute(method,path)||validClearance(req.headers.cookie,state.epoch)){next();return;}
+        const publicIntro=(method==="GET"||method==="HEAD")&&(path==="/api/v1/portal/intro"||/^\/api\/v1\/portal\/intro\/media\/(?:video|audio)\/[a-f0-9-]{36}$/.test(path));
+        if(publicIntro||(method==="GET"&&path==="/api/v1/protection/status")||(method==="POST"&&path==="/api/v1/protection/verify")||machineRoute(method,path)||validClearance(req.headers.cookie,state.epoch)){next();return;}
         // Machine clients cannot complete Turnstile. Require the bridge's own
         // authentication before passing its narrowly scoped requests onward.
         const discordId=req.headers["x-discord-user-id"];

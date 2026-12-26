@@ -409,3 +409,48 @@ test("Docker catalog installer requires synchronized manifest and matching Linux
  await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{digest,linuxArchitectures:["arm64"]}},"node","nginx:1.2.3"),/compatible Linux/);
  await assert.rejects(service.verifiedDockerTag(software,{...version,metadata:{}},"node","nginx:1.2.3"),/manifest digest/);
 });
+
+test("intro sources enforce direct HTTPS, MP4/MP3 signatures and 2 GiB limit",()=>{
+ const {introVideoLink,validateIntroUpload,introFileSignature,INTRO_MAX_BYTES}=require("../apps/api/dist/modules/portal/intro.service.js");
+ assert.equal(INTRO_MAX_BYTES,2147483648);
+ assert.equal(introVideoLink("https://example.com/intro.MP4"),"https://example.com/intro.MP4");
+ for(const bad of ["http://example.com/a.mp4","https://user:password@example.com/a.mp4","https://example.com/watch","javascript:alert(1)"])assert.throws(()=>introVideoLink(bad));
+ validateIntroUpload("video","intro.mp4",INTRO_MAX_BYTES);
+ validateIntroUpload("audio","intro.mp3",INTRO_MAX_BYTES);
+ assert.throws(()=>validateIntroUpload("video","intro.mp4",INTRO_MAX_BYTES+1));
+ assert.throws(()=>validateIntroUpload("video","intro.exe",100));
+ assert.throws(()=>validateIntroUpload("audio","intro.mp4",100));
+ assert.equal(introFileSignature("video",Buffer.from([0,0,0,24,102,116,121,112,105,115,111,109])),true);
+ assert.equal(introFileSignature("audio",Buffer.from("ID3")),true);
+ assert.equal(introFileSignature("video",Buffer.from("<html>fake file</html>")),false);
+});
+test("intro chunk upload is owner/admin only, bounded, offset checked and incomplete assets never publish",async()=>{
+ const {IntroService}=require("../apps/api/dist/modules/portal/intro.service.js");
+ const {mkdtemp,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ const {join}=await import("node:path");
+ const {Readable}=await import("node:stream");
+ const dir=await mkdtemp(join(tmpdir(),"nimbus-intro-"));
+ let row=null;
+ const service=new IntroService({collection:()=>({findOne:async()=>row,updateOne:async(_query,update)=>{row={...row,...update.$set};}})},{log:async()=>{}});
+ service.root=dir;
+ const request=(bytes,length=bytes.length)=>Object.assign(Readable.from([bytes]),{headers:{"content-type":"application/octet-stream","content-length":String(length)},aborted:false});
+ try{
+  assert.equal((await service.publicSettings()).videoUrl,"/media/logo_sliding_name.mp4");
+  await assert.rejects(service.start("video",{name:"intro.mp4",size:24},customer),/Forbidden/);
+  const session=await service.start("video",{name:"intro.mp4",size:24},owner);
+  await assert.rejects(service.chunk("video",session.id,"0",request(Buffer.alloc(12)),admin),/not found/i);
+  await assert.rejects(service.chunk("video",session.id,"12",request(Buffer.alloc(12)),owner),/offset/);
+  await assert.rejects(service.chunk("video",session.id,"0",request(Buffer.alloc(4),12),owner),/Incomplete/);
+  assert.equal((await service.chunk("video",session.id,"0",request(Buffer.alloc(12)),owner)).offset,12);
+  await assert.rejects(service.finish("video",session.id,owner),/incomplete/i);
+  assert.equal((await service.chunk("video",session.id,"12",request(Buffer.alloc(12)),owner)).offset,24);
+  await assert.rejects(service.finish("video",session.id,owner),/not valid/);
+  await service.cancel("video",session.id,owner);
+  assert.equal((await service.publicSettings()).videoUrl,"/media/logo_sliding_name.mp4");
+  await assert.rejects(service.update({videoSource:"upload"},owner),/Upload/);
+  await service.update({videoSource:"url",videoUrl:"https://example.com/intro.mp4",audioMode:"video"},owner);
+  assert.equal((await service.publicSettings()).audioMode,"video");
+  assert.equal((await service.publicSettings()).videoUrl,"https://example.com/intro.mp4");
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
