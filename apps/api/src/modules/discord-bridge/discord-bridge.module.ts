@@ -4,6 +4,7 @@ import { Throttle } from "@nestjs/throttler";
 import { Model, Types } from "mongoose";
 import type { Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import axios from "axios";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { Public } from "../../common/public.decorator";
 import { User, UserSchema } from "../users/user.schema";
@@ -322,7 +323,9 @@ export class DiscordBridge {
     const action=body?.action;
     if(action==="list"){
       const result=await this.nodes.agentCall(node,"/files/"+serviceId+"/list?path="+encodeURIComponent(directory),undefined,"GET");
-      return {data:{server:service.name,files:this.outputText(result,6000)}};
+      const entries=Array.isArray(result?.entries)?result.entries:[];
+      if(!Array.isArray(result?.entries))throw new HttpException({code:"plugin_upload_failed",message:"The node did not return a plugin directory listing"},502);
+      return {data:{server:service.name,files:{entries:entries.slice(0,100).map((entry:any)=>({name:entry.name,type:entry.type,size:entry.size,modTime:entry.modTime})),total:entries.length}}};
     }
     if(action==="search"){
       const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
@@ -330,7 +333,7 @@ export class DiscordBridge {
       const url=new URL("https://api.modrinth.com/v2/search");
       url.searchParams.set("query",query);
       url.searchParams.set("limit","10");
-      url.searchParams.set("facets",JSON.stringify([[directory==="/mods/"?"project_type:mod":"project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+service.softwareVersion],["server_side:required","server_side:optional"]]));
+      url.searchParams.set("facets",JSON.stringify([directory==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+service.softwareVersion],["server_side:required","server_side:optional"]]));
       const token=await this.integrations.modrinthToken();
       const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
@@ -338,24 +341,41 @@ export class DiscordBridge {
       return {data:{total:data.total_hits??0,hits:(data.hits??[]).slice(0,10).map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
     }
     if(action==="install"){
-      const projectId=body.plugin;
-      if(typeof projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(projectId))throw new BadRequestException("Enter the Modrinth project ID");
-      const url=new URL("https://api.modrinth.com/v2/project/"+projectId+"/version");
-      url.searchParams.set("loaders",JSON.stringify([loader]));
-      url.searchParams.set("game_versions",JSON.stringify([service.softwareVersion]));
+      const requested=typeof body.plugin==="string"?body.plugin.trim():"";
+      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(requested)||(body.versionId!=null&&(typeof body.versionId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(body.versionId))))throw new BadRequestException("Enter a Modrinth project ID or slug and an optional exact version ID");
+      const unavailable=(status:string)=>status==="suspended"||["installing","updating"].includes(status);
+      if(unavailable(service.status)||service.deletionPending)throw new HttpException({code:"plugin_service_changed",message:"Server unavailable for installation"},409);
+      this.limit("plugins.install:"+serviceId,4);
       const token=await this.integrations.modrinthToken();
-      const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
-      if(!response.ok)throw new ServiceUnavailableException("Modrinth version lookup is unavailable");
-      const rows=await response.json();
+      const catalog=async(path:string,params?:Record<string,string>)=>{
+        try {
+          return (await axios.get("https://api.modrinth.com/v2"+path,{params,headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},timeout:15000,maxRedirects:0,maxContentLength:5*1024*1024})).data;
+        } catch(error) {
+          if(axios.isAxiosError(error)&&error.response?.status===404)throw new HttpException({code:"plugin_not_found",message:"Modrinth project not found"},404);
+          throw new HttpException({code:"plugin_catalog_unavailable",message:"Modrinth catalog unavailable"},503);
+        }
+      };
+      const project=await catalog("/project/"+requested);
+      const projectId=project?.id;
+      if(typeof projectId!=="string"||!/^[A-Za-z0-9]{1,32}$/.test(projectId)||
+         !(directory==="/mods/"?["mod"]:["plugin","mod"]).includes(project?.project_type)||
+         !["required","optional"].includes(project?.server_side))throw new HttpException({code:"plugin_incompatible",message:"No compatible server project"},400);
+      const rows=await catalog("/project/"+projectId+"/version",{loaders:JSON.stringify([loader]),game_versions:JSON.stringify([service.softwareVersion])});
       const compatible=compatiblePluginVersions(rows,projectId,service.softwareVersion,loader);
       const version=typeof body.versionId==="string"?compatible.find((item:any)=>item.id===body.versionId):compatible[0];
-      if(!version)throw new BadRequestException("No verified compatible release was found");
+      if(!version)throw new HttpException({code:"plugin_incompatible",message:"No verified compatible release was found"},400);
       const file=validatedPluginFile(version,projectId,service.softwareVersion,loader);
-      const download=await fetch(file.url,{headers:{"User-Agent":"Nimbus-Panel/1.0"},redirect:"error",signal:AbortSignal.timeout(120000)});
-      if(!download.ok)throw new BadRequestException("Plugin download failed");
-      const data=Buffer.from(await download.arrayBuffer());
-      if(data.length!==file.size||createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase())throw new BadRequestException("Plugin checksum verification failed");
-      await this.nodes.uploadServiceFile(node,serviceId,directory+file.filename,data,data.length);
+      let data:Buffer;
+      try {
+        data=Buffer.from((await axios.get(file.url,{responseType:"arraybuffer",timeout:120000,maxRedirects:0,maxContentLength:file.size,headers:{"User-Agent":"Nimbus-Panel/1.0"}})).data);
+        if(data.length!==file.size||createHash("sha512").update(data).digest("hex")!==file.hashes.sha512.toLowerCase())throw new Error("Checksum mismatch");
+      } catch {throw new HttpException({code:"plugin_download_failed",message:"Plugin download could not be verified"},502);}
+      const refreshed=await this.actor(discordId,true);
+      if(refreshed.actor.id!==actor.id)throw new ForbiddenException("Account link changed");
+      const latest=await this.services.get(serviceId,refreshed.actor,"plugins");
+      if(latest.software!==service.software||latest.softwareVersion!==service.softwareVersion||String(latest.nodeId)!==String(service.nodeId)||latest.type!=="minecraft"||unavailable(latest.status)||latest.deletionPending)throw new HttpException({code:"plugin_service_changed",message:"Server changed during download"},409);
+      try {await this.nodes.uploadServiceFile(node,serviceId,directory+file.filename,data,data.length);}
+      catch {throw new HttpException({code:"plugin_upload_failed",message:"Hosting node could not save plugin"},502);}
       await this.audit.log({actorId:actor.id,action:"discord.bridge.plugins.install",targetId:serviceId,detail:file.filename,sensitive:true});
       return {data:{filename:file.filename,version:version.version_number,software:service.software,gameVersion:service.softwareVersion,restartRequired:true}};
     }
