@@ -42,3 +42,6 @@ coverage/
 # Node agent builds
 apps/node-agent/bin/
 apps/node-agent/nimbus-agent
+
+# Operator-published intro media and staged uploads
+.nimbus-intro/

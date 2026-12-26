@@ -11,6 +11,8 @@ import { AuditService } from "../audit/audit.service";
 import { IntegrationsModule } from "../integrations/integrations.module";
 import { IntegrationsService } from "../integrations/integrations.service";
 
+import { IntroController, IntroService } from "./intro.service";
+
 type PortalLink = { title:string; description:string; url:string };
 type PortalContent = {_id:string; terms:string; termsVersion:string; termsUpdatedAt?:Date; links:PortalLink[]; loginImages:string[]};
 const empty:PortalContent={_id:"portal-content",terms:"",termsVersion:"",links:[],loginImages:[]};
@@ -180,5 +182,5 @@ class PortalController{
   @Roles("owner","admin") @Patch("assistant") async configure(@Body() body:{apiKey?:unknown},@CurrentUser() actor:AuthUser){await this.integrations.saveOpenRouterKey(body.apiKey,actor.id);await this.audit.log({actorId:actor.id,action:"portal.assistant.configuration",sensitive:true});return this.assistant.state();}
 }
 @Global()
-@Module({imports:[AuditModule,IntegrationsModule],providers:[PortalContentService,HostingAssistant],controllers:[PortalController],exports:[PortalContentService,HostingAssistant]})
+@Module({imports:[AuditModule,IntegrationsModule],providers:[PortalContentService,HostingAssistant,IntroService],controllers:[PortalController,IntroController],exports:[PortalContentService,HostingAssistant]})
 export class PortalModule{}

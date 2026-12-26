@@ -15,7 +15,7 @@ test("root intro uses the exact supplied video rather than the rocket", () => {
   assert.equal(video.subarray(4,8).toString(), "ftyp");
   assert.match(layout, /<BrandedLoadingScreen\s*\/>/);
   assert.doesNotMatch(layout, /RocketLoadingScreen/);
-  assert.match(component, /src="\/media\/logo_sliding_name\.mp4"/);
+  assert.match(component, /videoUrl:"\/media\/logo_sliding_name\.mp4"/);
   assert.match(component, /Powered by <strong>ASTREVONE<\/strong>/);
   assert.doesNotMatch(css, /nimbus-rocket/);
 });
@@ -23,9 +23,9 @@ test("intro has autoplay, failure exit, skip, reduced motion and hydration fails
   for (const prop of ["autoPlay", "muted", "playsInline", "onEnded={finish}", "onError={finish}", "onClick={finish}"]) {
     assert.ok(component.includes(prop), prop);
   }
-  assert.match(component, /setTimeout\(finish, 7200\)/);
+  assert.match(component, /setTimeout\(finish,17000\)/);
   assert.match(component, /prefers-reduced-motion: reduce/);
-  assert.match(component, /dataset\.animations === "off"/);
-  assert.match(css, /nimbus-video-failsafe 8s/);
+  assert.match(component, /dataset\.animations==="off"/);
+  assert.match(css, /nimbus-video-failsafe 18s/);
   assert.match(css, /visibility: hidden; pointer-events: none/);
 });

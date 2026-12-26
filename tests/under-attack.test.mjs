@@ -57,6 +57,10 @@ test("ON and OFF change live HTTP access, verification, edge rule, and audit", a
     assert.equal((await get("/api/v1/services")).status,403);
     assert.equal((await get("/api/v1/protection/admin")).status,403);
     assert.equal((await get("/api/v1/protection/status")).status,200);
+    assert.equal((await get("/api/v1/portal/intro")).status,200);
+    assert.equal((await get("/api/v1/portal/intro/media/video/12345678-1234-4123-8123-123456789abc")).status,200);
+    assert.equal((await get("/api/v1/portal/intro/settings")).status,403);
+    assert.equal((await get("/api/v1/portal/intro/uploads/video")).status,403);
     assert.equal((await verify("invalid")).status,400);
     const success=await verify("legitimate");assert.equal(success.status,200);
     const header=success.headers.get("set-cookie");assert.match(header,/HttpOnly/i);assert.match(header,/SameSite=Lax/i);

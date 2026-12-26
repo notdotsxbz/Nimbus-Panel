@@ -301,7 +301,7 @@ repair_mongo_repos "${MONGO_SERIES}" "${MONGO_CODENAME}"
 step "Base dependencies"
 export DEBIAN_FRONTEND=noninteractive
 apt_update_validated || die "apt-get update failed — see the failing repository above. Nothing else was modified."
-apt-get install -y -qq ca-certificates curl gnupg git nginx >/dev/null
+apt-get install -y -qq ca-certificates curl gnupg git nginx ffmpeg >/dev/null
 
 # Node.js 22 (required by the API and web stacks)
 NEED_NODE=1
