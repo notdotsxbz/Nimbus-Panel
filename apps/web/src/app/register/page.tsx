@@ -3,23 +3,12 @@ import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/compo
 import { useEmailOtpVerification } from "@/components/email-otp-verification";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { api, firebaseGoogleRegister, firebaseRegister } from "@/lib/api";
-
-type GoogleIdentity = {
-  accounts: {
-    id: {
-      initialize: (options: {
-        client_id: string;
-        callback: (response: { credential: string }) => void;
-      }) => void;
-      renderButton: (element: HTMLElement, options: Record<string, unknown>) => void;
-    };
-  };
-};
+import { firebaseGoogleRegister, firebaseRegister } from "@/lib/api";
 
 type AuthMethod = "email" | "google";
 
@@ -49,9 +38,6 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [googleIdToken, setGoogleIdToken] = useState("");
-  const [googleClientId, setGoogleClientId] = useState("");
-  const [googleScriptReady, setGoogleScriptReady] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | undefined>();
@@ -59,100 +45,18 @@ export default function RegisterPage() {
   const [successOpen, setSuccessOpen] = useState(false);
   const [redirect, setRedirect] = useState("/dashboard");
 
-  // Load Google Identity Services independently from rendering its button.
-  // React must commit the target element before renderButton() is called.
-  useEffect(() => {
-    let active = true;
-
-    const loadGoogle = async () => {
-      try {
-        const config = await api.get<{ googleClientId?: string }>("/auth/firebase-config");
-        if (!active) return;
-        if (!config.googleClientId) {
-          setGoogleLoading(false);
-          return;
-        }
-        setGoogleClientId(config.googleClientId);
-
-        const currentGoogle = (window as Window & { google?: GoogleIdentity }).google;
-        if (currentGoogle) {
-          setGoogleScriptReady(true);
-          setGoogleLoading(false);
-          return;
-        }
-
-        const scriptUrl = "https://accounts.google.com/gsi/client";
-        let script = document.querySelector<HTMLScriptElement>(`script[src="${scriptUrl}"]`);
-        if (!script) {
-          script = document.createElement("script");
-          script.src = scriptUrl;
-          script.async = true;
-          script.defer = true;
-          document.head.appendChild(script);
-        }
-
-        const onLoad = () => {
-          if (!active) return;
-          const google = (window as Window & { google?: GoogleIdentity }).google;
-          if (google) setGoogleScriptReady(true);
-          else setError("Google sign-up loaded incorrectly. Please try again or use email registration.");
-          setGoogleLoading(false);
-        };
-        const onError = () => {
-          if (!active) return;
-          setGoogleLoading(false);
-          setError("Google sign-up could not be loaded. You can still register with your email.");
-        };
-
-        if ((window as Window & { google?: GoogleIdentity }).google) {
-          onLoad();
-        } else {
-          script.addEventListener("load", onLoad, { once: true });
-          script.addEventListener("error", onError, { once: true });
-        }
-      } catch {
-        if (active) setGoogleLoading(false);
-      }
-    };
-
-    void loadGoogle();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // This effect runs after React has rendered the Google button container.
-  useEffect(() => {
-    if (!googleClientId || !googleScriptReady || step !== 1) return;
-    const google = (window as Window & { google?: GoogleIdentity }).google;
-    const target = document.getElementById("nimbus-google-register");
-    if (!google || !target) return;
-
-    target.replaceChildren();
-    google.accounts.id.initialize({
-      client_id: googleClientId,
-      callback: (response) => {
-        if (!response.credential) return;
-        const detectedEmail = emailFromGoogleToken(response.credential);
-        if (!detectedEmail) {
-          setError("Google did not provide an email address. Please try again or use email registration.");
-          return;
-        }
-        setMethod("google");
-        setGoogleIdToken(response.credential);
-        setEmail(detectedEmail);
-        setError(null);
-        setStep(2);
-      },
-    });
-    google.accounts.id.renderButton(target, {
-      theme: "filled_black",
-      size: "large",
-      shape: "rectangular",
-      text: "signup_with",
-      width: 300,
-    });
-  }, [googleClientId, googleScriptReady, step]);
+  const onGoogleCredential = (credential: string) => {
+    const detectedEmail = emailFromGoogleToken(credential);
+    if (!detectedEmail) {
+      setError("Google did not provide an email address. Please try again or use email registration.");
+      return;
+    }
+    setMethod("google");
+    setGoogleIdToken(credential);
+    setEmail(detectedEmail);
+    setError(null);
+    setStep(2);
+  };
 
   const goBack = () => {
     setError(null);
@@ -245,14 +149,7 @@ export default function RegisterPage() {
               </div>
               <button type="submit" className="btn-primary w-full">Continue with email</button>
             </form>
-            {googleClientId ? (
-              <>
-                <div className="flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-                <div id="nimbus-google-register" className="flex min-h-10 justify-center" />
-              </>
-            ) : googleLoading ? (
-              <p className="text-center text-xs text-muted">Loading Google sign-up…</p>
-            ) : null}
+            <GoogleAuthButton onCredential={onGoogleCredential} text="signup_with"/>
           </section>
         ) : null}
 

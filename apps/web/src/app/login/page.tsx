@@ -3,23 +3,12 @@ import { useDiscordOtpVerification } from "@/components/email-otp-verification";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { Captcha } from "@/components/captcha";
 import { BrandName } from "@/components/branding";
+import { GoogleAuthButton } from "@/components/google-auth-button";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, firebaseGoogleRegister, firebaseLogin } from "@/lib/api";
-
-type GoogleIdentity = {
-  accounts: {
-    id: {
-      initialize: (options: {
-        client_id: string;
-        callback: (response: { credential: string }) => void;
-      }) => void;
-      renderButton: (element: HTMLElement, options: Record<string, unknown>) => void;
-    };
-  };
-};
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,68 +28,20 @@ export default function LoginPage() {
   const onCaptcha = (token: string | undefined) => { captcha.current = token; setReady(token !== undefined); };
   const [maintenance,setMaintenance]=useState(false);
   useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;const load=async()=>{try{const s=await api.get<{enabled:boolean}>("/maintenance");if(active)setMaintenance(s.enabled);}catch{}finally{if(active)timer=setTimeout(load,15000);}};void load();return()=>{active=false;clearTimeout(timer);};},[]);
-  const [googleClientId, setGoogleClientId] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    let script: HTMLScriptElement | null = null;
-
-    const setupGoogle = (clientId: string) => {
-      const google = (window as Window & { google?: GoogleIdentity }).google;
-      const target = document.getElementById("google-signin");
-      if (!active || !google || !target) return;
-
-      google.accounts.id.initialize({
-        client_id: clientId,
-        callback: async (response) => {
-          if (!response.credential||inFlight.current) return;
-          if (!allowed.current) { setError("Please accept the terms first."); return; }
-          if (captcha.current === undefined) { setError("Complete security verification first."); return; }
-          inFlight.current=true;setBusy(true);
-          setError(null);
-          try {
-            const session = await firebaseGoogleRegister(response.credential, undefined, undefined, captcha.current, consent.current,verifyDiscordOtp);
-            router.replace(session.redirect);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "Google sign-in failed");
-            inFlight.current=false;setBusy(false); setAttempt(n => n + 1);
-          }
-        },
-      });
-      google.accounts.id.renderButton(target, {
-        theme: "filled_black",
-        size: "large",
-        shape: "rectangular",
-        text: "continue_with",
-        width: 300,
-      });
-    };
-
-    api.get<{ googleClientId?: string }>("/auth/firebase-config")
-      .then((config) => {
-        if (!active || !config.googleClientId) return;
-        setGoogleClientId(config.googleClientId);
-        const existing = (window as Window & { google?: GoogleIdentity }).google;
-        if (existing) {
-          setupGoogle(config.googleClientId);
-          return;
-        }
-        script = document.createElement("script");
-        script.src = "https://accounts.google.com/gsi/client";
-        script.async = true;
-        script.onload = () => setupGoogle(config.googleClientId!);
-        script.onerror = () => {
-          if (active) setError("Google sign-in could not be loaded. Please try again.");
-        };
-        document.head.appendChild(script);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-      if (script?.parentNode) script.parentNode.removeChild(script);
-    };
-  }, [router,verifyDiscordOtp]);
+  const onGoogleCredential = async (credential: string) => {
+    if (!credential || inFlight.current) return;
+    if (!allowed.current) { setError("Please accept the terms first."); return; }
+    if (captcha.current === undefined) { setError("Complete security verification first."); return; }
+    inFlight.current=true;setBusy(true);
+    setError(null);
+    try {
+      const session = await firebaseGoogleRegister(credential, undefined, undefined, captcha.current, consent.current,verifyDiscordOtp);
+      router.replace(session.redirect);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google sign-in failed");
+      inFlight.current=false;setBusy(false);setAttempt(n => n + 1);
+    }
+  };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -140,12 +81,7 @@ export default function LoginPage() {
           <button type="submit" className="btn-primary w-full" disabled={busy || !ready || !termsReady(content,accepted)}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
 
-        {googleClientId ? (
-          <>
-            <div className="my-5 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-            <div id="google-signin" className={`flex justify-center ${!ready || busy || !termsReady(content,accepted) ? "pointer-events-none opacity-50" : ""}`} />
-          </>
-        ) : null}
+        <div className="mt-5"><GoogleAuthButton onCredential={onGoogleCredential} disabled={!ready || busy || !termsReady(content,accepted)}/></div>
 
         <p className="mt-5 text-center text-sm text-muted">New here? <Link className="text-white underline underline-offset-4" href="/register">Create an account</Link></p>
         <p className="mt-6 text-center text-[11px] leading-relaxed text-muted">
