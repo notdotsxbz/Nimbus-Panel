@@ -6,6 +6,7 @@ import { env } from "../../config/env";
 import { User } from "../users/user.schema";
 import { AuditService } from "../audit/audit.service";
 import { IntegrationsService } from "../integrations/integrations.service";
+import { renderDiscordOtpCard } from "./discord-otp-card";
 type Purpose = "login" | "enable" | "disable";
 @Schema({collection:"discord_mfa_challenges"})
 export class DiscordChallenge {
@@ -88,7 +89,12 @@ export class DiscordMfa {
       if(!dm.ok)throw new Error("DM unavailable");
       const channel=await dm.json() as {id?:string};
       if(!channel.id||!/^[0-9]{17,20}$/.test(channel.id))throw new Error("Invalid channel");
-      const message=await fetch("https://discord.com/api/v10/channels/"+channel.id+"/messages",{method:"POST",headers,body:JSON.stringify({content:"Nimbus verification code: "+code+". Expires in 5 minutes. Never share this code.",allowed_mentions:{parse:[]}}),redirect:"error",signal:AbortSignal.timeout(8000)});
+      // Render in memory; the only external destination is the verified recipient's Discord DM.
+      const artwork=renderDiscordOtpCard(code);
+      const form=new FormData();
+      form.append("payload_json",JSON.stringify({content:"Copy your verification code: `"+code+"`",allowed_mentions:{parse:[]},attachments:[{id:0,filename:"nimbus-verification.png",description:"Nimbus secure account verification — expires in 5 minutes. Never share this code."}]}));
+      form.append("files[0]",new Blob([new Uint8Array(artwork)],{type:"image/png"}),"nimbus-verification.png");
+      const message=await fetch("https://discord.com/api/v10/channels/"+channel.id+"/messages",{method:"POST",headers:{Authorization:"Bot "+botToken},body:form,redirect:"error",signal:AbortSignal.timeout(15000)});
       if(!message.ok)throw new Error("DM unavailable");
     }catch{await this.challenges.updateOne({challenge:digest},{$set:{consumedAt:new Date()}});throw new ServiceUnavailableException("Unable to deliver a Discord code; verify the bot can send you a DM");}
     return {mfaRequired:true,mfaMethod:"discord",challengeId:challenge};
