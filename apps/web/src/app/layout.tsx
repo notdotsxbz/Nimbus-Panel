@@ -3,7 +3,7 @@ import { ProtectionMonitor } from "@/components/protection-monitor";
 import { BrandingSync } from "@/components/branding";
 import { AppearanceSync } from "@/components/appearance-sync";
 import { BackgroundImage } from "@/components/background-image";
-import { RocketLoadingScreen } from "@/components/rocket-loading-screen";
+import { BrandedLoadingScreen } from "@/components/branded-loading-screen";
 import { NO_FLASH_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -34,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <BackgroundImage />
         <AppearanceSync />
         <BrandingSync />
-        <RocketLoadingScreen />
+        <BrandedLoadingScreen />
         <div className="relative z-10 min-h-dvh">{children}</div>
       </body>
     </html>
