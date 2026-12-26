@@ -264,7 +264,7 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 /* If hydration never starts, the overlay must not permanently block the app. */
 @keyframes nimbus-video-failsafe { to { visibility: hidden; pointer-events: none; } }
 @media (prefers-reduced-motion: reduce) { .nimbus-video-loader { display: none; } }
-html.low-bandwidth .nimbus-video-loader { display: none; }
+/* Low Bandwidth keeps the lightweight vector intro; the client skips media requests. */
 
 
 /* Default intro: the supplied crown/ripple sequence is rendered by the browser,

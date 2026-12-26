@@ -35,16 +35,28 @@ export function BrandedLoadingScreen() {
   useEffect(()=>{
     const root=document.documentElement;
     const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
-    if(motion.matches||root.classList.contains("low-bandwidth")){setPhase("hidden");return;}
+    if(motion.matches){setPhase("hidden");return;}
+    // A fresh document mounts this component on every route, including
+    // authenticated dashboard/admin/service refreshes. The vector intro is
+    // lightweight enough for Low Bandwidth mode; never fetch media in that mode.
+    let lowBandwidth=root.classList.contains("low-bandwidth");
+    try{lowBandwidth=lowBandwidth||window.localStorage.getItem("nimbus.lowBandwidth")==="1";}catch{/* storage unavailable */}
     let live=true;
+    let configSettled=false;
     const controller=new AbortController();
-    const configTimer=window.setTimeout(()=>controller.abort(),1200);
+    const start=()=>{
+      if(!live||configSettled)return;
+      configSettled=true;
+      setPhase(p=>p==="initial"?"playing":p);
+    };
+    const configTimer=window.setTimeout(()=>{controller.abort();start();},1200);
     const timer=window.setTimeout(finish,MAX_INTRO_MS);
-    void fetch("/api/v1/portal/intro",{cache:"no-store",signal:controller.signal}).then(async response=>{
+    if(lowBandwidth){window.clearTimeout(configTimer);start();}
+    else void fetch("/api/v1/portal/intro",{cache:"no-store",signal:controller.signal}).then(async response=>{
       if(!response.ok)return;
       const data=await response.json() as Intro;
-      if(live&&typeof data.videoUrl==="string"&&typeof data.custom==="boolean"&&["muted","video","mp3"].includes(data.audioMode))setIntro(data.custom?data:{...DEFAULT,audioMode:data.audioMode==="mp3"?"mp3":"muted",audioUrl:data.audioMode==="mp3"?data.audioUrl:null});
-    }).catch(()=>{}).finally(()=>{if(live){window.clearTimeout(configTimer);setPhase(p=>p==="initial"?"playing":p);}});
+      if(live&&!configSettled&&typeof data.videoUrl==="string"&&typeof data.custom==="boolean"&&["muted","video","mp3"].includes(data.audioMode))setIntro(data.custom?data:{...DEFAULT,audioMode:data.audioMode==="mp3"?"mp3":"muted",audioUrl:data.audioMode==="mp3"?data.audioUrl:null});
+    }).catch(()=>{}).finally(()=>{window.clearTimeout(configTimer);start();});
     const reduce=(event:MediaQueryListEvent)=>{if(event.matches){videoRef.current?.pause();audioRef.current?.pause();setPhase("hidden");}};
     motion.addEventListener("change",reduce);
     return()=>{live=false;controller.abort();window.clearTimeout(configTimer);window.clearTimeout(timer);if(finishTimer.current!==null){window.clearTimeout(finishTimer.current);finishTimer.current=null;}motion.removeEventListener("change",reduce);};

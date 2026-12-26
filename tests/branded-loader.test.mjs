@@ -38,7 +38,7 @@ test("intro runs four seconds and falls back from unavailable custom MP4", () =>
   assert.match(component, /onClick=\{finish\}/);
   assert.match(component, /Math.max\(0,MIN_VISIBLE_MS-elapsed\)/);
   assert.match(component, /prefers-reduced-motion: reduce/);
-  assert.match(css, /html\.low-bandwidth \.nimbus-video-loader \{ display: none; \}/);
+  assert.doesNotMatch(css, /html\.low-bandwidth \.nimbus-video-loader[^\n]*display:\s*none/);
   assert.match(css, /nimbus-video-failsafe 30s/);
   assert.doesNotMatch(css, /html\[data-animations="off"\] \.nimbus-video-loader/);
 });
@@ -50,4 +50,15 @@ test("legacy selection migrates to built-in animation without deleting custom me
   assert.match(admin, /<NativeIntroAnimation key=\{previewKey\}/);
   assert.match(admin, /Replay animation/);
   assert.match(admin, /value="upload" disabled=\{!settings\?\.videoId\}/);
+});
+
+test("every document refresh uses the root intro, including low bandwidth authenticated pages", () => {
+  assert.match(layout, /<BrandedLoadingScreen\s*\/>[\s\S]*\{children\}/);
+  assert.doesNotMatch(component, /usePathname|useRouter|pathname\s*===/);
+  assert.match(component, /window.localStorage.getItem\("nimbus.lowBandwidth"\)==="1"/);
+  assert.match(component, /if\(lowBandwidth\)\{window.clearTimeout\(configTimer\);start\(\);\}\s*else void fetch/);
+  assert.match(component, /if\(motion.matches\)\{setPhase\("hidden"\);return;\}/);
+  assert.match(component, /setTimeout\(\(\)=>\{controller.abort\(\);start\(\);\},1200\)/);
+  assert.match(component, /if\(live&&!configSettled&&typeof data.videoUrl/);
+  assert.doesNotMatch(css, /html\.low-bandwidth \.nimbus-video-loader[^\n]*display:\s*none/);
 });
