@@ -48,6 +48,13 @@ export function BrandedLoadingScreen() {
               playsInline
               preload="auto"
               disablePictureInPicture
+              onCanPlay={event => {
+                const video = event.currentTarget;
+                // Set the actual DOM property before explicitly requesting playback.
+                // Native autoplay remains as a fallback; the bounded timeout releases the overlay.
+                video.muted = true;
+                if (video.paused && !video.ended) void video.play().catch(() => {});
+              }}
               onEnded={finish}
               onError={finish}
             />
