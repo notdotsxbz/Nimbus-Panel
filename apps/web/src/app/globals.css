@@ -269,11 +269,14 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 
 /* Default intro: the supplied crown/ripple sequence is rendered by the browser,
    independent of downloaded video, decoder support and site animation settings. */
-.nimbus-video-lockup:has(.nimbus-native-stage) { position:relative; }
-.nimbus-native-stage + .nimbus-video-powered { position:absolute; top:calc(50% + clamp(22px, 4vw, 40px)); }
+/* The circles reach a radius of 94 SVG units. Keep the entire ripple
+   inside the 320×200 stage and place the attribution after it, in normal flow. */
+.nimbus-video-lockup:has(.nimbus-native-stage) { gap:clamp(12px, 2vh, 24px); }
+.nimbus-native-stage + .nimbus-video-powered { position:static; font-size:clamp(.875rem, 1.2vw, 1rem); }
 .nimbus-native-stage {
-  width: min(94vw, 900px, 125vh);
-  aspect-ratio: 16 / 9;
+  width: min(92vw, 900px, 110vh);
+  width: min(92vw, 900px, 110dvh);
+  aspect-ratio: 8 / 5;
   background: #000;
 }
 .nimbus-ripple-intro { display:block; width:100%; height:100%; overflow:hidden; }
@@ -294,12 +297,12 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 .nimbus-video-loader[data-phase="initial"] .nimbus-ripple-intro * { animation-play-state:paused; }
 @keyframes nimbus-ripple-lifetime { from,to { opacity:1; } }
 @keyframes nimbus-crown-motion {
-  0%,5% { transform:translateX(0) scale(1); opacity:1; }
+  0%,5% { transform:translateX(0) scale(1.6); opacity:1; }
   9% { transform:translateX(0) scale(.05); opacity:0; }
   12% { transform:translateX(0) scale(.05); opacity:0; }
-  18%,50% { transform:translateX(0) scale(1); opacity:1; }
-  56% { transform:translateX(0) scale(1); opacity:1; }
-  65%,100% { transform:translateX(-45px) scale(1); opacity:1; }
+  18%,50% { transform:translateX(0) scale(1.6); opacity:1; }
+  56% { transform:translateX(0) scale(1.6); opacity:1; }
+  65%,100% { transform:translateX(-69px) scale(1.6); opacity:1; }
 }
 @keyframes nimbus-dot-motion { 0%,6%,15%,100% { opacity:0; } 8%,12% { opacity:1; } }
 @keyframes nimbus-ring-outer {
@@ -316,9 +319,9 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 }
 @keyframes nimbus-ring-inner {
   0%,9% { opacity:0; transform:scale(.015); }
-  17% { opacity:1; transform:scale(.29); }
-  29%,45% { opacity:1; transform:scale(.23); }
-  51% { opacity:.85; transform:scale(.20); }
+  17% { opacity:1; transform:scale(.34); }
+  29%,45% { opacity:1; transform:scale(.30); }
+  51% { opacity:.85; transform:scale(.27); }
   57%,100% { opacity:0; transform:scale(.12); }
 }
 @keyframes nimbus-title-reveal {
@@ -328,7 +331,7 @@ html.low-bandwidth .animate-rise { animation: none !important; }
 }
 @media (prefers-reduced-motion:reduce) {
   .nimbus-ripple-intro.nimbus-ripple-intro, .nimbus-ripple-intro.nimbus-ripple-intro * { animation:none !important; }
-  .nimbus-ripple-crown { transform:translateX(-45px); opacity:1; }
+  .nimbus-ripple-crown { transform:translateX(-69px) scale(1.6); opacity:1; }
   .nimbus-ripple-rings, .nimbus-ripple-dot { display:none; }
   .nimbus-ripple-title { opacity:1; clip-path:none; }
 }

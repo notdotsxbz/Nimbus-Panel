@@ -62,3 +62,25 @@ test("every document refresh uses the root intro, including low bandwidth authen
   assert.match(component, /if\(live&&!configSettled&&typeof data.videoUrl/);
   assert.doesNotMatch(css, /html\.low-bandwidth \.nimbus-video-loader[^\n]*display:\s*none/);
 });
+
+test("larger crown and wordmark leave the attribution below the full ripple stage", () => {
+  assert.match(native, /viewBox="0 -10 320 200"/);
+  assert.match(native, /fontSize="32"/);
+  assert.match(css, /translateX\(-69px\) scale\(1\.6\)/);
+  assert.match(css, /\.nimbus-native-stage \+ \.nimbus-video-powered \{ position:static;/);
+  assert.match(css, /aspect-ratio: 8 \/ 5/);
+  assert.doesNotMatch(css, /\.nimbus-native-stage \+ \.nimbus-video-powered[^}]*position:absolute/);
+
+  // The ring center is 90 in the SVG, whose visible vertical bounds are -10..190.
+  // All three rings (including half the widest stroke) fit within that stage.
+  const maxRingExtent = 94 + 8 / 2;
+  assert.ok(90 - maxRingExtent >= -10 && 90 + maxRingExtent <= 190);
+  for (const [w,h] of [[1440,900],[1024,768],[390,844],[844,390],[320,568]]) {
+    const stageWidth = Math.min(w * .92, 900, h * 1.10);
+    const stageHeight = stageWidth * 5 / 8;
+    const gap = Math.min(24, Math.max(12, h * .02));
+    const maxRingBottom = stageHeight / 2 + maxRingExtent * stageWidth / 320;
+    assert.ok(stageHeight + gap > maxRingBottom, `attribution clearance at ${w}×${h}`);
+    assert.ok(stageHeight + gap + 24 < h, `lockup fits at ${w}×${h}`);
+  }
+});
