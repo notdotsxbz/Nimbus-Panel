@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import { SkipThrottle } from "@nestjs/throttler";
 import { InjectConnection } from "@nestjs/mongoose";
 import { Connection } from "mongoose";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { env } from "../../config/env";
 import { Public } from "../../common/public.decorator";
@@ -34,6 +34,24 @@ export function machineRoute(method:string, path:string) {
     (method==="PUT" && path==="/api/v1/nodes/agent/heartbeat") ||
     (method==="GET" && ["/api/v1/external/services","/api/v1/external/virtual-machines"].includes(path)) ||
     (method==="POST" && /^\/api\/v1\/external\/services\/[^/]+\/power\/[^/]+$/.test(path));
+}
+// Only the explicit Discord bot contract is eligible, never browser account-link
+// endpoints or an arbitrary API path. The bridge controller still checks the
+// credential, Discord link, resource ownership, permission and recent MFA.
+export function discordMachineRoute(method:string, path:string) {
+  const prefix="/api/v1/discord/";
+  if(!path.startsWith(prefix))return false;
+  const route=path.slice(prefix.length);
+  if(method==="GET")return /^(?:account|profile|security(?:\/2fa)?|servers|activity|usage)$/.test(route) ||
+    /^servers\/[^/]+\/(?:controlpanel|resources|connect|allocations|activity|console|files\/(?:list|read)|backups\/list|subdomains\/list|startup|players|plugins\/(?:list|search)|versions\/list)$/.test(route);
+  if(method==="POST")return /^(?:account\/link\/consume|support\/tickets)$/.test(route) ||
+    /^servers\/[^/]+\/(?:power|command|files\/(?:delete|upload)|backups\/(?:create|restore)|subdomains\/(?:create|delete)|plugins\/(?:install|remove)|versions\/set)$/.test(route);
+  return method==="DELETE"&&route==="account/link";
+}
+function validBridgeCredential(auth:unknown, token:string|null) {
+  if(!token||typeof auth!=="string"||auth.length>1024)return false;
+  const hash=(value:string)=>createHash("sha256").update(value).digest();
+  return timingSafeEqual(hash(auth),hash("Bearer "+token));
 }
 @Injectable()
 export class ProtectionService {
@@ -111,6 +129,13 @@ export class ProtectionService {
         if(total>=3000||(!internalStatus&&count>=limit)){res.setHeader("Retry-After","60");res.status(429).json({message:"Too many requests. Retry shortly."});return;}
         total++;if(!internalStatus)clients.set(key,count+1);
         if((method==="GET"&&path==="/api/v1/protection/status")||(method==="POST"&&path==="/api/v1/protection/verify")||machineRoute(method,path)||validClearance(req.headers.cookie,state.epoch)){next();return;}
+        // Machine clients cannot complete Turnstile. Require the bridge's own
+        // authentication before passing its narrowly scoped requests onward.
+        const discordId=req.headers["x-discord-user-id"];
+        const authorization=req.headers.authorization;
+        if(discordMachineRoute(method,path)&&typeof discordId==="string"&&/^\d{17,20}$/.test(discordId)&&
+          typeof authorization==="string"&&authorization.length<=1024&&authorization.startsWith("Bearer ")&&
+          validBridgeCredential(authorization,await this.integrations.discordBridgeToken())){next();return;}
         res.status(403).json({code:"UNDER_ATTACK",message:"Complete the browser security verification."});
       }catch{res.status(503).json({message:"Panel security temporarily unavailable."});}
     };

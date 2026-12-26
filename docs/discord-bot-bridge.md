@@ -39,9 +39,10 @@ PANEL_BRIDGE_TOKEN=<same random bridge secret>
 ```
 
 The original ZIP already accepts these settings; no bot code changes needed.
-Run only with trusted bot code and keep secrets private. Browser challenge
-mode or edge challenges may block bot requests; the bridge does not disable
-under-attack protection.
+Run only with trusted bot code and keep secrets private. Nimbus Under Attack Mode accepts only explicitly supported Discord bridge routes
+with a valid bridge token and Discord identity header. Browser verification,
+link ownership, recent MFA, and rate limits remain enforced as applicable.
+Separate Cloudflare edge challenges may still block the bot.
 
 A customer must have Discord MFA enabled and a fresh 2FA-verified Nimbus
 session. In Account Settings generate the bot link code and copy the
