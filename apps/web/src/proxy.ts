@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 export async function proxy(req:NextRequest) {
   const path=req.nextUrl.pathname;
   // This single bundled public intro contains no account or service data.
-  if(path==="/media/logo_sliding_name.mp4")return NextResponse.next();
+  if(path==="/media/logo_sliding_name.mp4"||path==="/media/logo_sliding_name.webm")return NextResponse.next();
   if(path==="/security-check")return NextResponse.next({headers:{"Cache-Control":"private, no-store"}});
   try{
     const api=process.env.NIMBUS_INTERNAL_API_URL || "http://127.0.0.1:4000";

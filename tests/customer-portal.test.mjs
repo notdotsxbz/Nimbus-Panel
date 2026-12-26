@@ -454,3 +454,25 @@ test("intro chunk upload is owner/admin only, bounded, offset checked and incomp
   assert.equal((await service.publicSettings()).videoUrl,"https://example.com/intro.mp4");
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test("published intro media is served from a hidden directory with ranges, without exposing staged files",async()=>{
+ const {IntroService}=require("../apps/api/dist/modules/portal/intro.service.js");
+ const express=require("express");
+ const {once}=require("node:events");
+ const {mkdtemp,mkdir,writeFile,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");const {join}=await import("node:path");
+ const parent=await mkdtemp(join(tmpdir(),"nimbus-media-"));const root=join(parent,".nimbus-intro");
+ const id="12345678-1234-4123-8123-123456789abc";
+ const bytes=Buffer.from("test published media range bytes");
+ await mkdir(root);await writeFile(join(root,"video-"+id+".mp4"),bytes);await writeFile(join(root,"pending-video.mp4"),bytes);
+ const svc=new IntroService({collection:()=>({findOne:async()=>({videoId:id})})},{log:async()=>{}});svc.root=root;
+ const app=express();app.get("/media/:kind/:id",async(req,res,next)=>{try{await svc.media(req.params.kind,req.params.id,res);}catch(error){res.status(error.getStatus?.()??500).end();}});
+ const server=app.listen(0,"127.0.0.1");await once(server,"listening");const base="http://127.0.0.1:"+server.address().port;
+ try{
+  const response=await fetch(base+"/media/video/"+id);
+  assert.equal(response.status,200);assert.match(response.headers.get("content-type"),/^video\/mp4/);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+  const partial=await fetch(base+"/media/video/"+id,{headers:{range:"bytes=0-3"}});assert.equal(partial.status,206);assert.deepEqual(Buffer.from(await partial.arrayBuffer()),bytes.subarray(0,4));
+  assert.equal((await fetch(base+"/media/video/pending-video")).status,404);
+  assert.equal((await fetch(base+"/media/video/12345678-1234-4123-8123-123456789abd")).status,404);
+ }finally{server.close();await once(server,"close");await rm(parent,{recursive:true,force:true});}
+});

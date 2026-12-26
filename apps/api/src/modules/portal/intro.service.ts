@@ -4,7 +4,7 @@ import { Connection } from "mongoose";
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, stat, statfs } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
@@ -170,7 +170,9 @@ export class IntroService {
     if((kind==="video"?current.videoId:current.audioId)!==id)throw new NotFoundException();
     res.setHeader("Content-Type",mime(kind));res.setHeader("X-Content-Type-Options","nosniff");
     res.setHeader("Cache-Control","public, max-age=300");
-    res.sendFile(path,{cacheControl:false,acceptRanges:true},error=>{
+    // Express rejects dot-prefixed path components by default. Resolve only the
+    // validated published basename relative to the private, fixed storage root.
+    res.sendFile(basename(path),{root:this.root,dotfiles:"deny",cacheControl:false,acceptRanges:true},error=>{
       if(error){if(!res.headersSent)res.status((error as {status?:number}).status??404).end();else res.end();}
     });
   }

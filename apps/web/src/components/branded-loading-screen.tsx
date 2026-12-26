@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Intro={videoUrl:string;custom:boolean;audioMode:"muted"|"video"|"mp3";audioUrl:string|null};
+const FALLBACK_WEBM="/media/logo_sliding_name.webm";
 const DEFAULT:Intro={videoUrl:"/media/logo_sliding_name.mp4",custom:false,audioMode:"muted",audioUrl:null};
 export function BrandedLoadingScreen() {
   const [phase,setPhase]=useState<"initial"|"playing"|"fading"|"hidden">("initial");
   const [intro,setIntro]=useState<Intro>(DEFAULT);
   const [sound,setSound]=useState(false);
+  const [needsPlay,setNeedsPlay]=useState(false);
   const videoRef=useRef<HTMLVideoElement>(null);
   const audioRef=useRef<HTMLAudioElement>(null);
   const soundRef=useRef(false);
@@ -38,6 +40,18 @@ export function BrandedLoadingScreen() {
     return()=>window.clearTimeout(timer);
   },[phase]);
 
+  function startVideo(video:HTMLVideoElement){
+    if(phase!=="playing"||video.ended||!video.paused)return;
+    video.muted=!(soundRef.current&&intro.audioMode==="video");
+    void video.play().catch(()=>{if(videoRef.current===video&&video.paused&&!video.error)setNeedsPlay(true);});
+  }
+  function handleVideoError(){
+    if(phase!=="playing")return;
+    audioRef.current?.pause();soundRef.current=false;setSound(false);setNeedsPlay(false);
+    if(intro.custom){setIntro(DEFAULT);return;}
+    if(intro.videoUrl!==FALLBACK_WEBM){setIntro({...DEFAULT,videoUrl:FALLBACK_WEBM});return;}
+    finish();
+  }
   function synchronizeAudio(){
     const video=videoRef.current,audio=audioRef.current;
     if(!soundRef.current||intro.audioMode!=="mp3"||!video||!audio||video.paused)return;
@@ -61,13 +75,14 @@ export function BrandedLoadingScreen() {
     <div className="nimbus-video-lockup" role="status" aria-live="polite">
       <span className="sr-only">Loading Nimbus</span>
       <div className={"nimbus-video-stage"+(intro.custom?" nimbus-custom-video":"")} aria-hidden="true">
-        {phase!=="initial"&&<video ref={videoRef} src={intro.videoUrl} width={1286} height={724} autoPlay muted={!(sound&&intro.audioMode==="video")} playsInline preload="metadata" disablePictureInPicture
-          onCanPlay={event=>{const video=event.currentTarget;video.muted=!(soundRef.current&&intro.audioMode==="video");if(phase==="playing"&&video.paused&&!video.ended)void video.play().catch(()=>{});}}
-          onPlaying={synchronizeAudio} onSeeked={synchronizeAudio} onPause={()=>audioRef.current?.pause()}
-          onTimeUpdate={event=>{if(event.currentTarget.currentTime>=15)finish();}} onEnded={finish} onError={finish}/>}
+        {phase!=="initial"&&<video key={intro.videoUrl} ref={videoRef} src={intro.videoUrl} width={1286} height={724} autoPlay muted={!(sound&&intro.audioMode==="video")} playsInline preload="auto" disablePictureInPicture
+          onLoadedData={event=>startVideo(event.currentTarget)} onCanPlay={event=>startVideo(event.currentTarget)}
+          onPlaying={()=>{setNeedsPlay(false);synchronizeAudio();}} onSeeked={synchronizeAudio} onPause={()=>audioRef.current?.pause()}
+          onTimeUpdate={event=>{if(event.currentTarget.currentTime>=15)finish();}} onEnded={finish} onError={handleVideoError}/>}
         {phase!=="initial"&&intro.audioMode==="mp3"&&intro.audioUrl&&<audio ref={audioRef} src={intro.audioUrl} preload="metadata"/>}
       </div>
       <div className="nimbus-video-powered">Powered by <strong>ASTREVONE</strong></div>
+      {phase==="playing"&&needsPlay&&<button type="button" className="nimbus-video-play" onClick={()=>{if(videoRef.current)startVideo(videoRef.current);}}>Play intro</button>}
     </div>
     {phase==="playing"&&intro.audioMode!=="muted"&&<button type="button" className="nimbus-video-sound" aria-pressed={sound} onClick={toggleSound}>{sound?"Mute sound":"Enable sound"}</button>}
     <button type="button" className="nimbus-video-skip" onClick={finish}>Skip intro</button>
