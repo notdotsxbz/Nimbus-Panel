@@ -42,6 +42,8 @@ test("production Next proxy gates direct panel and login routes and allows verif
     const partial=await get("/media/logo_sliding_name.mp4",{range:"bytes=0-31"});
     assert.equal(partial.status,206);
     assert.equal((await partial.arrayBuffer()).byteLength,32);
+    const fallback=await get("/media/logo_sliding_name.webm");
+    assert.equal(fallback.status,200);assert.match(fallback.headers.get("content-type"),/^video\/webm/);
     assert.equal((await get("/media/other.mp4")).status,307);
     assert.equal((await get("/admin/settings",{cookie:"nimbus_clearance=valid"})).status,200);
     enabled=false;assert.equal((await get("/login")).status,200);

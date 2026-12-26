@@ -20,10 +20,13 @@ test("root intro uses the exact supplied video rather than the rocket", () => {
   assert.doesNotMatch(css, /nimbus-rocket/);
 });
 test("intro has autoplay, failure exit, skip, reduced motion and hydration failsafe", () => {
-  for (const prop of ["autoPlay", "muted", "playsInline", "onEnded={finish}", "onError={finish}", "onClick={finish}"]) {
+  for (const prop of ["autoPlay", "muted", "playsInline", "onEnded={finish}", "onError={handleVideoError}", "onClick={finish}"]) {
     assert.ok(component.includes(prop), prop);
   }
   assert.match(component, /setTimeout\(finish,17000\)/);
+  assert.match(component, /preload="auto"/);
+  assert.match(component, /logo_sliding_name\.webm/);
+  assert.match(component, /Play intro/);
   assert.match(component, /prefers-reduced-motion: reduce/);
   assert.match(component, /dataset\.animations==="off"/);
   assert.match(css, /nimbus-video-failsafe 18s/);
