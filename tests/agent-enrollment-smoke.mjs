@@ -59,6 +59,11 @@ const j = async (p, o = {}) => {
   });
   check("agent heartbeat accepted", hb.status === 200, "status=" + hb.status);
 
+  const publicStatus=await j("/operations/status");
+  const publicNode=publicStatus.body?.nodes?.find(n=>n.name===node.body?.node?.name);
+  check("public status shows registered node name and heartbeat uptime",publicStatus.status===200&&publicNode?.agentUptimeSeconds===3600&&typeof publicNode?.agentUptimeAt==="string");
+  check("public status omits addresses and credentials",!!publicNode&&!Object.hasOwn(publicNode,"ip")&&!Object.hasOwn(publicNode,"agentUrl")&&!Object.hasOwn(publicNode,"agentToken")&&!Object.hasOwn(publicNode,"lastHeartbeat"));
+
   // heartbeat with WRONG credential rejected
   const bad = await j("/nodes/agent/heartbeat", {
     method: "PUT",

@@ -14,6 +14,58 @@ function formatDate(value) {
  return Number.isNaN(date.getTime())?"Unknown time":date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 }
 function empty(container,message){container.replaceChildren(element("p","empty",message));}
+// One shared clock drives the rolling digit counters. The backend reports a real
+// agent heartbeat timestamp, so an offline/stale agent is never counted upwards.
+let clocks=[];
+function uptimeAt(node,now){
+ const at=Date.parse(node.agentUptimeAt??"");
+ const age=now-at;
+ return node.state==="online"&&Number.isSafeInteger(node.agentUptimeSeconds)&&node.agentUptimeSeconds>=0&&Number.isFinite(at)&&age>=0&&age<60000?node.agentUptimeSeconds+Math.floor(age/1000):null;
+}
+function setRollingValue(container,value,animate){
+ const next=String(value).padStart(2,"0");
+ const previous=container.dataset.value??"";
+ if(previous===next)return;
+ container.dataset.value=next;
+ if(!animate||previous.length!==next.length){container.replaceChildren(...Array.from(next,d=>element("span","roll-digit",d)));return;}
+ for(let i=0;i<next.length;i++){
+  if(previous[i]===next[i])continue;
+  const digit=element("span","roll-digit rolling");
+  digit.append(element("span","roll-old",previous[i]),element("span","roll-new",next[i]));
+  container.children[i].replaceWith(digit);
+ }
+}
+function createClock(node){
+ const section=element("div","agent-clock");
+ const title=element("p","agent-clock-title","Node agent uptime");
+ const units=element("div","agent-clock-units");
+ const digits=["Hours","Minutes","Seconds"].map(label=>{
+  const unit=element("div","agent-clock-unit");
+  const digit=element("div","agent-clock-digits");
+  unit.append(digit,element("span","agent-clock-label",label));units.append(unit);return digit;
+ });
+ const message=element("p","agent-clock-message");
+ section.append(title,units,message);
+ const clock={node,units,digits,message};
+ clocks.push(clock);updateClock(clock,Date.now(),false);
+ return section;
+}
+function updateClock(clock,now,animate){
+ const value=uptimeAt(clock.node,now);
+ clock.units.hidden=value===null;
+ clock.message.hidden=value!==null;
+ if(value===null){
+  clock.message.textContent=clock.node.state==="online"?"Awaiting fresh uptime telemetry":"Uptime unavailable · "+clock.node.state;
+  return;
+ }
+ const parts=[Math.floor(value/3600),Math.floor(value%3600/60),value%60];
+ parts.forEach((part,i)=>setRollingValue(clock.digits[i],part,animate));
+}
+function updateClocks(){
+ const animate=document.documentElement.dataset.animations!=="off"&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+ const now=Date.now();for(const clock of clocks)updateClock(clock,now,animate);
+}
+setInterval(updateClocks,1000);
 function render(data){
  if(!data||!Object.hasOwn(states,data.state)||!Array.isArray(data.nodes)||!Array.isArray(data.incidents)||typeof data.checkedAt!=="string")throw Error("Invalid public status");
  const state=data.state;
@@ -24,16 +76,18 @@ function render(data){
  const validNodes=data.nodes.filter(n=>n&&typeof n.key==="string"&&/^[a-f0-9]{10}$/i.test(n.key)&&allowedNodeStates.has(n.state)).slice(0,200);
  $("node-count").textContent=validNodes.length+" monitored";
  const nodes=$("nodes");
- nodes.replaceChildren();
+ nodes.replaceChildren();clocks=[];
  if(!validNodes.length)empty(nodes,"No public node observations yet.");
  for(const n of validNodes){
   const row=element("div","entry");
-  const info=element("div","name","Compute "+n.key.toUpperCase());
+  const name=typeof n.name==="string"&&n.name.trim()?n.name.slice(0,128):"Compute "+n.key.toUpperCase();
+  const info=element("div","name",name);
   const uptime=typeof n.uptime==="number"&&Number.isFinite(n.uptime)&&n.uptime>=0&&n.uptime<=100?n.uptime:null;
   const count=Number.isInteger(n.observations)&&n.observations>=0?n.observations:0;
   info.append(element("small","",uptime===null?"Collecting observations":uptime.toFixed(2)+"% observed uptime · "+count+" samples"));
   row.append(info,element("span","pill "+n.state,n.state));
   if(uptime!==null){const bar=element("progress","uptime");bar.max=100;bar.value=uptime;bar.setAttribute("aria-label","Observed uptime "+uptime+" percent");row.append(bar);}
+  row.append(createClock(n));
   nodes.append(row);
  }
  const incidents=$("incidents");incidents.replaceChildren();
@@ -54,8 +108,8 @@ async function refreshStatus(){
   $("indicator").className="dot";$("title").textContent="Status data unavailable";
   $("summary").textContent="The status service could not be reached. Node availability is currently unknown.";
   $("checked").textContent="No current observation";$("node-count").textContent="";
-  empty($("nodes"),"Current node status is unavailable.");empty($("incidents"),"Incident history could not be loaded.");
- }finally{clearTimeout(timeout);running=false;$("refresh").disabled=false;timer=setTimeout(refreshStatus,60000);}
+  clocks=[];empty($("nodes"),"Current node status is unavailable.");empty($("incidents"),"Incident history could not be loaded.");
+ }finally{clearTimeout(timeout);running=false;$("refresh").disabled=false;timer=setTimeout(refreshStatus,30000);}
 }
 $("refresh").addEventListener("click",refreshStatus);
 void refreshStatus();
@@ -92,11 +146,10 @@ function applyAppearance(data){
  root.style.setProperty("--font",Object.hasOwn(fonts,data.fontFamily)?fonts[data.fontFamily]:fonts.system);
  const name=typeof data.panelName==="string"&&data.panelName.trim()?data.panelName.trim().slice(0,48):"NIMBUS";
  $("brand-name").textContent=name;document.title="Service Status · "+name;
- const logo=httpsUrl(data.logoUrl)?.href??"/icon.svg";
+ // Keep the public status logo and browser favicon identical to the panel browser icon.
  const img=$("brand-logo"),icon=$("favicon");
- img.onerror=()=>{img.onerror=null;img.src="/icon.svg";icon.href="/icon.svg";icon.type="image/svg+xml";};
- if(img.getAttribute("src")!==logo)img.src=logo;
- icon.href=logo;if(logo==="/icon.svg")icon.type="image/svg+xml";else icon.removeAttribute("type");
+ img.src="/icon.svg";icon.href="/icon.svg";icon.type="image/svg+xml";
+ root.dataset.animations=data.animationsEnabled===false?"off":"on";
  const background=$("site-background"),source=backgroundSource(data.backgroundImageData);
  const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches||data.animationsEnabled===false;
  const animated=source&&(source.kind!=="still"||source.url.startsWith("data:image/gif;"));

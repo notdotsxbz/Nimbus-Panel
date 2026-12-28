@@ -22,3 +22,10 @@ export function resourceWarnings(metric:{cpuPercent?:number;memoryBytes?:number;
  const pairs:[string,number|undefined,number][]=[["CPU",metric.cpuPercent,limits.cpuPercent],["RAM",metric.memoryBytes,limits.ramMb*1024*1024],["Disk",metric.diskBytes,limits.diskGb*1024*1024*1024]];
  return pairs.filter(([,value,limit])=>typeof value==="number"&&Number.isFinite(value)&&limit>0&&value>=limit*.9).map(([name,value,limit])=>name+" "+Math.round(value!/limit*100)+"%");
 }
+
+/** The node reports agent-process uptime, not VPS boot time. Never advance a stale or offline observation. */
+export function publicAgentUptime(state:string,heartbeat:unknown,seconds:unknown,now:number){
+ const at=heartbeat instanceof Date?heartbeat.getTime():typeof heartbeat==="string"?Date.parse(heartbeat):NaN;
+ if(state!=="online"||!Number.isFinite(at)||at>now||now-at>=60000||typeof seconds!=="number"||!Number.isSafeInteger(seconds)||seconds<0)return {agentUptimeSeconds:null,agentUptimeAt:null};
+ return {agentUptimeSeconds:seconds,agentUptimeAt:new Date(at).toISOString()};
+}
