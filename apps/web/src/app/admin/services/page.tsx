@@ -6,6 +6,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
+import { AssignCustomerPicker } from "@/components/assign-customer-picker";
 
 interface ServiceRow {
   _id: string;
@@ -160,15 +161,12 @@ export default function AdminServices() {
     setSoftwareId("");
     setVersionId("");
     try {
-      const [userResult, nodeResult, softwareResult] = await Promise.allSettled([
-        api.get<{ items: { _id: string; username: string; role?: string }[] }>("/users"),
+      const [nodeResult, softwareResult] = await Promise.allSettled([
         api.get<NodeOption[]>("/nodes/capacity"),
         api.get<SoftwareCatalogRow[]>("/software"),
       ]);
-      if (userResult.status === "rejected") throw userResult.reason;
-      const u = userResult.value, n = nodeResult.status === "fulfilled" ? nodeResult.value : [];
+      const n = nodeResult.status === "fulfilled" ? nodeResult.value : [];
       const softwareRows = softwareResult.status === "fulfilled" ? softwareResult.value : [];
-      setUsers((u.items ?? []).filter(user => user.role === "customer"));
       setNodes(n);
       setNodeId(n.length === 1 ? n[0].nodeId : "");
       setCatalog(softwareRows);
@@ -180,7 +178,7 @@ export default function AdminServices() {
       setCatalogVersions([]);
       if (first) await loadCatalogVersions(first._id);
     } catch {
-      show("Could not load users, node capacity or software catalog", "err");
+      show("Could not load node capacity or software catalog", "err");
     } finally { setWizardLoading(false); }
   };
 
@@ -388,17 +386,9 @@ export default function AdminServices() {
       <Modal open={open} title="Create a service" onClose={() => { if (!creating) setOpen(false); }}>
         <form onSubmit={create} className="grid grid-cols-2 gap-4">
           <p className="col-span-2 text-sm text-muted">Choose a customer, software and node. The recommended version is selected automatically. Review the resource limits, then create the service.</p>
-          {wizardLoading && <p className="col-span-2 text-sm text-muted" role="status">Checking nodes, customers and available software…</p>}
+          {wizardLoading && <p className="col-span-2 text-sm text-muted" role="status">Checking nodes and available software…</p>}
           {serviceType !== "vps" && !wizardLoading && !nodes.length && <p className="col-span-2 text-sm text-amber-300">No healthy node found. <a className="underline" href="/admin/nodes">Set up a compute node</a> first.</p>}
-          <div className="col-span-2">
-            <label className="label" htmlFor="s-owner">Customer</label>
-            <select id="s-owner" name="ownerId" required className="input" defaultValue={users.length === 1 ? users[0]._id : ""}>
-              <option value="">Select user…</option>
-              {users.map((u) => (
-                <option key={u._id} value={u._id}>{u.username}</option>
-              ))}
-            </select>
-          </div>
+          <AssignCustomerPicker disabled={creating} />
           {(serviceType !== "vps" || vmMode === "clone") && <div>
             <label className="label" htmlFor="s-name">Service name</label>
             <input id="s-name" name="name" required className="input" placeholder={serviceType==="vps"?"ubuntu-vps":"mc-survival"} pattern={serviceType==="vps"?"[A-Za-z0-9][A-Za-z0-9-]{0,62}":undefined} />
