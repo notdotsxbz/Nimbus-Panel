@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a dedicated, read-only status vhost. Does not edit the panel vhost.
 set -euo pipefail
-DOMAIN=staues.qubixhost.cyou
+DOMAIN=status.qubixhost.cyou
 ASSETS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/status-site" && pwd)"
 WEBROOT=/var/www/nimbus-public-status
 CONF=/etc/nginx/sites-available/nimbus-public-status
@@ -50,7 +50,7 @@ if [[ ! -e "$CONF" ]]; then
 # Nimbus managed public status
 server {
     listen 80;
-    server_name staues.qubixhost.cyou;
+    server_name status.qubixhost.cyou;
     server_tokens off;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;

@@ -29,6 +29,7 @@ test("status site treats failed fetch as unknown, not an outage",async()=>{
 });
 test("status vhost proxies only the public read endpoint and strips credentials",()=>{
  const config=vhost.split("<<'NGINX'")[1].split("\nNGINX")[0];
+ assert.match(config,/server_name status\.qubixhost\.cyou;/);
  assert.equal((config.match(/proxy_pass http:\/\//g)||[]).length,1);
  assert.match(config,/location = \/api\/v1\/operations\/status\s*\{/);
  assert.match(config,/proxy_pass http:\/\/127\.0\.0\.1:4000\/api\/v1\/operations\/status;/);

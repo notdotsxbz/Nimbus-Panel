@@ -151,7 +151,7 @@ export function Shell({
       <div className="nimbus-nav-footer">
         {user && <Link href="/account" className="nimbus-nav-profile"><span className="nimbus-nav-avatar">{user.username.slice(0,2).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{user.username}</span><span className="block truncate text-xs opacity-65">{user.role}</span></span><span aria-hidden="true">›</span></Link>}
         <button onClick={toggleLowBandwidth} className="nimbus-nav-mode"><span>Low bandwidth</span><span className="nimbus-nav-toggle" data-on={lowBandwidth} aria-hidden="true"/><span className="sr-only">{lowBandwidth ? "On" : "Off"}</span></button>
-        <a href="https://staues.qubixhost.cyou/" className="block px-3 py-2 text-xs text-muted hover:text-current">Service status</a>
+        <a href="https://status.qubixhost.cyou/" className="block px-3 py-2 text-xs text-muted hover:text-current">Service status</a>
         <Link href="/terms" className="block px-3 py-2 text-xs text-muted hover:text-current">Terms and Conditions</Link>
         <button onClick={doLogout} className="btn-ghost w-full text-xs">Sign out</button>
       </div>
