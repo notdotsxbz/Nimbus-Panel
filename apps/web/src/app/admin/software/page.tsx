@@ -1,6 +1,8 @@
 "use client";
+import { smartSearch } from "@nimbus/shared";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, useToast } from "@/components/glass";
 
@@ -19,9 +21,11 @@ type OperationRow = { _id: string; serviceId: { name?: string; type?: string } |
 
 export default function AdminSoftwarePage() {
   const [search,setSearch]=useState("");
+  const debouncedSearch=useDebouncedValue(search);
   const [categoryFilter,setCategoryFilter]=useState("");
   const [versionFilter,setVersionFilter]=useState("");
   const [items, setItems] = useState<SoftwareRow[]>([]);
+  const visibleItems=useMemo(()=>smartSearch(items.filter(item=>(!categoryFilter||categoryOf(item)===categoryFilter)&&(!versionFilter||(versionFilter==="synced"?!!item.versionCount:versionFilter==="empty"?!item.versionCount:!!item.recommendedVersion))),debouncedSearch,item=>[item.name,item.identifier,item.dockerImage,item.description]),[items,categoryFilter,versionFilter,debouncedSearch]);
   const [selected, setSelected] = useState<SoftwareRow | null>(null);
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [editingVersion, setEditingVersion] = useState<VersionRow | null>(null);
@@ -326,8 +330,8 @@ export default function AdminSoftwarePage() {
     </GlassCard>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <GlassCard className="overflow-hidden">
-        <div className="space-y-3 border-b border-white/10 px-5 py-4"><div className="font-semibold">Catalog · {items.length} entries</div><input className="input w-full" placeholder="Search software, ID or image" value={search} onChange={e=>setSearch(e.target.value)}/><div className="grid gap-2 sm:grid-cols-2"><select className="input" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All categories</option>{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select><select className="input" value={versionFilter} onChange={e=>setVersionFilter(e.target.value)}><option value="">All versions</option><option value="synced">Has versions</option><option value="empty">No versions</option><option value="recommended">Has recommended version</option></select></div></div>
-        {items.filter(item=>(!categoryFilter||categoryOf(item)===categoryFilter)&&(!search||[item.name,item.identifier,item.dockerImage,item.description].join(" ").toLowerCase().includes(search.toLowerCase()))&&(!versionFilter||(versionFilter==="synced"?!!item.versionCount:versionFilter==="empty"?!item.versionCount:!!item.recommendedVersion))).map(item => <button key={item._id} onClick={() => void openSoftware(item)} className={`block w-full border-b border-white/5 px-5 py-4 text-left hover:bg-white/5 ${selected?._id === item._id ? "bg-white/5" : ""}`}>
+        <div className="space-y-3 border-b border-white/10 px-5 py-4"><div className="font-semibold">Catalog · {items.length} entries</div><input className="input w-full" placeholder="Search software, ID or image" value={search} maxLength={150} onChange={e=>setSearch(e.target.value)}/><div className="grid gap-2 sm:grid-cols-2"><select className="input" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All categories</option>{Object.entries(CATEGORY_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select><select className="input" value={versionFilter} onChange={e=>setVersionFilter(e.target.value)}><option value="">All versions</option><option value="synced">Has versions</option><option value="empty">No versions</option><option value="recommended">Has recommended version</option></select></div></div>
+        {visibleItems.map(item => <button key={item._id} onClick={() => void openSoftware(item)} className={`block w-full border-b border-white/5 px-5 py-4 text-left hover:bg-white/5 ${selected?._id === item._id ? "bg-white/5" : ""}`}>
           <span className="flex items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-xs text-muted">{item.enabled ? "Enabled" : "Disabled"}</span></span>
           <span className="mt-1 block text-xs text-muted">{item.identifier} · {CATEGORY_LABELS[categoryOf(item)]??item.category}</span>
           <span className="mt-1 block text-xs text-muted">Latest: {item.latestDiscoveredVersion ?? "Not synced"} · Recommended: {item.recommendedVersion ?? "None"} · {item.versionCount ?? 0} versions</span><span className="mt-1 block text-xs text-muted">Default: {item.defaultVersion || "Not selected"} · {item.category==="operating-system"||item.category==="vps-hosting"?"VM metadata":item.installationConfig?.method==="docker-image-template"?"Container adapter":"Catalog only"}</span>{item.dockerImage&&<span className="mt-1 block break-all text-xs text-muted">Image: {item.dockerImage}</span>}

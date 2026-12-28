@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
 
@@ -17,6 +17,10 @@ interface UserRow {
 export default function AdminUsers() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [query, setQuery] = useState("");
+  const [request,setRequest]=useState({query:"",page:1});
+  const [total,setTotal]=useState(0);
+  const [loading,setLoading]=useState(true);
+  const sequence=useRef(0);
   const [open, setOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [roleTarget, setRoleTarget] = useState<UserRow | null>(null);
@@ -24,18 +28,25 @@ export default function AdminUsers() {
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const { show, node } = useToast();
 
-  const load = async (q = "") => {
+  const load = async (q=request.query,page=request.page) => {
+    const id=++sequence.current;
+    setLoading(true);
     try {
-      const res = await api.get<{ items: UserRow[] }>(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-      setUsers(res.items);
+      const res = await api.get<{ items: UserRow[];total:number }>(`/users?q=${encodeURIComponent(q)}&page=${page}`);
+      if(id===sequence.current){setUsers(res.items);setTotal(res.total);}
     } catch (err) {
-      show(err instanceof Error ? err.message : "Failed to load users", "err");
-    }
+      if(id===sequence.current){setUsers([]);setTotal(0);show(err instanceof Error ? err.message : "Failed to load users", "err");}
+    } finally {if(id===sequence.current)setLoading(false);}
   };
-
-  useEffect(() => {
-    void load();
-  }, []);
+  useEffect(()=>{
+    if(query.trim()===request.query)return;
+    const timer=setTimeout(()=>setRequest({query:query.trim(),page:1}),300);
+    return()=>clearTimeout(timer);
+  },[query,request.query]);
+  useEffect(()=>{
+    void load(request.query,request.page);
+    return()=>{sequence.current++;};
+  },[request]);
 
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -109,10 +120,11 @@ export default function AdminUsers() {
           placeholder="Search by username or email…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void load(query)}
+          maxLength={150}
+          onKeyDown={(e) => e.key === "Enter" && setRequest({query:query.trim(),page:1})}
           aria-label="Search users"
         />
-        <button className="btn-ghost" onClick={() => void load(query)}>
+        <button className="btn-ghost" onClick={() => setRequest({query:query.trim(),page:1})}>
           Search
         </button>
       </div>
@@ -166,7 +178,7 @@ export default function AdminUsers() {
             {users.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-5 py-10 text-center text-muted">
-                  No users found
+                  {loading?"Searching…":"No users found"}
                 </td>
               </tr>
             ) : null}
@@ -174,6 +186,11 @@ export default function AdminUsers() {
         </table>
       </GlassCard>
 
+      <div className="flex items-center gap-3">
+        <button className="btn-ghost" disabled={loading||request.page<=1} onClick={()=>setRequest(r=>({...r,page:r.page-1}))}>Previous</button>
+        <span className="text-xs text-muted" role="status">Page {request.page} · {total} users</span>
+        <button className="btn-ghost" disabled={loading||request.page*25>=total} onClick={()=>setRequest(r=>({...r,page:r.page+1}))}>Next</button>
+      </div>
       <Modal open={open} title="Create panel user" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="space-y-4">
           <div>

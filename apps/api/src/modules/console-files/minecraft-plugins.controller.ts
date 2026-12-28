@@ -1,3 +1,4 @@
+import { smartPluginSearch } from "../../common/smart-plugin-search";
 import { BadRequestException, Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import axios from "axios";
@@ -50,17 +51,17 @@ export class MinecraftPluginsController {
     if(mode && mode!==(pluginInstallDirectory(loader)==="/mods/"?"mods":"plugins"))throw new BadRequestException("Selected software does not support this catalog");
     return {service, loader, game:service.softwareVersion};
   }
-  private async query(path:string, params?:Record<string,string|number>) {
+  private async query(path:string, params?:Record<string,string|number>, timeout=15000) {
     const token = await this.integrations.modrinthToken();
     try {
-      return (await axios.get("https://api.modrinth.com/v2"+path,{params,headers:{"User-Agent":UA,...(token?{Authorization:token}:{})},timeout:15000,maxRedirects:0,maxContentLength:5*1024*1024})).data;
+      return (await axios.get("https://api.modrinth.com/v2"+path,{params,headers:{"User-Agent":UA,...(token?{Authorization:token}:{})},timeout,maxRedirects:0,maxContentLength:5*1024*1024})).data;
     } catch { throw new BadRequestException("Modrinth is unavailable or rate limited; try again shortly"); }
   }
   @Get()
   async search(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Query("q") q="",@Query("offset") offset="0",@Query("mode") mode="") {
     const {loader,game}=await this.context(id,actor,mode);
-    const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:Math.max(0,Math.min(1000,Number(offset)||0)),facets:JSON.stringify([pluginInstallDirectory(loader)==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]])});
-    return {hits:data.hits??[],total:data.total_hits??0};
+    const facets=JSON.stringify([pluginInstallDirectory(loader)==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+game],["server_side:required","server_side:optional"]]);
+    return smartPluginSearch(typeof q==="string"?q:"",20,Math.max(0,Math.min(1000,Math.floor(Number(offset)||0))),(params,fallback)=>this.query("/search",{...params,facets},fallback?4000:10000));
   }
   private async compatibleVersions(project: string, game: string, loader: string) {
     const rows = await this.query("/project/"+project+"/version",{loaders:JSON.stringify([loader]),game_versions:JSON.stringify([game])});
