@@ -34,8 +34,9 @@ if [[ -e "$LIMITS" || -L "$LIMITS" ]]; then
 fi
 install -d -m 0755 "$WEBROOT"
 for f in index.html status.css status.js; do install -m 0644 "$ASSETS/$f" "$WEBROOT/$f"; done
-created_conf=0; created_link=0; created_limits=0
+created_conf=0; created_link=0; created_limits=0; backup_conf=""
 rollback(){
+  if [[ -n "$backup_conf" ]]; then cp -a "$backup_conf" "$CONF"; fi
   if [[ $created_link == 1 ]]; then rm -f "$ENABLED"; fi
   if [[ $created_conf == 1 ]]; then rm -f "$CONF"; fi
   if [[ $created_limits == 1 ]]; then rm -f "$LIMITS"; fi
@@ -60,7 +61,8 @@ server {
     location = / {
         limit_except GET { deny all; }
         default_type text/html;
-        alias /var/www/nimbus-public-status/index.html;
+        root /var/www/nimbus-public-status;
+        try_files /index.html =404;
     }
     location = /status { return 308 /; }
     location = /status.css {
@@ -95,6 +97,12 @@ server {
 }
 NGINX
   created_conf=1
+elif grep -Eq '^[[:space:]]*alias /var/www/nimbus-public-status/index\.html;[[:space:]]*$' "$CONF"; then
+  # Upgrade the old exact-slash alias without replacing Certbot TLS directives.
+  backup_conf="$(mktemp /root/nimbus-status-nginx.XXXXXX)"
+  cp -a "$CONF" "$backup_conf"
+  sed -i 's|alias /var/www/nimbus-public-status/index.html;|root /var/www/nimbus-public-status;\n        try_files /index.html =404;|' "$CONF"
+  echo "Previous status configuration saved to $backup_conf"
 fi
 if [[ ! -L "$ENABLED" ]]; then
   ln -s "$CONF" "$ENABLED"
