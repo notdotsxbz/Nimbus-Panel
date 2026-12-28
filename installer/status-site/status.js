@@ -59,3 +59,66 @@ async function refreshStatus(){
 }
 $("refresh").addEventListener("click",refreshStatus);
 void refreshStatus();
+
+/* The public default matches the panel without reading a customer session. */
+const colorTokens={bg:"--bg",surface:"--surface",surfaceRaised:"--surface-raised",border:"--line",text:"--text",textMuted:"--muted",primary:"--primary",primaryText:"--primary-text",statusOnline:"--green",statusPending:"--amber",statusError:"--red"};
+const fonts={system:'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',arial:"Arial,sans-serif",verdana:"Verdana,sans-serif",georgia:"Georgia,serif",trebuchet:'"Trebuchet MS",sans-serif',mono:"ui-monospace,monospace"};
+function httpsUrl(value){
+ if(typeof value!=="string"||value.length>4096)return null;
+ try{const url=new URL(value);return url.protocol==="https:"&&!url.username&&!url.password?url:null;}catch{return null;}
+}
+function backgroundSource(value){
+ if(typeof value==="string"&&value.length<=1400000&&/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value))return {url:value,kind:"still"};
+ const url=httpsUrl(value);
+ if(!url)return null;
+ if(/\.(mp4|webm|ogg|ogv)$/i.test(url.pathname))return {url:url.href,kind:"video"};
+ if(/\.gif$/i.test(url.pathname))return {url:url.href,kind:"gif"};
+ return null;
+}
+let lastBackground="";
+function applyAppearance(data){
+ if(!data||typeof data!=="object"||!data.colors)return;
+ const root=document.documentElement;
+ for(const [key,name] of Object.entries(colorTokens)){
+  const value=data.colors[key];
+  if(typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value))root.style.setProperty(name,value);
+ }
+ const ink=data.colors.text;
+ if(typeof ink==="string"&&/^#[0-9a-f]{6}$/i.test(ink)){
+  const rgb=[1,3,5].map(i=>parseInt(ink.slice(i,i+2),16));
+  root.style.setProperty("--glass","rgba("+rgb.join(",")+",.055)");
+ }
+ root.dataset.colorMode=data.mode==="light"?"light":"dark";
+ root.style.setProperty("--font",Object.hasOwn(fonts,data.fontFamily)?fonts[data.fontFamily]:fonts.system);
+ const name=typeof data.panelName==="string"&&data.panelName.trim()?data.panelName.trim().slice(0,48):"NIMBUS";
+ $("brand-name").textContent=name;document.title="Service Status · "+name;
+ const logo=httpsUrl(data.logoUrl)?.href??"/icon.svg";
+ const img=$("brand-logo"),icon=$("favicon");
+ img.onerror=()=>{img.onerror=null;img.src="/icon.svg";icon.href="/icon.svg";icon.type="image/svg+xml";};
+ if(img.getAttribute("src")!==logo)img.src=logo;
+ icon.href=logo;if(logo==="/icon.svg")icon.type="image/svg+xml";else icon.removeAttribute("type");
+ const background=$("site-background"),source=backgroundSource(data.backgroundImageData);
+ const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches||data.animationsEnabled===false;
+ const animated=source&&(source.kind!=="still"||source.url.startsWith("data:image/gif;"));
+ const key=source&&!(reduced&&animated)?source.url:"";
+ if(key===lastBackground)return;
+ lastBackground=key;background.replaceChildren();background.hidden=!key;
+ if(!key)return;
+ const media=element(source.kind==="video"?"video":"img",source.kind==="still"?"still":"");
+ media.referrerPolicy="no-referrer";media.src=key;
+ if(source.kind==="video"){media.muted=true;media.defaultMuted=true;media.autoplay=true;media.loop=true;media.playsInline=true;media.preload="metadata";}
+ else media.alt="";
+ media.onerror=()=>{background.hidden=true;};
+ background.append(media,element("div","shade"));
+}
+let appearanceRunning=false,lastAppearance=0;
+async function refreshAppearance(){
+ if(appearanceRunning||Date.now()-lastAppearance<60000)return;
+ appearanceRunning=true;lastAppearance=Date.now();
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+ try{const response=await fetch("/api/v1/operations/status?view=appearance",{cache:"no-store",credentials:"omit",signal:controller.signal});if(response.ok)applyAppearance(await response.json());}catch{/* keep default or previous appearance */}finally{clearTimeout(timeout);appearanceRunning=false;}
+}
+// Links opened by referrals may carry a tracking query; keep the canonical address tidy.
+try{const url=new URL(window.location.href);if(url.searchParams.get("utm_source")==="chatgpt.com"){url.searchParams.delete("utm_source");window.history.replaceState(null,"",url.pathname+url.search+url.hash);}}catch{}
+void refreshAppearance();
+window.addEventListener("focus",refreshAppearance);

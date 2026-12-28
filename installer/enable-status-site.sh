@@ -34,6 +34,7 @@ if [[ -e "$LIMITS" || -L "$LIMITS" ]]; then
 fi
 install -d -m 0755 "$WEBROOT"
 for f in index.html status.css status.js; do install -m 0644 "$ASSETS/$f" "$WEBROOT/$f"; done
+install -m 0644 "$ASSETS/../../apps/web/public/icon.svg" "$WEBROOT/icon.svg"
 created_conf=0; created_link=0; created_limits=0; backup_conf=""
 rollback(){
   if [[ -n "$backup_conf" ]]; then cp -a "$backup_conf" "$CONF"; fi
@@ -57,7 +58,7 @@ server {
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     add_header Cache-Control "no-store" always;
-    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' https: data:; media-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
     location = / {
         limit_except GET { deny all; }
         default_type text/html;
@@ -65,6 +66,11 @@ server {
         try_files /index.html =404;
     }
     location = /status { return 308 /; }
+    location = /icon.svg {
+        limit_except GET { deny all; }
+        default_type image/svg+xml;
+        alias /var/www/nimbus-public-status/icon.svg;
+    }
     location = /status.css {
         limit_except GET { deny all; }
         default_type text/css;
@@ -97,12 +103,21 @@ server {
 }
 NGINX
   created_conf=1
-elif grep -Eq '^[[:space:]]*alias /var/www/nimbus-public-status/index\.html;[[:space:]]*$' "$CONF"; then
-  # Upgrade the old exact-slash alias without replacing Certbot TLS directives.
-  backup_conf="$(mktemp /root/nimbus-status-nginx.XXXXXX)"
-  cp -a "$CONF" "$backup_conf"
-  sed -i 's|alias /var/www/nimbus-public-status/index.html;|root /var/www/nimbus-public-status;\n        try_files /index.html =404;|' "$CONF"
-  echo "Previous status configuration saved to $backup_conf"
+else
+  # Upgrade only the managed blocks; preserve Certbot certificates and redirects.
+  if grep -Eq '^[[:space:]]*alias /var/www/nimbus-public-status/index\.html;[[:space:]]*$' "$CONF" ||
+     ! grep -Fq 'location = /icon.svg {' "$CONF" ||
+     grep -Fq "connect-src 'self'; base-uri" "$CONF"; then
+    backup_conf="$(mktemp /root/nimbus-status-nginx.XXXXXX)"
+    cp -a "$CONF" "$backup_conf"
+    sed -i 's|alias /var/www/nimbus-public-status/index.html;|root /var/www/nimbus-public-status;\n        try_files /index.html =404;|' "$CONF"
+    if ! grep -Fq 'location = /icon.svg {' "$CONF"; then
+      grep -Fq 'location = /status { return 308 /; }' "$CONF" || { echo "Managed status marker missing; review $CONF" >&2; false; }
+      sed -i '/location = \/status { return 308 \/; }/a\    location = /icon.svg {\n        limit_except GET { deny all; }\n        default_type image/svg+xml;\n        alias /var/www/nimbus-public-status/icon.svg;\n    }' "$CONF"
+    fi
+    sed -i "s|connect-src 'self'; base-uri|connect-src 'self'; img-src 'self' https: data:; media-src 'self' https:; base-uri|" "$CONF"
+    echo "Previous status configuration saved to $backup_conf"
+  fi
 fi
 if [[ ! -L "$ENABLED" ]]; then
   ln -s "$CONF" "$ENABLED"

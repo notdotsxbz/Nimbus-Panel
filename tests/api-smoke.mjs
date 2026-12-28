@@ -76,6 +76,11 @@ async function call(path, { method = "GET", token, body, apiKey } = {}) {
   const anon = await call("/auth/me");
   check("unauthenticated /auth/me rejected", anon.status === 401, `status=${anon.status}`);
 
+  const publicBrand = await call("/operations/status?view=appearance");
+  const globalBrand = await call("/appearance/public-settings");
+  check("anonymous status appearance matches panel brand", publicBrand.status === 200 && globalBrand.status === 200 && publicBrand.body?.panelName === globalBrand.body?.panelName && publicBrand.body?.logoUrl === globalBrand.body?.logoUrl && publicBrand.body?.backgroundImageData === globalBrand.body?.backgroundImageData && /^#[0-9a-f]{6}$/i.test(publicBrand.body?.colors?.bg ?? ""));
+  check("status appearance exposes only public fields", Object.keys(publicBrand.body ?? {}).sort().join(",") === ["animationsEnabled","backgroundImageData","colors","fontFamily","logoUrl","mode","panelName"].sort().join(","));
+
   const bad = await call("/auth/test-login", { method: "POST", body: { identifier: ADMIN_ID, password: "definitely-wrong" } });
   check("wrong password rejected", bad.status === 401, `status=${bad.status}`);
 

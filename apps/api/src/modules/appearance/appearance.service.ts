@@ -239,6 +239,27 @@ export class AppearanceService implements OnModuleInit {
     };
   }
 
+  /** Public status uses the administrator's published default, never a user's private preferences. */
+  private statusAppearanceCache?: { until: number; value: Promise<unknown> };
+  async getPublicStatusAppearance() {
+    if (this.statusAppearanceCache && this.statusAppearanceCache.until > Date.now()) return this.statusAppearanceCache.value;
+    const value = (async () => {
+      const settings = await this.getPublicSettings();
+      const theme = await this.themes.findOne({ key: settings.defaultThemeKey, isPublished: true })
+        .select("colors mode").lean();
+      const base = BUILT_IN_THEMES[0]!;
+      const checked = validateThemeColors(theme?.colors);
+      return {
+        panelName: settings.panelName, logoUrl: settings.logoUrl, fontFamily: settings.fontFamily,
+        backgroundImageData: settings.backgroundImageData, animationsEnabled: settings.animationsEnabled !== false,
+        colors: { ...base.colors, ...(checked.ok ? checked.colors : {}) },
+        mode: checked.ok && theme?.mode === "light" ? "light" : "dark",
+      };
+    })().catch(error => { this.statusAppearanceCache = undefined; throw error; });
+    this.statusAppearanceCache = { until: Date.now() + 60_000, value };
+    return value;
+  }
+
   async updateSettings(dto: Record<string, unknown>, actorId: string) {
     const settings = await this.getSettings();
     const num = (v: unknown, min: number, max: number) =>
