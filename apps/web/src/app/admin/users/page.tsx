@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
 
@@ -17,9 +17,6 @@ interface UserRow {
 export default function AdminUsers() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const requestId = useRef(0);
   const [open, setOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [roleTarget, setRoleTarget] = useState<UserRow | null>(null);
@@ -27,23 +24,18 @@ export default function AdminUsers() {
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const { show, node } = useToast();
 
-  const load = async (q = query, requestedPage = page) => {
-    const id = ++requestId.current;
+  const load = async (q = "") => {
     try {
-      const res = await api.get<{ items: UserRow[]; total: number }>(`/users?page=${requestedPage}&q=${encodeURIComponent(q.trim())}`);
-      if (id !== requestId.current) return;
+      const res = await api.get<{ items: UserRow[] }>(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`);
       setUsers(res.items);
-      setTotal(res.total);
-      if (requestedPage > 1 && !res.items.length) setPage(Math.max(1, Math.ceil(res.total / 25)));
     } catch (err) {
-      if (id === requestId.current) show(err instanceof Error ? err.message : "Failed to load users", "err");
+      show(err instanceof Error ? err.message : "Failed to load users", "err");
     }
   };
 
   useEffect(() => {
-    const timer = setTimeout(() => void load(query, page), query ? 300 : 0);
-    return () => { clearTimeout(timer); ++requestId.current; };
-  }, [query, page]);
+    void load();
+  }, []);
 
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -116,8 +108,7 @@ export default function AdminUsers() {
           className="input max-w-xs"
           placeholder="Search by username or email…"
           value={query}
-          maxLength={150}
-          onChange={(e) => { setQuery(e.target.value); setPage(1); }}
+          onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void load(query)}
           aria-label="Search users"
         />
@@ -182,7 +173,6 @@ export default function AdminUsers() {
           </tbody>
         </table>
       </GlassCard>
-      <div className="flex items-center gap-3"><button className="btn-ghost" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><span className="text-sm text-muted">Page {page} of {Math.max(1,Math.ceil(total/25))} · {total} users</span><button className="btn-ghost" disabled={page*25>=total} onClick={()=>setPage(p=>p+1)}>Next</button></div>
 
       <Modal open={open} title="Create panel user" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="space-y-4">

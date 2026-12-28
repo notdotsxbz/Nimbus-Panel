@@ -10,7 +10,6 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import * as bcrypt from "bcryptjs";
 import { env } from "../../config/env";
-import { elasticEnabled, literalSearch, searchRows, SEARCH_LIMIT } from "../../common/elastic-search";
 import { AuditService } from "../audit/audit.service";
 import { User, UserDocument } from "./user.schema";
 
@@ -335,28 +334,10 @@ export class UsersService implements OnModuleInit {
     return user;
   }
 
-  async search(q: string, limit = 25, skip = 0) {
-    if (!q) return this.list({}, limit, skip);
-    // Project only public-to-staff search fields, never credentials or OTP data.
-    if (elasticEnabled()) {
-      const candidates = await this.users.find({ deletedAt: { $exists: false } })
-        .select("_id email username").sort({ createdAt: -1 }).limit(SEARCH_LIMIT + 1).lean();
-      if (candidates.length <= SEARCH_LIMIT) {
-        const ranked = await searchRows("users", candidates, q, row => String(row._id), row => [row.username, row.email]);
-        const ids = ranked.slice(skip, skip + limit).map(row => row._id);
-        const items = await this.users.find({ _id: { $in: ids }, deletedAt: { $exists: false } });
-        const byId = new Map(items.map(row => [String(row._id), row]));
-        return { items: ids.flatMap(id => { const row = byId.get(String(id)); return row ? [row] : []; }), total: ranked.length };
-      }
-    }
-    const literal = new RegExp(literalSearch(q), "i");
-    return this.list({ $or: [{ email: literal }, { username: literal }] }, limit, skip);
-  }
-
   async list(filter: Record<string, unknown> = {}, limit = 25, skip = 0) {
     const [items, total] = await Promise.all([
       this.users.find({ deletedAt: { $exists: false }, ...filter }).sort({ createdAt: -1 }).limit(limit).skip(skip),
-      this.users.countDocuments({ deletedAt: { $exists: false }, ...filter }),
+      this.users.countDocuments(filter),
     ]);
     return { items, total };
   }

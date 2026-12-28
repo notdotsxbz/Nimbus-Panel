@@ -7,7 +7,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { applySearchIds, useSearchIds } from "@/lib/search";
 import { GlassCard } from "@/components/glass";
 import { currentUser, logout, type SessionUser } from "@/lib/api";
 import { useNimbusClient } from "@/lib/pwa";
@@ -271,9 +270,7 @@ function CommandPalette({ sections, onClose }: { sections: NavSection[]; onClose
   const [query, setQuery] = useState("");
   const router = useRouter();
   const all = sections.flatMap((s) => s.items);
-  const scope = all.some(i => i.href === "/admin") ? "admin" : "dashboard";
-  const ids = useSearchIds("/search/navigation?scope=" + scope, query);
-  const results = applySearchIds(all, ids, item => item.href, item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const results = all.filter((i) => i.label.toLowerCase().includes(query.toLowerCase()));
 
   return (
     <div
