@@ -52,6 +52,9 @@ jobs:
       - name: Shared package tests (imports compiled dist)
         run: npm run test --workspace @nimbus/shared
 
+      - name: Smart Search tests
+        run: node --test tests/smart-search.test.mjs
+
       - name: Validate service module definitions
         run: node tests/service-modules.mjs
 

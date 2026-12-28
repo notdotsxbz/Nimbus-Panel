@@ -1,3 +1,4 @@
+import { smartPluginSearch } from "../../common/smart-plugin-search";
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Injectable, Module, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, UnauthorizedException, HttpException, HttpStatus } from "@nestjs/common";
 import { InjectModel, MongooseModule, Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { Throttle } from "@nestjs/throttler";
@@ -336,15 +337,16 @@ export class DiscordBridge {
     if(action==="search"){
       const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
       if(!query)throw new BadRequestException("Enter a plugin or mod search term");
-      const url=new URL("https://api.modrinth.com/v2/search");
-      url.searchParams.set("query",query);
-      url.searchParams.set("limit","10");
-      url.searchParams.set("facets",JSON.stringify([directory==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+service.softwareVersion],["server_side:required","server_side:optional"]]));
+      const facets=JSON.stringify([directory==="/mods/"?["project_type:mod"]:["project_type:plugin","project_type:mod"],["categories:"+loader],["versions:"+service.softwareVersion],["server_side:required","server_side:optional"]]);
       const token=await this.integrations.modrinthToken();
-      const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
-      if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
-      const data=await response.json() as {hits?:any[];total_hits?:number};
-      return {data:{total:data.total_hits??0,hits:(data.hits??[]).slice(0,10).map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
+      const data=await smartPluginSearch(query,10,0,async(params,fallback)=>{
+        const url=new URL("https://api.modrinth.com/v2/search");
+        for(const [key,value] of Object.entries({...params,facets}))url.searchParams.set(key,String(value));
+        const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(fallback?4000:10000)});
+        if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
+        return await response.json();
+      });
+      return {data:{total:data.total,hits:data.hits.map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
     }
     if(action==="install"){
       const requested=typeof body.plugin==="string"?body.plugin.trim():"";

@@ -22,6 +22,7 @@ export function PluginBrowser({serviceId,software,game,mode}:{serviceId:string;s
  const [hits,setHits]=useState<Hit[]>([]),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState("");
  const [selected,setSelected]=useState<Hit|null>(null),[versions,setVersions]=useState<Version[]>([]),[version,setVersion]=useState(""),[versionLoading,setVersionLoading]=useState(false);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ useEffect(()=>{if(q.trim()===query)return;const timer=setTimeout(()=>{setOffset(0);setQuery(q.trim());},300);return()=>clearTimeout(timer);},[q,query]);
  useEffect(()=>{if(!compatible)return;let active=true;setLoading(true);setError("");setSelected(null);
  api.get<{hits:Hit[];total:number}>(`/services/${serviceId}/plugins?q=${encodeURIComponent(query)}&offset=${offset}&mode=${mode??""}`).then(r=>{if(active){setHits(r.hits);setTotal(r.total);}}).catch(e=>{if(active){setHits([]);setError(e.message);}}).finally(()=>{if(active)setLoading(false);});
  return()=>{active=false};},[serviceId,software,game,query,offset,compatible,mode]);
@@ -34,7 +35,7 @@ export function PluginBrowser({serviceId,software,game,mode}:{serviceId:string;s
  if(!compatible)return <GlassCard className="p-5"><h2 className="font-semibold">Choose compatible software</h2><p className="mt-2 text-sm text-muted">Use the Software tab to install {mode==="mods"?"Fabric, Quilt, Forge or NeoForge":"Paper, Purpur, Spigot or Folia"} before browsing {label}.</p></GlassCard>;
  return <div className="space-y-4"><GlassCard className="p-5">
  <h2 className="font-semibold">Find {label} on Modrinth</h2><p className="mt-1 text-sm text-muted">Compatible with {software??"your selected software"} · Minecraft {game??"unknown"}. Download & install automatically selects the newest compatible stable release (or a prerelease if none exists). Only install {label} you trust. {mode==="mods"&&"Required dependencies must be installed separately; some mods also need to be installed by players."}</p>
- <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label={"Search "+label} value={q} onChange={e=>setQ(e.target.value)} placeholder={"Search "+label+"…"}/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
+ <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(q.trim());}}><input className="input flex-1" aria-label={"Search "+label} value={q} maxLength={100} onChange={e=>setQ(e.target.value)} placeholder={"Search "+label+"…"}/><button className="btn-primary" disabled={loading||busy}>Search</button></form>
  {error&&<p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
  </GlassCard>
  {mode!=="mods"&&<GlassCard className="flex flex-wrap items-center justify-between gap-3 p-5">

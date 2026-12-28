@@ -34,10 +34,9 @@ export class UsersController {
   @Get()
   @Roles("owner", "admin", "staff")
   list(@Query("q") q?: string, @Query("page") page = "1") {
-    const filter = q
-      ? { $or: [{ email: new RegExp(q, "i") }, { username: new RegExp(q, "i") }] }
-      : {};
-    return this.users.list(filter, 25, (parseInt(page, 10) - 1) * 25);
+    const offset=(Math.max(1,Math.min(100000,Math.floor(Number(page)||1)))-1)*25;
+    const query=typeof q==="string"?q.trim().slice(0,150):"";
+    return query?this.users.smartSearchUsers(query,25,offset):this.users.list({},25,offset);
   }
 
   @Get(":id")

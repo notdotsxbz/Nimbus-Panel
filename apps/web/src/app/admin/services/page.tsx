@@ -1,7 +1,9 @@
 "use client";
+import { smartSearch } from "@nimbus/shared";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 
@@ -319,12 +321,13 @@ export default function AdminServices() {
     finally { await load(); setWorkingId(null); }
   };
 
-  const visibleServices = services.filter(service => {
-    const ownerId = typeof service.ownerId === "object" ? service.ownerId?._id : service.ownerId;
-    const owner = typeof service.ownerId === "object" ? service.ownerId?.username : users.find(user => user._id === ownerId)?.username;
-    const query = search.trim().toLowerCase();
-    return !query || [service.name, service._id, owner, ownerId].some(value => value?.toLowerCase().includes(query));
-  });
+  const debouncedSearch=useDebouncedValue(search);
+  const ownerNames=useMemo(()=>new Map(users.map(user=>[user._id,user.username])),[users]);
+  const visibleServices=useMemo(()=>smartSearch(services,debouncedSearch,service=>{
+    const ownerId=typeof service.ownerId==="object"?service.ownerId?._id:service.ownerId;
+    const owner=typeof service.ownerId==="object"?service.ownerId?.username:ownerId?ownerNames.get(ownerId):undefined;
+    return [service.name,service._id,owner,ownerId];
+  }),[services,ownerNames,debouncedSearch]);
 
   const nodeName = (n: ServiceRow["nodeId"]) => (typeof n === "object" ? n?.name : "—");
   const ownerName = (o: ServiceRow["ownerId"]) => (typeof o === "object" ? o?.username : "—");
@@ -339,7 +342,7 @@ export default function AdminServices() {
         <div className="flex flex-wrap gap-2"><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>
+      <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>
       <GlassCard className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
@@ -375,7 +378,7 @@ export default function AdminServices() {
             ))}
             {visibleServices.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-5 py-10 text-center text-muted">{search.trim() ? "No matching services" : "No services assigned yet"}</td>
+                <td colSpan={8} className="px-5 py-10 text-center text-muted">{debouncedSearch.trim() ? "No matching services" : "No services assigned yet"}</td>
               </tr>
             ) : null}
           </tbody>

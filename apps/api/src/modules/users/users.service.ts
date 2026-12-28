@@ -9,6 +9,7 @@ import {
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import * as bcrypt from "bcryptjs";
+import { smartSearch } from "@nimbus/shared";
 import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
 import { User, UserDocument } from "./user.schema";
@@ -334,10 +335,26 @@ export class UsersService implements OnModuleInit {
     return user;
   }
 
+  /** Search only existing public-to-staff account identifiers; no new index or stored copy. */
+  async smartSearchUsers(query:string,limit:number,skip:number) {
+    const active={deletedAt:{$exists:false}};
+    const candidates=await this.users.find(active).select("_id username email").sort({createdAt:-1,_id:-1}).limit(5001).maxTimeMS(3000).lean();
+    if(candidates.length>5000) {
+      // Large installations retain bounded, escaped literal queries and normal pagination.
+      const literal=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"i");
+      return this.list({$or:[{email:literal},{username:literal}]},limit,skip);
+    }
+    const ranked=smartSearch(candidates,query,user=>[user.username,user.email]);
+    const ids=ranked.slice(skip,skip+limit).map(user=>user._id);
+    const items=await this.users.find({...active,_id:{$in:ids}}).maxTimeMS(3000);
+    const byId=new Map(items.map(item=>[String(item._id),item]));
+    return {items:ids.flatMap(id=>{const item=byId.get(String(id));return item?[item]:[];}),total:ranked.length};
+  }
+
   async list(filter: Record<string, unknown> = {}, limit = 25, skip = 0) {
     const [items, total] = await Promise.all([
       this.users.find({ deletedAt: { $exists: false }, ...filter }).sort({ createdAt: -1 }).limit(limit).skip(skip),
-      this.users.countDocuments(filter),
+      this.users.countDocuments({ deletedAt: { $exists: false }, ...filter }),
     ]);
     return { items, total };
   }

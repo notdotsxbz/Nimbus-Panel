@@ -157,3 +157,4 @@ export const canTransition = (status: ServiceStatus, action: PowerAction): boole
   (POWER_TRANSITIONS[status] ?? []).includes(action);
 
 export * from "./appearance";
+export * from "./smart-search";

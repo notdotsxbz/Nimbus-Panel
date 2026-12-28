@@ -1,11 +1,13 @@
 "use client";
+import { smartSearch } from "@nimbus/shared";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { SidebarNavLink, useNimbusMotion } from "@/components/react-bits-navigation";
 import { HostingAssistant } from "@/components/hosting-assistant";
 import { BrandName } from "@/components/branding";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
 import { currentUser, logout, type SessionUser } from "@/lib/api";
@@ -269,8 +271,8 @@ export function Shell({
 function CommandPalette({ sections, onClose }: { sections: NavSection[]; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const router = useRouter();
-  const all = sections.flatMap((s) => s.items);
-  const results = all.filter((i) => i.label.toLowerCase().includes(query.toLowerCase()));
+  const debouncedQuery=useDebouncedValue(query);
+  const results=useMemo(()=>smartSearch(sections.flatMap(s=>s.items),debouncedQuery,item=>[item.label,item.href]),[sections,debouncedQuery]);
 
   return (
     <div
@@ -284,6 +286,7 @@ function CommandPalette({ sections, onClose }: { sections: NavSection[]; onClose
         <input
           autoFocus
           value={query}
+          maxLength={150}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search services, users, nodes, pages…"
           className="w-full border-b border-white/10 bg-transparent px-5 py-4 text-sm outline-none placeholder:text-neutral-500"

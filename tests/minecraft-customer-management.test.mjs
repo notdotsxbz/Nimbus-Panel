@@ -210,3 +210,29 @@ test("Discord bridge distinguishes expired verification without weakening the fr
  await assert.rejects(bridge.actor("discord",true),e=>e.getResponse().code==="discord_reverification_required");
  assert.equal((await bridge.actor("discord",false)).actor.id,"test");
 });
+
+test("Smart plugin search preserves catalog pagination and ranks exact matches first",async()=>{
+ const {smartPluginSearch}=require("../apps/api/dist/common/smart-plugin-search.js");
+ const calls=[];
+ const result=await smartPluginSearch("ViaVersion",20,20,async(params)=>{
+   calls.push(params);
+   return {hits:[{project_id:"a",title:"ViaVersion Extras"},{project_id:"b",title:"ViaVersion"}],total_hits:42};
+ });
+ assert.deepEqual(calls,[{query:"ViaVersion",limit:20,offset:20}]);
+ assert.equal(result.total,42);
+ assert.equal(result.hits[0].project_id,"b");
+});
+
+test("Smart plugin search provides a bounded typo fallback, not an unfiltered catalog",async()=>{
+ const {smartPluginSearch}=require("../apps/api/dist/common/smart-plugin-search.js");
+ const calls=[];
+ const result=await smartPluginSearch("viaverison",10,0,async(params,fallback)=>{
+   calls.push([params,fallback]);
+   return fallback?{hits:[{project_id:"a",title:"ViaVersion"},{project_id:"b",title:"WorldEdit"}],total_hits:5000}:{hits:[],total_hits:0};
+ });
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[1],[{query:"",limit:100,offset:0,index:"downloads"},true]);
+ assert.deepEqual(result.hits.map(hit=>hit.project_id),["a"]);
+ assert.equal(result.total,1);
+ assert.deepEqual(await smartPluginSearch("nope",10,0,async(_,fallback)=>{if(fallback)throw Error("unavailable");return {hits:[],total_hits:0};}),{hits:[],total:0});
+});
