@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, OnModuleInit, OnModuleDestroy, Param, Patch, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, OnModuleInit, OnModuleDestroy, Param, Patch, Post, Query } from "@nestjs/common";
 import { InjectConnection } from "@nestjs/mongoose";
 import { Connection, Types } from "mongoose";
 import { randomUUID, createHash } from "node:crypto";
@@ -11,6 +11,8 @@ import { NodesModule } from "../nodes/nodes.module";
 import { NodesService } from "../nodes/nodes.service";
 import { BackupsModule } from "../backups/backups.module";
 import { BackupsService } from "../backups/backups.service";
+import { AppearanceModule } from "../appearance/appearance.module";
+import { AppearanceService } from "../appearance/appearance.service";
 import { AuditModule } from "../audit/audit.module";
 import { AuditService } from "../audit/audit.service";
 import { diagnoseLogs, isScheduleAction, scheduleInterval, validConsoleCommand, type Finding } from "./operations-rules";
@@ -154,8 +156,8 @@ class Operations implements OnModuleInit,OnModuleDestroy {
 }
 @Controller("operations")
 class OperationsController{
- constructor(private readonly ops:Operations){}
- @Public() @Get("status") status(){return this.ops.publicStatus();}
+ constructor(private readonly ops:Operations,private readonly appearance:AppearanceService){}
+ @Public() @Get("status") status(@Query("view") view?:string){return view==="appearance"?this.appearance.getPublicStatusAppearance():this.ops.publicStatus();}
  @Get("templates") @Roles("owner","admin") templates(){return this.ops.listTemplates();}
  @Post("templates") @Roles("owner","admin") saveTemplate(@Body() body:Record<string,unknown>,@CurrentUser() actor:AuthUser){return this.ops.createTemplate(body,actor);}
  @Delete("templates/:template") @Roles("owner","admin") removeTemplate(@Param("template") id:string,@CurrentUser() actor:AuthUser){return this.ops.deleteTemplate(id,actor);}
@@ -167,5 +169,5 @@ class OperationsController{
  @Patch(":id/schedules/:task") toggle(@Param("id") id:string,@Param("task") task:string,@Body() body:{enabled?:unknown},@CurrentUser() actor:AuthUser){return this.ops.toggle(id,task,actor,body?.enabled);}
  @Delete(":id/schedules/:task") remove(@Param("id") id:string,@Param("task") task:string,@CurrentUser() actor:AuthUser){return this.ops.remove(id,task,actor);}
 }
-@Module({imports:[ServicesModule,NodesModule,BackupsModule,AuditModule],controllers:[OperationsController],providers:[Operations]})
+@Module({imports:[ServicesModule,NodesModule,BackupsModule,AuditModule,AppearanceModule],controllers:[OperationsController],providers:[Operations]})
 export class OperationsModule{}

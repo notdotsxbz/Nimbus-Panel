@@ -10,6 +10,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$tmp/www"
 cp installer/status-site/{index.html,status.css,status.js} "$tmp/www/"
+cp apps/web/public/icon.svg "$tmp/www/icon.svg"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 {
   printf 'pid %s/nginx.pid;\nerror_log %s/error.log;\nevents {}\nhttp {\n' "$tmp" "$tmp"
@@ -25,6 +26,7 @@ curl -fsS "$base/" | grep -Fq '<title>Service Status'
 curl -fsSI "$base/" | grep -Eq '^HTTP/[0-9.]+ 200'
 curl -fsS "$base/status.css" >/dev/null
 curl -fsS "$base/status.js" >/dev/null
+curl -fsS "$base/icon.svg" | grep -Fq "<svg"
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/login")" == 404 ]]
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/operations/templates")" == 404 ]]
 echo 'Real Nginx public status homepage and assets passed.'
