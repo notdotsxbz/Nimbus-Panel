@@ -648,3 +648,49 @@ sweep; records without a matching Nimbus reservation require manual review.
 
 ### Minecraft service access and optional game edge
 New Minecraft services request one managed subdomain automatically after installation and allocation, given valid DNS settings. Admins can choose the label when assigning a service; legacy aliases remain until removed. Owners can grant/revoke existing customer access per service in the Users tab. Overview is implicit, and file/console/plugin/backup access can expose or modify server data. For optional AWS TCP ingress, see [AWS Minecraft edge deployment](docs/aws-minecraft-edge.md); it requires real AWS infrastructure and origin firewall isolation, not just a panel toggle.
+
+
+## Optional Elasticsearch search
+
+Nimbus can use Elasticsearch 8+ REST APIs for relevance, prefix/substring matches
+and fuzzy matching in the admin user, service and software searches, navigation
+palette, and the Modrinth plugin/mod results (including the Discord bridge).
+MongoDB and Modrinth remain the sources of truth. This is an on-demand, bounded
+secondary search cache, not a full catalog mirror or a replacement for database
+pagination.
+
+1. Provision a private Elasticsearch cluster with a trusted TLS certificate.
+   In production, an HTTPS URL and an encoded Elasticsearch API key are required.
+   Keep port 9200 private; never expose the cluster to browsers or commit credentials.
+2. Give the key only permissions for the dedicated index below: create_index,
+   read, write, delete, and maintenance operations needed for refresh and cleanup.
+   Use an isolated index per Nimbus deployment.
+3. Add these to the API environment (for installer deployments, `/opt/nimbus/.env`):
+
+   ```dotenv
+   ELASTICSEARCH_URL=https://your-private-elasticsearch:9200
+   ELASTICSEARCH_API_KEY=your-encoded-api-key
+   ELASTICSEARCH_INDEX=nimbus-search-v1
+   ```
+
+4. Restart the API (`sudo systemctl restart nimbus-api`) or recreate the Docker
+   Compose API container. The index is created lazily during the first search.
+   If the cluster is unavailable, misconfigured, or disabled, the original search
+   behavior remains available; no account or installation operation depends on it.
+
+Elasticsearch receives only the selected searchable fields of currently authorized
+records (including usernames and email addresses for staff user searches). Treat
+the index as private personal data; do not connect an untrusted cluster. Credentials,
+OTP values, full user records, service secrets, and installed artifacts are never
+indexed. Stale snapshots cannot be returned and are pruned after one day on a
+best-effort basis; configure cluster-level retention and delete the dedicated index
+when disabling the integration permanently. MongoDB still rechecks active users
+before returning them. The bounded user cache supports up to 5,000 active accounts
+per search; larger installations fall back to database search. Existing service
+list limits and category/version filters remain in place.
+
+Modrinth still controls catalog coverage, compatibility and pagination; Elasticsearch
+reranks the compatible result page returned by Modrinth. When a panel search
+gets no matches upstream, Nimbus also searches up to 100 popular compatible
+projects for typo matches. This is not a full Modrinth mirror. Installation still validates versions
+and checksums exactly as before.

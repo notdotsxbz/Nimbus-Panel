@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, currentUser } from "@/lib/api";
+import { applySearchIds, useSearchIds } from "@/lib/search";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 
 interface ServiceRow {
@@ -319,7 +320,8 @@ export default function AdminServices() {
     finally { await load(); setWorkingId(null); }
   };
 
-  const visibleServices = services.filter(service => {
+  const searchIds = useSearchIds("/services/search", search, JSON.stringify(services.map(s => [s._id, s.name, s.ownerId])));
+  const visibleServices = applySearchIds(services, searchIds, service => service._id, service => {
     const ownerId = typeof service.ownerId === "object" ? service.ownerId?._id : service.ownerId;
     const owner = typeof service.ownerId === "object" ? service.ownerId?.username : users.find(user => user._id === ownerId)?.username;
     const query = search.trim().toLowerCase();

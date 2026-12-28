@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { NavigationSearchController } from "./common/navigation-search.controller";
 import { ConfigModule } from "@nestjs/config";
 import { MongooseModule } from "@nestjs/mongoose";
 import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
@@ -62,6 +63,7 @@ import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.
     DiscordBridgeModule,
     MetricsHistoryModule,
   ],
+  controllers: [NavigationSearchController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
