@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import axios from "axios";
-import { elasticEnabled, rankPluginHits } from "../../common/elastic-search";
+import { rankPluginHits } from "../../common/elastic-search";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { NodesService } from "../nodes/nodes.service";
@@ -65,12 +65,12 @@ export class MinecraftPluginsController {
     const data=await this.query("/search",{query:q.slice(0,100),limit:20,offset:start,facets});
     // A miss upstream can still find a typo match in a bounded set of popular,
     // compatible projects. Never relax the version/loader/server-side facets.
-    if(data.total_hits===0 && q.trim() && elasticEnabled()) {
+    if(data.total_hits===0 && q.trim()) {
       try {
         const popular=await this.query("/search",{query:"",limit:100,offset:0,index:"downloads",facets});
         const matched=await rankPluginHits(Array.isArray(popular.hits)?popular.hits:[],q,false);
         return {hits:matched.slice(start,start+20),total:matched.length};
-      } catch { /* Upstream empty result remains valid if the optional expansion fails. */ }
+      } catch { /* Upstream empty result remains valid if the bounded expansion fails. */ }
     }
     const hits = Array.isArray(data.hits) ? data.hits : [];
     return {hits:await rankPluginHits(hits,q),total:data.total_hits??0};
