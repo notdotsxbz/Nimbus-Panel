@@ -10,7 +10,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import * as bcrypt from "bcryptjs";
 import { env } from "../../config/env";
-import { elasticEnabled, literalSearch, searchRows, SEARCH_LIMIT } from "../../common/elastic-search";
+import { literalSearch, searchRows, SEARCH_LIMIT } from "../../common/elastic-search";
 import { AuditService } from "../audit/audit.service";
 import { User, UserDocument } from "./user.schema";
 
@@ -338,7 +338,7 @@ export class UsersService implements OnModuleInit {
   async search(q: string, limit = 25, skip = 0) {
     if (!q) return this.list({}, limit, skip);
     // Project only public-to-staff search fields, never credentials or OTP data.
-    if (elasticEnabled()) {
+    {
       const candidates = await this.users.find({ deletedAt: { $exists: false } })
         .select("_id email username").sort({ createdAt: -1 }).limit(SEARCH_LIMIT + 1).lean();
       if (candidates.length <= SEARCH_LIMIT) {
