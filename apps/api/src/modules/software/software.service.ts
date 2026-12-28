@@ -1,3 +1,4 @@
+import { searchRows } from "../../common/elastic-search";
 import { HOSTING_PRESETS, EXISTING_IMAGES, releaseChannel, parseUbuntuLts, OS_RELEASE_PAGES, parseOsReleasePage } from "./hosting-presets";
 import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationRequestTimeout, loaderGameVersion } from "./minecraft-runtime";
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
@@ -212,6 +213,12 @@ export class SoftwareService implements OnModuleInit, OnModuleDestroy {
     await this.audit.log({ actorId: actor.id, action: "software.sync.retry_requested", targetType: "software", targetId: job.softwareId.toString(), detail: job._id.toString(), sensitive: true });
     return job;
   }
+  async searchIds(q: string) {
+    const rows = await this.catalog.find().select("_id name identifier dockerImage description").sort({ name: 1 }).lean();
+    const ranked = await searchRows("software", rows, q, row => String(row._id), row => [row.name, row.identifier, row.dockerImage, row.description]);
+    return { ids: ranked.map(row => String(row._id)) };
+  }
+
   async list() {
     const catalog = await this.catalog.find().sort({ name: 1 }).lean();
     if (!catalog.length) return catalog;

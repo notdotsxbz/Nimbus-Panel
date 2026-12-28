@@ -10,6 +10,10 @@ export class SoftwareController {
   @Roles("owner", "admin")
   list() { return this.software.list(); }
 
+  @Get("search")
+  @Roles("owner", "admin")
+  search(@Query("q") q = "") { return this.software.searchIds(q); }
+
   @Post("operations/:operationId/cleanup")
   @Roles("owner", "admin")
   cleanupPreviousContainer(@Param("operationId") operationId: string, @CurrentUser() actor: AuthUser) { return this.software.cleanupPreviousContainer(operationId, actor); }

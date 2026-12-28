@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
 import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { ServicesService } from "./services.service";
 
@@ -9,6 +9,12 @@ export class ServicesController {
   @Get()
   list(@CurrentUser() user: AuthUser) {
     return this.services.listLive(user);
+  }
+
+  @Get("search")
+  @Roles("owner", "admin", "staff")
+  search(@CurrentUser() user: AuthUser, @Query("q") q = "") {
+    return this.services.searchIds(user, q);
   }
 
   @Get("stats")
