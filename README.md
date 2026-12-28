@@ -650,6 +650,10 @@ sweep; records without a matching Nimbus reservation require manual review.
 New Minecraft services request one managed subdomain automatically after installation and allocation, given valid DNS settings. Admins can choose the label when assigning a service; legacy aliases remain until removed. Owners can grant/revoke existing customer access per service in the Users tab. Overview is implicit, and file/console/plugin/backup access can expose or modify server data. For optional AWS TCP ingress, see [AWS Minecraft edge deployment](docs/aws-minecraft-edge.md); it requires real AWS infrastructure and origin firewall isolation, not just a panel toggle.
 
 
+## Built-in smart search (no additional service)
+
+Nimbus defaults to dependency-free, server-side local smart search. It ranks exact, prefix and substring matches, supports adjacent-character typos and short edit distances, case/accent normalization and multi-word matches. It works in admin users, services, software, navigation and compatible Modrinth plugin/mod results, including Discord. No API key, external search process, additional database or persistent search index is needed. For small databases, leave `ELASTICSEARCH_URL` and `ELASTICSEARCH_API_KEY` empty; no migration is required. Fuzzy ranking is bounded to 5,000 authorized candidates and a fixed per-query edit-distance work budget; larger user collections use the existing paginated database search. All results are drawn from the current authorized candidate list. Modrinth remains the plugin catalog; an upstream miss can look at up to 100 popular compatible projects, not the entire catalog.
+
 ## Optional Elasticsearch search
 
 Nimbus can use Elasticsearch 8+ REST APIs for relevance, prefix/substring matches
@@ -675,8 +679,8 @@ pagination.
 
 4. Restart the API (`sudo systemctl restart nimbus-api`) or recreate the Docker
    Compose API container. The index is created lazily during the first search.
-   If the cluster is unavailable, misconfigured, or disabled, the original search
-   behavior remains available; no account or installation operation depends on it.
+   If the cluster is unavailable, misconfigured, or disabled, the built-in local smart search
+   remains available; no account or installation operation depends on it.
 
 Elasticsearch receives only the selected searchable fields of currently authorized
 records (including usernames and email addresses for staff user searches). Treat
@@ -690,7 +694,7 @@ per search; larger installations fall back to database search. Existing service
 list limits and category/version filters remain in place.
 
 Modrinth still controls catalog coverage, compatibility and pagination; Elasticsearch
-reranks the compatible result page returned by Modrinth. When a panel search
+or the built-in local search reranks the compatible result page returned by Modrinth. When a panel search
 gets no matches upstream, Nimbus also searches up to 100 popular compatible
 projects for typo matches. This is not a full Modrinth mirror. Installation still validates versions
 and checksums exactly as before.
