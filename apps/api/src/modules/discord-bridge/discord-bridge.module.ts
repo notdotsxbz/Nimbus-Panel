@@ -345,8 +345,23 @@ export class DiscordBridge {
       const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
       const data=await response.json() as {hits?:any[];total_hits?:number};
-      const hits = await rankPluginHits((data.hits??[]).slice(0,10), query);
-      return {data:{total:data.total_hits??0,hits:hits.map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
+      let hits = await rankPluginHits(Array.isArray(data.hits)?data.hits.slice(0,10):[], query);
+      let total=data.total_hits??0;
+      // Keep all compatibility facets; only expand the bounded popular candidate set on a miss.
+      if(total===0 && hits.length===0){
+        try{
+          url.searchParams.set("query","");
+          url.searchParams.set("limit","100");
+          url.searchParams.set("index","downloads");
+          const popular=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(5000)});
+          if(popular.ok){
+            const body=await popular.json() as {hits?:any[]};
+            const matched=await rankPluginHits(Array.isArray(body.hits)?body.hits.slice(0,100):[],query,false);
+            total=matched.length;hits=matched.slice(0,10);
+          }
+        }catch{ /* Preserve the original valid empty result. */ }
+      }
+      return {data:{total,hits:hits.map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
     }
     if(action==="install"){
       const requested=typeof body.plugin==="string"?body.plugin.trim():"";
