@@ -15,6 +15,7 @@ interface ServiceRow {
   ramMb: number;
   diskGb: number;
   expiresAt?: string;
+  expiryPausedAt?: string | null;
   subdomain?: string;
 }
 
@@ -81,7 +82,7 @@ export default function CustomerDashboard() {
                   <div className="flex justify-between truncate"><dt>Domain</dt><dd className="font-mono">{s.subdomain}</dd></div>
                 ) : null}
                 {s.expiresAt ? (
-                  <div className="flex justify-between"><dt>Expires</dt><dd>{new Date(s.expiresAt).toLocaleDateString()}</dd></div>
+                  <div className="flex justify-between"><dt>Expires</dt><dd>{s.expiryPausedAt?"Paused · Node offline":new Date(s.expiresAt).toLocaleDateString()}</dd></div>
                 ) : null}
               </dl>
               <Link href={`/dashboard/services/${s._id}`} className="btn-primary mt-5">

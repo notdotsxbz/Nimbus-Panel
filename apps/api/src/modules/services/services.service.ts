@@ -14,6 +14,7 @@ import { NodesService } from "../nodes/nodes.service";
 import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
+import { nodeOutageAt, planExpired, planDeadline, visiblePause } from "./plan-clock";
 import { User, UserDocument } from "../users/user.schema";
 
 export const PLAN_DAY_MS = 86_400_000;
@@ -143,7 +144,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private async runExpirySweep() {
     if (this.sweeping) return;
     this.sweeping = true;
-    try { await this.expireSweep(); }
+    try { await this.nodes.pauseOfflinePlans(); await this.expireSweep(); }
     catch (error) { console.error("Service expiry sweep failed", error); }
     finally { this.sweeping = false; }
   }
@@ -159,7 +160,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** Customers see only their own services; staff sees all. */
   async listFor(user: AuthUser, filter: Record<string, unknown> = {}, permission?: ServicePermission) {
-    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { $and: [filter, permission ? {$or:[{ownerId:new Types.ObjectId(user.id)},{type:"minecraft",subscriptionStatus:"active",deletionPending:{$ne:true},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}],delegates:{$elemMatch:{userId:new Types.ObjectId(user.id),permissions:permission}}}]} : {ownerId:new Types.ObjectId(user.id)}] };
+    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { $and: [filter, permission ? {$or:[{ownerId:new Types.ObjectId(user.id)},{type:"minecraft",subscriptionStatus:"active",deletionPending:{$ne:true},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}},{expiryPausedAt:{$ne:null},$expr:{$gt:["$expiresAt","$expiryPausedAt"]}}],delegates:{$elemMatch:{userId:new Types.ObjectId(user.id),permissions:permission}}}]} : {ownerId:new Types.ObjectId(user.id)}] };
     return this.services.find(query).populate("nodeId", "name location online").limit(200);
   }
 
@@ -169,11 +170,13 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const nodes = new Map(await Promise.all([...new Set(nodeIds)].map(async id =>
       [id, await this.nodes.get(id).catch(() => null)] as const)));
     return rows.map((row, index) => {
-      const runtimeStatus = serviceRuntimeStatus(row, nodes.get(nodeIds[index]) ?? null);
+      const node=nodes.get(nodeIds[index])??null;
+      const runtimeStatus = serviceRuntimeStatus(row, node);
+      const expiryPausedAt=visiblePause(row,node);
       if (user && !isStaffRole(user.role) && String(row.ownerId) !== user.id) {
-        return {_id:row._id,name:row.name,type:row.type,status:row.status,runtimeStatus,ramMb:row.ramMb,diskGb:row.diskGb,cpuPercent:row.cpuPercent,software:row.software,softwareVersion:row.softwareVersion,expiresAt:row.expiresAt,access:{delegated:true,permissions:delegatedPermissions(row,user.id)}};
+        return {_id:row._id,name:row.name,type:row.type,status:row.status,runtimeStatus,ramMb:row.ramMb,diskGb:row.diskGb,cpuPercent:row.cpuPercent,software:row.software,softwareVersion:row.softwareVersion,expiresAt:row.expiresAt,expiryPausedAt,access:{delegated:true,permissions:delegatedPermissions(row,user.id)}};
       }
-      return {...row.toObject(),runtimeStatus};
+      return {...row.toObject(),runtimeStatus,expiryPausedAt};
     });
   }
 
@@ -304,7 +307,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       }, { $set: { installationLeaseUntil: lease } }, { new: true, sort: { installationQueuedAt: 1 } });
       if (!row) return;
       try {
-        if (row.subscriptionStatus !== "active" || (row.expiresAt && row.expiresAt <= now)) throw new BadRequestException("Service allocation has expired or is inactive.");
+        if (row.subscriptionStatus !== "active" || planExpired(row,now.getTime())) throw new BadRequestException("Service allocation has expired or is inactive.");
         const node = await this.nodes.get(row.nodeId.toString());
         if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - new Date(node.lastHeartbeatAt).getTime() > 60_000) throw new BadRequestException("Compute node is offline or in maintenance; reconnect and retry.");
         const connection = await this.nodes.checkAgent(row.nodeId.toString());
@@ -376,7 +379,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const service = await this.get(id, actor);
     if (service.type !== "minecraft" || !isMinecraftImage(service.dockerImage) || !["online", "offline", "error"].includes(service.status) ||
         service.installationQueuedAt || service.deletionPending || service.subscriptionStatus !== "active" ||
-        (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active supported Minecraft services can change allocations");
+        planExpired(service)) throw new BadRequestException("Only active supported Minecraft services can change allocations");
     const node = await this.nodes.get(String(service.nodeId));
     const connection = await this.nodes.checkAgent(String(service.nodeId));
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000 || !connection.reachable) throw new BadRequestException("Compute node must be reachable and active");
@@ -515,7 +518,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async retryInstall(id: string, actor: AuthUser, background = false) {
     if (!["owner", "admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can retry installation");
     const service = await this.get(id, actor);
-    if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || (service.expiresAt && service.expiresAt <= new Date())) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
+    if (service.replacementAllocationId || service.installationQueuedAt || service.deletionPending || service.status !== "error" || service.containerId || service.subscriptionStatus !== "active" || planExpired(service)) throw new BadRequestException("Only active failed first installations without a confirmed container can be retried");
     const node = await this.nodes.get(service.nodeId.toString());
     if (!node.online || node.status !== "active" || node.maintenanceMode || !node.lastHeartbeatAt || Date.now() - node.lastHeartbeatAt.getTime() > 60_000) throw new BadRequestException("Reconnect the compute node before retrying");
     const versionProbe = service.versionProbe ?? (service.type === "minecraft" && (service.dockerImage.startsWith("itzg/minecraft-server:") || service.dockerImage.startsWith("itzg/minecraft-server@")) ? "minecraft-log" : "");
@@ -543,7 +546,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async power(id: string, action: PowerAction, actor: AuthUser) {
     const service = await this.get(id, actor, action==="reinstall"?"reinstall":"power");
     if (service.installationQueuedAt || service.replacementAllocationId) throw new BadRequestException("Service installation or allocation replacement is pending; administrator must retry the replacement");
-    if (service.expiresAt && service.expiresAt.getTime() <= Date.now()) {
+    if (planExpired(service)) {
       throw new ForbiddenException("Service allocation has expired");
     }
     if (service.subscriptionStatus !== "active") {
@@ -627,25 +630,29 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   private async savePlanExpiry(id: string, actor: AuthUser, expiry: Date | null, extend = false) {
     if (!["owner","admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can change service plans");
-    const service = await this.get(id, actor);
-    if (service.deletionPending) throw new BadRequestException("Deletion has begun; this service cannot be renewed");
-    if (extend) {
-      if (!service.expiresAt) throw new BadRequestException("Unlimited plans do not need renewal");
-      expiry = new Date(Math.max(Date.now(), service.expiresAt.getTime()) + PLAN_MONTH_MS);
-    }
-    // Compare-and-set prevents a renewal from reviving a service claimed for deletion
-    // or overwriting a concurrent renewal. Legacy expired, retained services may be renewed.
-    const update = { $set: {
-      ...(expiry ? { expiresAt: expiry } : {}),
-      ...(service.subscriptionStatus === "expired" ? { subscriptionStatus: "suspended" } : {}),
-    }, ...(expiry ? {} : { $unset: { expiresAt: "" } }) };
-    const updated = await this.services.findOneAndUpdate({
-      _id:service._id, deletionPending:{$ne:true}, expiresAt:service.expiresAt ?? null,
-      subscriptionStatus:service.subscriptionStatus,
-    }, update, {new:true});
-    if (!updated) throw new BadRequestException("The plan changed or deletion started. Refresh and try again.");
-    await this.audit.log({ actorId:actor.id, action:extend?"services.planExtended":"services.expiry", targetType:"service",targetId:id,sensitive:true,detail:expiry?.toISOString() ?? "Unlimited" });
-    return updated;
+    const initial=await this.get(id,actor);
+    if(initial.deletionPending)throw new BadRequestException("Deletion has begun; this service cannot be renewed");
+    return this.nodes.withPlanClock(String(initial.nodeId),async node=>{
+      const now=Date.now();
+      const outage=await this.nodes.pauseNodePlans(node,now);
+      const service=await this.get(id,actor);
+      if(String(service.nodeId)!==String(node._id))throw new BadRequestException("Service node changed. Refresh and try again.");
+      if(service.deletionPending)throw new BadRequestException("Deletion has begun; this service cannot be renewed");
+      if(extend&&!service.expiresAt)throw new BadRequestException("Unlimited plans do not need renewal");
+      const next=planDeadline(service,expiry,extend,now,PLAN_MONTH_MS,outage);
+      const update={$set:{
+        ...(next.expiry?{expiresAt:next.expiry}:{}),
+        ...(next.pausedAt?{expiryPausedAt:next.pausedAt}:{}),
+        ...(service.subscriptionStatus==="expired"?{subscriptionStatus:"suspended"}:{}),
+      },$unset:{...(!next.expiry?{expiresAt:""}:{}),...(!next.pausedAt?{expiryPausedAt:""}:{})}};
+      const updated=await this.services.findOneAndUpdate({
+        _id:service._id,nodeId:service.nodeId,deletionPending:{$ne:true},expiresAt:service.expiresAt??null,
+        expiryPausedAt:service.expiryPausedAt??null,subscriptionStatus:service.subscriptionStatus,
+      },update,{new:true});
+      if(!updated)throw new BadRequestException("The plan changed or deletion started. Refresh and try again.");
+      await this.audit.log({actorId:actor.id,action:extend?"services.planExtended":"services.expiry",targetType:"service",targetId:id,sensitive:true,detail:next.expiry?.toISOString()??"Unlimited"});
+      return updated;
+    });
   }
 
   async extendPlan(id: string, actor: AuthUser) {
@@ -672,7 +679,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async unsuspend(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
     if (service.deletionPending) throw new BadRequestException("Service deletion pending");
-    if (service.expiresAt && service.expiresAt <= new Date()) throw new BadRequestException("Extend the expiry date before unsuspending");
+    if (planExpired(service)) throw new BadRequestException("Extend the expiry date before unsuspending");
     if (service.subscriptionStatus !== "suspended") throw new BadRequestException("Service is not suspended");
     service.subscriptionStatus = "active";
     service.status = "offline";
@@ -829,18 +836,25 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
    * Legacy already-expired/suspended records from the old policy are not retroactively deleted. */
   async expireSweep(): Promise<number> {
     const now = new Date();
-    const filter = { expiresAt: { $lte: now }, subscriptionStatus: { $in: ["active","suspended"] as Service["subscriptionStatus"][] },
+    const filter = { expiresAt: { $lte: now }, expiryPausedAt:null, subscriptionStatus: { $in: ["active","suspended"] as Service["subscriptionStatus"][] },
       installationQueuedAt:null, deletionPending:{$ne:true},
       status:{$nin:["installing","updating","starting","stopping","restarting"] as ServiceStatus[]} };
     const expired = await this.services.find(filter).limit(100);
     let queued = 0;
     for (const service of expired) {
-      const claim = await this.services.findOneAndUpdate({ ...filter, _id:service._id }, {
+      const claim=await this.nodes.withPlanClock(String(service.nodeId),async node=>{
+        const outage=nodeOutageAt(node);
+        if(outage)await this.nodes.pauseNodePlans(node);
+        // An already-ended plan is not revived by an outage; an eligible
+        // paused plan is excluded by the atomic expiryPausedAt guard.
+        const deadline=outage&&outage<now?outage:now;
+        return this.services.findOneAndUpdate({ ...filter, expiresAt:{$lte:deadline}, _id:service._id,nodeId:service.nodeId }, {
         $set: { subscriptionStatus:"expired", deletionPending:true, deletionReason:"expiry",
           deletionRequestedAt:now, deletionNextAttemptAt:now, deletionAttempts:0 },
         $unset: { deletionLeaseUntil:"", deletionError:"", deletionVerifiedAt:"", deletionRequestedBy:"" },
-      }, {new:true});
-      if (!claim) continue; // renewed, deleted, or a lifecycle operation began
+        }, {new:true});
+      }).catch(error=>{if(error instanceof NotFoundException)return null;throw error;});
+      if (!claim) continue; // node unavailable, renewed, deleted, or a lifecycle operation began
       queued++;
       await this.audit.log({action:"services.expiryDeletionRequested",targetType:"service",targetId:service._id.toString(),sensitive:true,detail:"Plan ended; verified deletion queued"});
     }
@@ -857,7 +871,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       this.services.aggregate([{ $group: { _id: "$type", count: { $sum: 1 } } }]),
       this.users.aggregate<{count:number}>([
         {$match:{role:"customer",deletedAt:null}},
-        {$lookup:{from:"services",localField:"_id",foreignField:"ownerId",pipeline:[{$match:{deletionPending:{$ne:true},subscriptionStatus:{$ne:"expired"},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]}},{$limit:1},{$project:{_id:1}}],as:"ownedServices"}},
+        {$lookup:{from:"services",localField:"_id",foreignField:"ownerId",pipeline:[{$match:{deletionPending:{$ne:true},subscriptionStatus:{$ne:"expired"},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}},{expiryPausedAt:{$ne:null},$expr:{$gt:["$expiresAt","$expiryPausedAt"]}}]}},{$limit:1},{$project:{_id:1}}],as:"ownedServices"}},
         {$lookup:{from:"virtual_machines",localField:"_id",foreignField:"ownerId",pipeline:[{$match:{state:"ready"}},{$limit:1},{$project:{_id:1}}],as:"ownedVms"}},
         {$match:{$or:[{"ownedServices.0":{$exists:true}},{"ownedVms.0":{$exists:true}}]}},
         {$count:"count"},

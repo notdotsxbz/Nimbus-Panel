@@ -14,14 +14,14 @@ test("31-day plan months are calculated on the server and validated",()=>{
 });
 test("one month extension preserves remaining time and uses an atomic deletion guard",async()=>{
  const expiry=new Date(Date.now()+5*day);
- const row={_id:new Types.ObjectId(),expiresAt:expiry,subscriptionStatus:"active"};
+ const row={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),expiresAt:expiry,subscriptionStatus:"active"};
  const model={findOneAndUpdate:async(filter,update)=>{
    assert.deepEqual(filter.deletionPending,{$ne:true});
    assert.equal(filter.expiresAt,expiry);
    assert.equal(update.$set.expiresAt.getTime(),expiry.getTime()+31*day);
    return {...row,...update.$set};
  }};
- const service=new ServicesService(model,{},{},{log:async()=>{}});
+ const service=new ServicesService(model,{}, {withPlanClock:async(id,fn)=>fn({_id:id,online:true,lastHeartbeatAt:new Date()}),pauseNodePlans:async()=>null},{log:async()=>{}});
  service.get=async()=>row;
  assert.equal((await service.extendPlan("id",actor)).expiresAt.getTime(),expiry.getTime()+31*day);
  await assert.rejects(service.extendPlan("id",{role:"customer"}),/Only administrators/);
@@ -31,7 +31,7 @@ test("one month extension preserves remaining time and uses an atomic deletion g
  await assert.rejects(service.extendPlan("id",actor),/Unlimited/);
 });
 test("expiry claims only overdue, non-busy finite plans and honors concurrent renewals",async()=>{
- const rows=[{_id:new Types.ObjectId()},{_id:new Types.ObjectId()}];
+ const rows=[{_id:new Types.ObjectId(),nodeId:new Types.ObjectId()},{_id:new Types.ObjectId(),nodeId:new Types.ObjectId()}];
  const audit=[];
  let n=0,queue=0;
  const model={find:filter=>{assert.ok(filter.expiresAt.$lte instanceof Date);assert.deepEqual(filter.subscriptionStatus.$in,["active","suspended"]);assert.equal(filter.installationQueuedAt,null);return{limit:async()=>rows};},
@@ -43,7 +43,7 @@ test("expiry claims only overdue, non-busy finite plans and honors concurrent re
   assert.equal(update.$set.deletionPending,true);
   return ++n===1?rows[0]:null; // renewed between read and claim
  }};
- const service=new ServicesService(model,{}, {},{log:async item=>audit.push(item)});
+ const service=new ServicesService(model,{}, {withPlanClock:async(id,fn)=>fn({_id:id,online:true,lastHeartbeatAt:new Date()}),pauseNodePlans:async()=>null},{log:async item=>audit.push(item)});
  service.runDeletionQueue=async()=>{queue++;};
  assert.equal(await service.expireSweep(),1);
  assert.equal(queue,1);
@@ -93,4 +93,67 @@ test("day durations are validated and calculated without changing legacy months"
  const row=await svc.create(dto,actor,{id:new Types.ObjectId()});
  assert.ok(row.expiresAt.getTime()>=before+7*day&&row.expiresAt.getTime()<=Date.now()+7*day);
  await assert.rejects(svc.create({...dto,durationMonths:1},actor),/Choose only one/);
+});
+
+test("node outage boundary freezes remaining time, including after the original deadline",()=>{
+ const {nodeOutageAt,visiblePause,planExpired}=require("../apps/api/dist/modules/services/plan-clock.js");
+ const last=new Date("2026-01-01T00:00:00Z"),start=new Date(last.getTime()+60000),now=start.getTime()+3*day;
+ const node={online:true,lastHeartbeatAt:last,status:"active"};
+ assert.equal(nodeOutageAt(node,last.getTime()+59999),null);
+ assert.deepEqual(nodeOutageAt(node,now),start);
+ const row={expiresAt:new Date(start.getTime()+2*day),createdAt:new Date(last.getTime()-day),subscriptionStatus:"active"};
+ assert.deepEqual(visiblePause(row,node,now),start);
+ assert.equal(planExpired({...row,expiryPausedAt:start},now),false);
+ assert.equal(visiblePause({...row,expiresAt:start},node,now),null);
+ assert.equal(visiblePause({...row,expiryResumedAt:new Date(now)},node,now),null);
+});
+test("renewing during an outage adds days to frozen time and unlimited clears the pause",()=>{
+ const {planDeadline}=require("../apps/api/dist/modules/services/plan-clock.js");
+ const pausedAt=new Date(1000000),expiry=new Date(pausedAt.getTime()+2*day),now=pausedAt.getTime()+5*day;
+ const plan={expiresAt:expiry,expiryPausedAt:pausedAt};
+ const added=planDeadline(plan,null,true,now,31*day,pausedAt);
+ assert.equal(added.expiry.getTime(),pausedAt.getTime()+33*day);
+ const reset=planDeadline(plan,new Date(now+7*day),false,now,31*day,pausedAt);
+ assert.equal(reset.expiry.getTime(),pausedAt.getTime()+7*day);
+ assert.deepEqual(planDeadline(plan,null,false,now,31*day,pausedAt),{expiry:null,pausedAt:null});
+});
+test("node clock writes pause and resume with atomic database guards and deadline shift",async()=>{
+ const {NodesService}=require("../apps/api/dist/modules/nodes/nodes.service.js");
+ const writes=[],model={collection:{updateMany:async(filter,pipeline)=>{writes.push({filter,pipeline});}}};
+ const svc=new NodesService({},model,{}, {},{});
+ const node={_id:new Types.ObjectId(),online:true,lastHeartbeatAt:new Date(1000)};
+ const outage=await svc.pauseNodePlans(node,100000);
+ assert.equal(outage.getTime(),61000);
+ assert.equal(writes[0].filter.expiryPausedAt,null);
+ assert.deepEqual(writes[0].filter.deletionPending,{$ne:true});
+ assert.deepEqual(writes[0].filter.expiryResumedAt,{$not:{$gte:outage}});
+ const recovery=new Date(200000);
+ await svc.resumeNodePlans(node,recovery);
+ assert.deepEqual(writes[1].pipeline,[{$set:{expiresAt:{$add:["$expiresAt",{$subtract:[recovery,"$expiryPausedAt"]}]},expiryResumedAt:recovery}},{$unset:"expiryPausedAt"}]);
+});
+
+test("heartbeat recovery pauses a missed outage before publishing fresh online status",async()=>{
+ const {NodesService}=require("../apps/api/dist/modules/nodes/nodes.service.js");
+ const calls=[],node={_id:new Types.ObjectId(),online:true,status:"active",lastHeartbeatAt:new Date(Date.now()-120000),save:async()=>{calls.push("heartbeat");}};
+ const svc=new NodesService({findById:async()=>node},{},{},{},{});
+ svc.pauseNodePlans=async()=>{calls.push("pause");};
+ svc.resumeNodePlans=async()=>{calls.push("resume");};
+ await svc.heartbeat(node,{});
+ assert.deepEqual(calls,["pause","resume","heartbeat"]);
+ await svc.heartbeat(node,{});
+ assert.deepEqual(calls,["pause","resume","heartbeat","heartbeat"]);
+});
+test("expiry after outage start is never queued before recovery",async()=>{
+ const now=Date.now(),lastHeartbeatAt=new Date(now-120000);
+ const service={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),expiresAt:new Date(now-10000)};
+ let attempts=0,paused=0;
+ const model={find:()=>({limit:async()=>[service]}),findOneAndUpdate:async(filter)=>{
+  attempts++;
+  assert.equal(filter.expiryPausedAt,null);
+  assert.ok(filter.expiresAt.$lte.getTime()<service.expiresAt.getTime());
+  return null;
+ }};
+ const svc=new ServicesService(model,{}, {withPlanClock:async(_id,fn)=>fn({online:false,lastHeartbeatAt}),pauseNodePlans:async()=>{paused++;}},{log:async()=>assert.fail("must not queue deletion")});
+ assert.equal(await svc.expireSweep(),0);
+ assert.equal(paused,1);assert.equal(attempts,1);
 });
