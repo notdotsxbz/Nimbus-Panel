@@ -5,7 +5,6 @@ import { minecraftRuntime, isMinecraftImage, applyMinecraftMemory, installationR
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import axios from "axios";
-import { searchRows } from "../../common/elastic-search";
 import { Model, Types } from "mongoose";
 import type { PowerAction, ServiceStatus, ServiceType } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
@@ -176,15 +175,6 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       }
       return {...row.toObject(),runtimeStatus};
     });
-  }
-
-  async searchIds(user: AuthUser, q: string) {
-    const rows = await this.listFor(user, {}, "overview");
-    const owners = await this.users.find({ _id: { $in: rows.map(row => row.ownerId) } }).select("_id username").lean();
-    const names = new Map(owners.map(owner => [String(owner._id), owner.username]));
-    const ranked = await searchRows("services", rows, q, row => String(row._id),
-      row => [row.name, String(row._id), String(row.ownerId), names.get(String(row.ownerId))]);
-    return { ids: ranked.map(row => String(row._id)) };
   }
 
   async listLive(user: AuthUser) { return this.runtimeViews(await this.listFor(user, {}, "overview"), user); }

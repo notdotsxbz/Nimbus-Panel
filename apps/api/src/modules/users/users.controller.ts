@@ -5,7 +5,6 @@ import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators"
 import { UsersService } from "./users.service";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { env } from "../../config/env";
-import { normalizeSearch } from "../../common/elastic-search";
 
 @Controller("users")
 export class UsersController {
@@ -35,8 +34,10 @@ export class UsersController {
   @Get()
   @Roles("owner", "admin", "staff")
   list(@Query("q") q?: string, @Query("page") page = "1") {
-    const pageNumber = Math.max(1, Math.min(100000, Number.parseInt(page, 10) || 1));
-    return this.users.search(normalizeSearch(q), 25, (pageNumber - 1) * 25);
+    const filter = q
+      ? { $or: [{ email: new RegExp(q, "i") }, { username: new RegExp(q, "i") }] }
+      : {};
+    return this.users.list(filter, 25, (parseInt(page, 10) - 1) * 25);
   }
 
   @Get(":id")

@@ -5,7 +5,6 @@ import { Model, Types } from "mongoose";
 import type { Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import axios from "axios";
-import { rankPluginHits } from "../../common/elastic-search";
 import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
 import { Public } from "../../common/public.decorator";
 import { User, UserSchema } from "../users/user.schema";
@@ -345,8 +344,7 @@ export class DiscordBridge {
       const response=await fetch(url,{headers:{"User-Agent":"Nimbus-Panel/1.0",...(token?{Authorization:token}:{})},redirect:"error",signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw new ServiceUnavailableException("Modrinth search is unavailable");
       const data=await response.json() as {hits?:any[];total_hits?:number};
-      const hits = await rankPluginHits((data.hits??[]).slice(0,10), query);
-      return {data:{total:data.total_hits??0,hits:hits.map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
+      return {data:{total:data.total_hits??0,hits:(data.hits??[]).slice(0,10).map(hit=>({projectId:hit.project_id,slug:hit.slug,title:hit.title,description:hit.description,downloads:hit.downloads,icon:hit.icon_url}))}};
     }
     if(action==="install"){
       const requested=typeof body.plugin==="string"?body.plugin.trim():"";
