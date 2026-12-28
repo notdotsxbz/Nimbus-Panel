@@ -50,6 +50,9 @@ export class Service {
   @Prop() customDomain?: string;
   @Prop() minecraftAliasId?: string;
   @Prop() expiresAt?: Date;
+  /** While paused, expiresAt is the frozen deadline relative to this instant. */
+  @Prop({type:Date}) expiryPausedAt?: Date;
+  @Prop({type:Date}) expiryResumedAt?: Date;
   @Prop({ default: "active" }) subscriptionStatus!: "active" | "expired" | "suspended";
   @Prop({ type: Map, of: String, default: {} }) recoveryPolicy!: Map<string, string>;
   @Prop({ default: 0 }) crashCount!: number;
@@ -65,6 +68,7 @@ export const ServiceSchema = SchemaFactory.createForClass(Service);
 ServiceSchema.index({ ownerId: 1, type: 1 });
 // No TTL index: expiry must use the verified node deletion queue before releasing allocations.
 ServiceSchema.index({ expiresAt: 1 });
+ServiceSchema.index({ nodeId:1, expiryPausedAt:1, expiresAt:1 });
 ServiceSchema.index({ deletionPending: 1, deletionNextAttemptAt: 1, deletionLeaseUntil: 1 });
 
 ServiceSchema.index({ installationQueuedAt: 1, installationLeaseUntil: 1, status: 1 });

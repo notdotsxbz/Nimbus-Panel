@@ -11,6 +11,7 @@ import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
 import { Node, NodeDocument } from "./node.schema";
 import { Service, ServiceDocument } from "../services/service.schema";
+import { nodeOutageAt, NODE_HEARTBEAT_GRACE_MS } from "../services/plan-clock";
 import { Allocation, AllocationDocument } from "../allocations/allocation.schema";
 
 /** Per-node credential issued at enrollment — hashed, never stored raw. */
@@ -69,6 +70,7 @@ export interface NodeDto {
 
 @Injectable()
 export class NodesService {
+  private readonly planClockLocks=new Map<string,Promise<void>>();
   constructor(
     @InjectModel(Node.name) private readonly nodes: Model<NodeDocument>,
     @InjectModel(Service.name) private readonly services: Model<ServiceDocument>,
@@ -90,6 +92,53 @@ export class NodesService {
     const node = await this.nodes.findById(id);
     if (!node) throw new NotFoundException("Node not found");
     return node;
+  }
+
+  /** Serialize heartbeat recovery, renewal and expiry claims on each compute node. */
+  async withPlanClock<T>(id:string,action:(node:NodeDocument)=>Promise<T>):Promise<T> {
+    const previous=this.planClockLocks.get(id)??Promise.resolve();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const tail=previous.then(()=>gate);
+    this.planClockLocks.set(id,tail);
+    await previous;
+    try { return await action(await this.get(id)); }
+    finally { release();if(this.planClockLocks.get(id)===tail)this.planClockLocks.delete(id); }
+  }
+
+  /** Only finite plans that still had time at outage detection can be paused.
+   * Atomic per-document updates make replay safe after process restarts. */
+  async pauseNodePlans(node:NodeDocument,now=Date.now()) {
+    const outage=nodeOutageAt(node,now);
+    if(!outage)return null;
+    const start={$max:[outage,{$ifNull:["$createdAt",outage]}]};
+    await this.services.collection.updateMany({
+      nodeId:node._id,subscriptionStatus:{$in:["active","suspended"]},deletionPending:{$ne:true},
+      expiresAt:{$type:"date"},expiryPausedAt:null,
+      expiryResumedAt:{$not:{$gte:outage}},
+      $expr:{$gt:["$expiresAt",start]},
+    },[{$set:{expiryPausedAt:start}}]);
+    return outage;
+  }
+
+  /** A single atomic write shifts the deadline and clears the pause. */
+  async resumeNodePlans(node:NodeDocument,at:Date) {
+    await this.services.collection.updateMany({
+      nodeId:node._id,subscriptionStatus:{$in:["active","suspended"]},deletionPending:{$ne:true},
+      expiryPausedAt:{$type:"date",$lte:at},expiresAt:{$type:"date"},
+    },[
+      {$set:{expiresAt:{$add:["$expiresAt",{$subtract:[at,"$expiryPausedAt"]}]},expiryResumedAt:at}},
+      {$unset:"expiryPausedAt"},
+    ]);
+  }
+
+  /** Periodic detection catches outages even when no administrators are online. */
+  async pauseOfflinePlans() {
+    const before=new Date(Date.now()-NODE_HEARTBEAT_GRACE_MS);
+    const nodes=await this.nodes.find({$or:[{online:{$ne:true}},{status:"retired"},{lastHeartbeatAt:{$not:{$gt:before}}}]}).select("_id").lean();
+    for(const node of nodes) {
+      await this.withPlanClock(String(node._id),async current=>{await this.pauseNodePlans(current);});
+    }
   }
 
   /** IP identity is separate from authenticated command access. Neither
@@ -358,14 +407,24 @@ export class NodesService {
     },
   ) {
     if (!hb || typeof hb !== "object") throw new BadRequestException("Heartbeat payload is required");
+    return this.withPlanClock(String(node._id),async current=>{
+    if(current.status==="retired")throw new NotFoundException("Unknown node");
+    node=current;
+    const at=new Date();
+    // Recover even if the node went down and returned between sweep intervals.
+    if(nodeOutageAt(node,at.getTime())){
+      await this.pauseNodePlans(node,at.getTime());
+      await this.resumeNodePlans(node,at);
+    }
     node.online = true;
-    node.lastHeartbeatAt = new Date();
+    node.lastHeartbeatAt = at;
     if (typeof hb.os === "string" && /^[a-z0-9._-]{1,64}$/i.test(hb.os)) node.detectedOs = hb.os.toLowerCase();
     if (typeof hb.osVersion === "string" && /^[a-z0-9._+-]{1,64}$/i.test(hb.osVersion)) node.osVersion = hb.osVersion;
     if (typeof hb.architecture === "string" && /^[a-z0-9_]{1,32}$/i.test(hb.architecture)) node.architecture = hb.architecture.toLowerCase();
     node.lastHeartbeat = { nodeId: node._id!.toString(), at: new Date().toISOString(), ...hb };
     await node.save();
     return { ok: true, maintenanceMode: node.maintenanceMode };
+    });
   }
 
   async setMaintenance(id: string, mode: boolean, actorId: string) {

@@ -19,6 +19,7 @@ interface ServiceRow {
   ownerId: { _id: string; username: string } | string;
   nodeId: { _id: string; name: string } | string;
   expiresAt?: string;
+  expiryPausedAt?: string | null;
   subscriptionStatus?: string;
   installationQueuedAt?: string;
   installationLeaseUntil?: string;
@@ -258,7 +259,7 @@ export default function AdminServices() {
   };
 
   const updateExpiry = async (service: ServiceRow) => {
-    const value = window.prompt("Set duration from today in days (1–3650). Leave blank for unlimited. Finite plans are deleted at expiry.", service.expiresAt ? String(Math.max(1, Math.ceil((new Date(service.expiresAt).getTime() - Date.now()) / 86_400_000))) : "");
+    const value = window.prompt("Set duration from today in days (1–3650). Leave blank for unlimited. Finite plans are deleted at expiry.", service.expiresAt ? String(Math.max(1, Math.ceil((new Date(service.expiresAt).getTime() - (service.expiryPausedAt?Date.parse(service.expiryPausedAt):Date.now())) / 86_400_000))) : "");
     if (value === null) return;
     const days = value.trim() === "" ? null : Number(value);
     if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) { show("Enter 1–3650 days or leave blank for unlimited", "err"); return; }
@@ -273,7 +274,7 @@ export default function AdminServices() {
     setWorkingId(service._id);
     try {
       const updated = await api.post<ServiceRow>(`/services/${service._id}/extend-plan`);
-      setServices(rows => rows.map(row => row._id === updated._id ? {...row, expiresAt: updated.expiresAt, subscriptionStatus:updated.subscriptionStatus} : row));
+      setServices(rows => rows.map(row => row._id === updated._id ? {...row, expiresAt: updated.expiresAt, expiryPausedAt:updated.expiryPausedAt, subscriptionStatus:updated.subscriptionStatus} : row));
       show("Plan extended by 31 days", "ok");
     } catch(err) { show(err instanceof Error ? err.message : "Renewal failed", "err"); }
     finally { setWorkingId(null); }
@@ -370,7 +371,7 @@ export default function AdminServices() {
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
                 <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.runtimeStatus ?? (s.status === "online" ? "unverified" : s.status)} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}{s.deletionReason === "expiry" || s.deletionError?.startsWith("Minecraft DNS removal pending") ? " · auto-retry" : "/3"}</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
-                <td className="px-5 py-3 text-xs">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
+                <td className="px-5 py-3 text-xs">{s.expiryPausedAt ? <span className="text-amber-300">Paused · {Math.max(0,Math.ceil((Date.parse(s.expiresAt??"")-Date.parse(s.expiryPausedAt))/3600000))} h left</span> : s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
                 <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Plan duration</button>{s.expiresAt && <button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void extendPlan(s)}>+31 days</button>}<button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
               </tr>
             ))}
@@ -449,7 +450,7 @@ export default function AdminServices() {
             <input id="s-cpu" name="cpuPercent" type="number" min={10} max={400} defaultValue={100} required className="input" />
           </div>
           {serviceType==="minecraft" && <div className="col-span-2"><label className="label" htmlFor="s-subdomain">Minecraft subdomain (optional)</label><input id="s-subdomain" name="subdomain" className="input" maxLength={63} pattern="[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" placeholder="Optional custom name"/><p className="mt-1 text-xs text-muted">Leave blank to use the manually configured allocation hostname. Automatic port pools can generate a short address. Enter a name only if you want a custom DNS alias.</p></div>}
-          <div className="col-span-2"><label className="label" htmlFor="s-duration">Plan duration (days, optional)</label><input id="s-duration" name="durationDays" type="number" min={1} max={3650} step={1} className="input" placeholder="Leave blank for unlimited" /><p className="mt-1 text-xs text-muted">Each day is 24 hours. Finite services are automatically deleted at expiry.</p></div>
+          <div className="col-span-2"><label className="label" htmlFor="s-duration">Plan duration (days, optional)</label><input id="s-duration" name="durationDays" type="number" min={1} max={3650} step={1} className="input" placeholder="Leave blank for unlimited" /><p className="mt-1 text-xs text-muted">Each day is 24 hours. Time pauses if the compute node goes offline. Finite services are automatically deleted at expiry.</p></div>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced startup settings (optional)</summary><div className="mt-2">
             <label className="label" htmlFor="s-startup">Startup command (optional, one argument per line)</label>
             <textarea id="s-startup" name="startupCommand" rows={2} className="input" placeholder={"npm\nstart"} />

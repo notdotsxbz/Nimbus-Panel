@@ -35,6 +35,7 @@ interface ServiceDetail {
   softwareVersion?: string;
   subdomain?: string;
   expiresAt?: string;
+  expiryPausedAt?: string | null;
   nodeId: { _id?: string; name?: string; ip?: string } | string;
   containerId?: string;
   installationQueuedAt?: string;
@@ -256,9 +257,9 @@ export default function ServicePage() {
               <div className="flex justify-between"><dt className="text-muted">Disk read / write</dt><dd>{metrics?.blockIO ?? "Unavailable"}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Server uptime</dt><dd>{uptime}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Container state</dt><dd>{metrics?.running === undefined ? "Unavailable" : metrics.running ? "Running" : "Stopped"}</dd></div>
-              <div className="space-y-2 border-t border-white/10 pt-3"><dt className="text-muted">Plan time remaining</dt><dd><PlanCountdown expiresAt={service.expiresAt}/></dd></div>
+              <div className="space-y-2 border-t border-white/10 pt-3"><dt className="text-muted">Plan time remaining</dt><dd><PlanCountdown expiresAt={service.expiresAt} expiryPausedAt={service.expiryPausedAt}/></dd></div>
               {service.expiresAt ? (
-                <div className="flex justify-between"><dt className="text-muted">Expires</dt><dd>{new Date(service.expiresAt).toLocaleDateString()}</dd></div>
+                <div className="flex justify-between"><dt className="text-muted">Expires</dt><dd>{service.expiryPausedAt?"Recalculated when node reconnects":new Date(service.expiresAt).toLocaleDateString()}</dd></div>
               ) : null}
             </dl>
           </GlassCard>

@@ -109,8 +109,8 @@ export class DiscordBridge {
     return {data:{username:actor.username,linked:true,enabled:true,two_factor_enabled:true,verified:Date.now()-verifiedAt.getTime()<=RECENT,verified_at:verifiedAt.toISOString()}};
   }
   async unlink(discordId:string){const {actor}=await this.actor(discordId);return this.panelUnlink(actor);}
-  private summary(s:{_id:unknown;name:string;type:string;status:string;runtimeStatus?:string;ramMb:number;diskGb:number;cpuPercent:number;expiresAt?:Date}){
-    return {id:s.name,name:s.name,type:s.type,status:s.runtimeStatus??s.status,limits:{memory:s.ramMb+" MB",disk:s.diskGb+" GB",cpu:s.cpuPercent+"%"},expires_at:s.expiresAt??null};
+  private summary(s:{_id:unknown;name:string;type:string;status:string;runtimeStatus?:string;ramMb:number;diskGb:number;cpuPercent:number;expiresAt?:Date;expiryPausedAt?:Date|null}){
+    return {id:s.name,name:s.name,type:s.type,status:s.runtimeStatus??s.status,limits:{memory:s.ramMb+" MB",disk:s.diskGb+" GB",cpu:s.cpuPercent+"%"},expires_at:s.expiresAt??null,expiry_paused_at:s.expiryPausedAt??null,remaining_seconds:s.expiryPausedAt&&s.expiresAt?Math.max(0,Math.ceil((new Date(s.expiresAt).getTime()-new Date(s.expiryPausedAt).getTime())/1000)):null};
   }
   async list(discordId:string){const {actor}=await this.actor(discordId);const visible=await this.services.listFor(actor,{},"overview");const ids=new Set(visible.map(s=>String(s._id)));return {servers:(await this.services.listLive(actor)).filter(s=>ids.has(String(s._id))).map(s=>this.summary(s))};}
   private async owned(idOrName:string,actor:AuthUser,permission:"overview"|"power"|"files"|"console"|"logs"|"players"|"plugins"|"backups"|"software"|"properties"="overview"):Promise<string>{
