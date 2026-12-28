@@ -210,3 +210,38 @@ test("Discord bridge distinguishes expired verification without weakening the fr
  await assert.rejects(bridge.actor("discord",true),e=>e.getResponse().code==="discord_reverification_required");
  assert.equal((await bridge.actor("discord",false)).actor.id,"test");
 });
+
+test("panel and Discord plugin search recover typos without Elasticsearch and retain compatibility facets",async()=>{
+ const {DiscordBridge}=require("../apps/api/dist/modules/discord-bridge/discord-bridge.module.js");
+ const previousUrl=process.env.ELASTICSEARCH_URL; delete process.env.ELASTICSEARCH_URL;
+ const service={type:"minecraft",software:"minecraft-paper",softwareVersion:"1.21.4",name:"testing",status:"active",nodeId:"node"};
+ const response={hits:[{project_id:"via",title:"ViaVersion",slug:"viaversion"},{project_id:"other",title:"Other"}],total_hits:2};
+ const controller=new MinecraftPluginsController({get:async()=>service},{},{},{});
+ let firstFacets;
+ controller.query=async(path,params)=>{
+   assert.equal(path,"/search");
+   assert.ok(JSON.parse(params.facets).some(f=>f.includes("versions:1.21.4")));
+   if(params.query){firstFacets=params.facets;return {hits:[],total_hits:0};}
+   assert.equal(params.facets,firstFacets);assert.equal(params.limit,100);return response;
+ };
+ const bridge=Object.create(DiscordBridge.prototype);
+ bridge.actor=async()=>({actor});bridge.owned=async()=> "service";bridge.services={get:async()=>service};
+ bridge.serviceNode=async()=>({});bridge.integrations={modrinthToken:async()=>null};
+ const original=globalThis.fetch;
+ let discordFacets;
+ globalThis.fetch=async(url)=>{
+   const params=new URL(url).searchParams;
+   if(params.get("query")){discordFacets=params.get("facets");return Response.json({hits:[],total_hits:0});}
+   assert.equal(params.get("facets"),discordFacets);assert.equal(params.get("limit"),"100");
+   return Response.json(response);
+ };
+ try{
+   const panel=await controller.search("service",actor,"viaverison","0","plugins");
+   assert.deepEqual(panel.hits.map(h=>h.project_id),["via"]);assert.equal(panel.total,1);
+   const discord=await bridge.plugins("discord","testing",{action:"search",query:"viaverison"});
+   assert.deepEqual(discord.data.hits.map(h=>h.projectId),["via"]);assert.equal(discord.data.total,1);
+ }finally{
+   globalThis.fetch=original;
+   if(previousUrl===undefined)delete process.env.ELASTICSEARCH_URL;else process.env.ELASTICSEARCH_URL=previousUrl;
+ }
+});
