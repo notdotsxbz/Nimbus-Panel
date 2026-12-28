@@ -15,7 +15,7 @@ import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
 import { User, UserDocument } from "./user.schema";
 
-type LoginSession={_id:string;userId:string;tokenVersion:number;device:string;createdAt:Date;expiresAt:Date;revokedAt?:Date};
+type LoginSession={_id:string;userId:string;tokenVersion:number;device:string;createdAt:Date;expiresAt:Date;revokedAt?:Date|null};
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 
 @Injectable()

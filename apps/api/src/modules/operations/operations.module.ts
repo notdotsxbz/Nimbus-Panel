@@ -15,7 +15,7 @@ import { AuditModule } from "../audit/audit.module";
 import { AuditService } from "../audit/audit.service";
 import { diagnoseLogs, isScheduleAction, scheduleInterval, validConsoleCommand, type Finding } from "./operations-rules";
 
-type Schedule={_id:string;serviceId:string;creatorId:string;action:"restart"|"backup"|"console";command?:string;intervalMinutes:number;enabled:boolean;nextRunAt:Date;leaseUntil?:Date;leaseId?:string;lastRunAt?:Date;lastResult?:string;createdAt:Date};
+type Schedule={_id:string;serviceId:string;creatorId:string;action:"restart"|"backup"|"console";command?:string;intervalMinutes:number;enabled:boolean;nextRunAt:Date;leaseUntil?:Date|null;leaseId?:string;lastRunAt?:Date;lastResult?:string;createdAt:Date};
 type PublicNode={key:string;state:"online"|"offline"|"maintenance"};
 type StatusSample={_id:string;at:Date;nodes:PublicNode[];maintenance:boolean;state:string};
 type Template={_id:string;name:string;type:string;softwareId:string;versionId:string;ramMb:number;diskGb:number;cpuPercent:number;durationDays?:number;createdAt:Date};

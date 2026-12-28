@@ -57,6 +57,11 @@ test("ON and OFF change live HTTP access, verification, edge rule, and audit", a
     assert.equal((await get("/api/v1/services")).status,403);
     assert.equal((await get("/api/v1/protection/admin")).status,403);
     assert.equal((await get("/api/v1/protection/status")).status,200);
+    assert.equal((await get("/api/v1/operations/status")).status,200);
+    assert.equal((await original(base+"/api/v1/operations/status",{method:"HEAD"})).status,200);
+    assert.equal((await original(base+"/api/v1/operations/status",{method:"POST"})).status,403);
+    assert.equal((await get("/api/v1/operations/status/extra")).status,403);
+    assert.equal((await get("/api/v1/operations/templates")).status,403);
     assert.equal((await get("/api/v1/portal/intro")).status,200);
     assert.equal((await get("/api/v1/portal/intro/media/video/12345678-1234-4123-8123-123456789abc")).status,200);
     assert.equal((await get("/api/v1/portal/intro/settings")).status,403);
