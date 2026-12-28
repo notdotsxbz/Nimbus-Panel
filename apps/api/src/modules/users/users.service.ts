@@ -90,6 +90,19 @@ export class UsersService implements OnModuleInit {
     return this.users.findById(id);
   }
 
+  /** Only the identifiers needed to select an existing customer; exclude archived accounts. */
+  async listAssignableCustomers(query: string, page: number) {
+    const limit=25;
+    const filter: Record<string,unknown>={role:"customer",deletedAt:{$exists:false}};
+    if(query){
+      const literal=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"i");
+      filter.$or=[{username:literal},{email:literal}];
+    }
+    const rows=await this.users.find(filter).select("_id username email").sort({username:1,_id:1})
+      .skip((page-1)*limit).limit(limit+1).maxTimeMS(3000).lean();
+    return {items:rows.slice(0,limit),page,hasMore:page<10000&&rows.length>limit};
+  }
+
   async createFirebaseUser(uid: string, email: string, displayName?: string, requestedUsername?: string, registrationEmailOtpPending = false) {
     const normalizedEmail = email.toLowerCase().trim();
     const username = requestedUsername?.trim().toLowerCase();

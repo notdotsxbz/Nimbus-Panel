@@ -40,6 +40,16 @@ export class UsersController {
     return this.users.list(filter, 25, (parseInt(page, 10) - 1) * 25);
   }
 
+  /** Separate, minimal customer directory for service assignment. */
+  @Get("assignable")
+  @Roles("owner", "admin")
+  assignable(@Query("q") q?: string, @Query("page") page = "1") {
+    const query=typeof q==="string"?q.trim().slice(0,150):"";
+    const requested=typeof page==="string"?Number(page):1;
+    const current=Number.isFinite(requested)?Math.max(1,Math.min(10000,Math.floor(requested))):1;
+    return this.users.listAssignableCustomers(query,current);
+  }
+
   @Get(":id")
   @Roles("owner", "admin", "staff")
   get(@Param("id") id: string) {
