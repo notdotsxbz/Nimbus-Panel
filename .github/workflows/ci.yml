@@ -72,6 +72,11 @@ jobs:
       - name: Build api
         run: npm run build --workspace @nimbus/api
 
+      - name: Public status Nginx smoke test
+        run: |
+          if ! command -v nginx >/dev/null; then sudo apt-get update && sudo apt-get install -y nginx; fi
+          bash tests/public-status-nginx.sh
+
       - name: Minecraft management regression tests
         run: node --test tests/minecraft-customer-management.test.mjs tests/minecraft-software-selection.test.mjs tests/monthly-plans.test.mjs tests/paper-download-resolution.test.mjs tests/service-deletion.test.mjs tests/under-attack.test.mjs tests/protection-web.test.mjs tests/customer-portal.test.mjs tests/assign-customer.test.mjs tests/operations-rules.test.mjs tests/public-status-site.test.mjs
 
