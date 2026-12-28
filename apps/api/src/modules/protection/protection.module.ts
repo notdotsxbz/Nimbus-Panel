@@ -129,7 +129,9 @@ export class ProtectionService {
         if(total>=3000||(!internalStatus&&count>=limit)){res.setHeader("Retry-After","60");res.status(429).json({message:"Too many requests. Retry shortly."});return;}
         total++;if(!internalStatus)clients.set(key,count+1);
         const publicIntro=(method==="GET"||method==="HEAD")&&(path==="/api/v1/portal/intro"||/^\/api\/v1\/portal\/intro\/media\/(?:video|audio)\/[a-f0-9-]{36}$/.test(path));
-        if(publicIntro||(method==="GET"&&path==="/api/v1/protection/status")||(method==="POST"&&path==="/api/v1/protection/verify")||machineRoute(method,path)||validClearance(req.headers.cookie,state.epoch)){next();return;}
+        // Anonymous, read-only status is deliberately available during attack mode; the limits above still apply.
+        const publicStatus=(method==="GET"||method==="HEAD")&&path==="/api/v1/operations/status";
+        if(publicIntro||publicStatus||(method==="GET"&&path==="/api/v1/protection/status")||(method==="POST"&&path==="/api/v1/protection/verify")||machineRoute(method,path)||validClearance(req.headers.cookie,state.epoch)){next();return;}
         // Machine clients cannot complete Turnstile. Require the bridge's own
         // authentication before passing its narrowly scoped requests onward.
         const discordId=req.headers["x-discord-user-id"];

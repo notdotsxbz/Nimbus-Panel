@@ -543,8 +543,9 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Start / stop / restart / reinstall with state validation and real node confirmation. */
-  async power(id: string, action: PowerAction, actor: AuthUser) {
+  async power(id: string, action: PowerAction, actor: AuthUser, autoRecovery=false) {
     const service = await this.get(id, actor, action==="reinstall"?"reinstall":"power");
+    if(autoRecovery&&(action!=="start"||service.status!=="online"||!service.crashProtectionEnabled))throw new BadRequestException("Automatic recovery is no longer eligible");
     if (service.installationQueuedAt || service.replacementAllocationId) throw new BadRequestException("Service installation or allocation replacement is pending; administrator must retry the replacement");
     if (planExpired(service)) {
       throw new ForbiddenException("Service allocation has expired");
@@ -575,7 +576,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     const nextStatus =
       action === "start" ? "starting" : action === "stop" ? "stopping" : action === "restart" ? "restarting" : "installing";
-    const locked = await this.services.updateOne({_id:service._id,status:before,deletionPending:{$ne:true}},{$set:{status:nextStatus,containerAbsentVerified:false}});
+    const locked = await this.services.updateOne({_id:service._id,status:before,deletionPending:{$ne:true},...(autoRecovery?{crashProtectionEnabled:true}:{} )},{$set:{status:nextStatus,containerAbsentVerified:false}});
     if (!locked.modifiedCount) throw new BadRequestException("Service state changed or deletion pending");
     service.status = nextStatus;
     service.containerAbsentVerified = false;
@@ -601,6 +602,21 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       sensitive: action === "reinstall",
     });
     return service;
+  }
+
+  /** Serialize a stopped-server plugin update against normal power actions. */
+  async withStoppedFileUpdate<T>(id:string,actor:AuthUser,operation:(service:ServiceDocument,node:Awaited<ReturnType<NodesService["get"]>>)=>Promise<T>):Promise<T>{
+    const service=await this.get(id,actor,"plugins");
+    if(service.type!=="minecraft"||service.status!=="offline"||service.deletionPending||service.installationQueuedAt||service.subscriptionStatus!=="active"||planExpired(service))throw new BadRequestException("Stop the active Minecraft server before updating plugins");
+    const node=await this.nodes.get(String(service.nodeId));
+    if(!node.online||node.status!=="active"||node.maintenanceMode||!node.lastHeartbeatAt||Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000)throw new BadRequestException("Compute node unavailable");
+    const locked=await this.services.updateOne({_id:service._id,status:"offline",nodeId:service.nodeId,deletionPending:{$ne:true},installationQueuedAt:null,subscriptionStatus:"active"},{$set:{status:"updating"}});
+    if(!locked.modifiedCount)throw new BadRequestException("Service state changed");
+    try{
+      const metric=await this.nodes.agentCall(node,`/services/${service._id}/metrics`,undefined,"GET",10000);
+      if(metric?.running!==false)throw new BadRequestException("Node did not verify that the container is stopped");
+      return await operation(service,node);
+    }finally{await this.services.updateOne({_id:service._id,status:"updating",nodeId:service.nodeId},{$set:{status:"offline"}});}
   }
 
   /** Owner-only reassignment controls which customer can access this service. */

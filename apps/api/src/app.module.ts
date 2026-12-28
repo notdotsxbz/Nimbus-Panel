@@ -28,6 +28,7 @@ import { VirtualizationModule } from "./modules/virtualization/virtualization.mo
 import { DiscordBridgeModule } from "./modules/discord-bridge/discord-bridge.module";
 import { ExternalApiModule } from "./modules/external-api/external-api.module";
 import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.module";
+import { OperationsModule } from "./modules/operations/operations.module";
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { MetricsHistoryModule } from "./modules/metrics-history/metrics-history.
     ExternalApiModule,
     DiscordBridgeModule,
     MetricsHistoryModule,
+    OperationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

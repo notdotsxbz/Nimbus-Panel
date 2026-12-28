@@ -47,7 +47,7 @@ export class JwtAuthGuard implements CanActivate {
     const token = bearer ?? (cookieMatch ? decodeURIComponent(cookieMatch[1]) : undefined);
     if (!token) throw new UnauthorizedException("Missing session token");
 
-    let payload: { sub?: string; tokenVersion?: number; iat?: number; email?: string; username?: string; role?: Role; mustChangePassword?: boolean; discordMfaVerified?: boolean };
+    let payload: { sub?: string; sid?:string; tokenVersion?: number; iat?: number; email?: string; username?: string; role?: Role; mustChangePassword?: boolean; discordMfaVerified?: boolean };
     try {
       payload = await this.jwt.verifyAsync(token, { secret: env.jwtSecret });
     } catch {
@@ -62,6 +62,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException("Session revoked");
     }
 
+    if(payload.sid!==undefined&&(typeof payload.sid!=="string"||!await this.users.sessionActive(payload.sub,payload.sid,tokenVersion).catch(()=>false)))throw new UnauthorizedException("Session revoked");
     await this.maintenance.assertAccess(payload.role ?? "customer");
     req.user = {
       id: payload.sub,
@@ -70,6 +71,7 @@ export class JwtAuthGuard implements CanActivate {
       role: payload.role ?? "customer",
       mustChangePassword: payload.mustChangePassword,
       sessionIssuedAt: payload.iat,
+      sessionId:payload.sid,
       sessionTokenVersion: tokenVersion,
       discordMfaVerified: payload.discordMfaVerified===true,
     };

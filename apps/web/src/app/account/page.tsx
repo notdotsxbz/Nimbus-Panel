@@ -1,4 +1,5 @@
 "use client";
+import { LoginSessions } from "@/components/login-sessions";
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -184,6 +185,7 @@ export default function AccountSettings() {
       </GlassCard>
 
       <DiscordMfaSettings />
+      <LoginSessions />
       <GlassCard className="p-6">
         <h2 className="mb-2 font-semibold">Appearance</h2>
         {pub && prefs ? (

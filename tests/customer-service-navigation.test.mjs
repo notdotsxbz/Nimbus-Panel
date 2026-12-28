@@ -23,6 +23,7 @@ function renderPage(path, state, overrides = {}) {
     "next/link": ({ children, ...props }) => React.createElement("a", props, children),
     "next/navigation": { useParams: () => ({ id }) },
     "@/lib/api": { currentUser: () => ({ role: "customer" }) },
+    "@/components/service-operations": {ServiceOperations:()=>React.createElement("p",null,"Automation")},
     "@/components/plan-countdown": { PlanCountdown: ({expiresAt}) => React.createElement("p",null,"Plan countdown: "+expiresAt) },
     "@/components/react-bits-navigation": { ServicePillNavigation: ({tabs,active}) => React.createElement("div",{role:"tablist"},tabs.map(t=>React.createElement("button",{key:t,role:"tab","aria-selected":active===t},t))) },
     "@/components/allocation-controls": { AdminServiceAllocations: () => React.createElement("p", null, "Admin allocation management") },

@@ -2,7 +2,11 @@ import { Module, Controller, Get, Query, Param, Injectable, OnModuleInit, OnModu
 import { MongooseModule, Prop, Schema, SchemaFactory, InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import { Service, ServiceSchema } from "../services/service.schema";
-import { ServicesService } from "../services/services.service";
+import { ServicesService,serviceRuntimeStatus } from "../services/services.service";
+import { planExpired } from "../services/plan-clock";
+import { resourceWarnings } from "../operations/operations-rules";
+import { NotificationsModule } from "../notifications/notifications.module";
+import { NotificationsService } from "../notifications/notifications.service";
 import { ServicesModule } from "../services/services.module";
 import { NodesModule } from "../nodes/nodes.module";
 import { NodesService } from "../nodes/nodes.service";
@@ -32,7 +36,7 @@ class History implements OnModuleInit,OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private running=false;
   private cursor?: Types.ObjectId;
-  constructor(@InjectModel(Sample.name) private readonly samples: Model<Sample>, @InjectModel(Service.name) private readonly services: Model<Service>, private readonly nodes: NodesService, private readonly access: ServicesService){}
+  constructor(@InjectModel(Sample.name) private readonly samples: Model<Sample>, @InjectModel(Service.name) private readonly services: Model<Service>, private readonly nodes: NodesService, private readonly access: ServicesService,private readonly notifications:NotificationsService){}
   onModuleInit(){ this.timer=setInterval(()=>void this.collect(),60000);this.timer.unref?.(); }
   onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
   async collect(){
@@ -43,12 +47,31 @@ class History implements OnModuleInit,OnModuleDestroy {
       const at=new Date(Math.floor(Date.now()/60000)*60000);
       for(let i=0;i<rows.length;i+=4) await Promise.allSettled(rows.slice(i,i+4).map(async service=>{
         const node=await this.nodes.get(service.nodeId.toString());
-        if(!node.online)return;
+        if(!node.online||node.status!=="active"||node.maintenanceMode||!node.lastHeartbeatAt||Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000)return;
         const metric=await this.nodes.agentCall(node,`/services/${service._id}/metrics`,undefined,"GET",12000);
         const cpu=typeof metric?.cpu==="string"?Number(metric.cpu.replace("%","")):NaN;
         const data={cpuPercent:Number.isFinite(cpu)&&cpu>=0?cpu:undefined,memoryBytes:sizeBytes(metric?.memory),diskBytes:typeof metric?.diskBytes==="number"&&metric.diskBytes>=0?metric.diskBytes:undefined,running:typeof metric?.running==="boolean"?metric.running:undefined};
         if(Object.values(data).every(v=>v===undefined))return;
         await this.samples.updateOne({serviceId:service._id,at},{$setOnInsert:data},{upsert:true});
+        if(service.subscriptionStatus!=="active"||service.deletionPending||planExpired(service))return;
+        if(service.resourceAlertsEnabled){
+          const warnings=resourceWarnings(data,service);
+          if(warnings.length){
+            const now=new Date();
+            const claim=await this.services.updateOne({_id:service._id,ownerId:service.ownerId,resourceAlertsEnabled:true,deletionPending:{$ne:true},$or:[{resourceAlertLastAt:null},{resourceAlertLastAt:{$lte:new Date(now.getTime()-2*3600000)}}]},{$set:{resourceAlertLastAt:now}});
+            if(claim.modifiedCount)await this.notifications.notify(String(service.ownerId),"service","Resource usage warning",service.name+": "+warnings.join(", ")+" of allocated capacity.");
+          }
+        }
+        if(service.crashProtectionEnabled&&service.status==="online"&&data.running===false&&serviceRuntimeStatus(service,node)==="offline"&&!service.installationQueuedAt&&!service.replacementAllocationId){
+          const previous=await this.samples.findOne({serviceId:service._id,at:{$lt:at,$gte:new Date(at.getTime()-10*60000)}}).sort({at:-1}).lean();
+          if(previous?.running!==false)return;
+          const now=new Date();
+          const claim=await this.services.updateOne({_id:service._id,ownerId:service.ownerId,status:"online",subscriptionStatus:"active",deletionPending:{$ne:true},installationQueuedAt:null,crashProtectionEnabled:true,$and:[{$or:[{crashRecoveryAttempts:{$lt:3}},{crashRecoveryAttempts:{$exists:false}}]},{$or:[{crashRecoveryLastAt:null},{crashRecoveryLastAt:{$lte:new Date(now.getTime()-5*60000)}}]}]},{$inc:{crashRecoveryAttempts:1},$set:{crashRecoveryLastAt:now}});
+          if(!claim.modifiedCount)return;
+          const actor={id:String(service.ownerId),role:"customer",email:"",username:""} as AuthUser;
+          try{await this.access.power(String(service._id),"start",actor,true);await this.notifications.notify(actor.id,"service","Crash recovery attempted",service.name+" was restarted after two stopped observations.");}
+          catch{await this.notifications.notify(actor.id,"service","Crash recovery failed",service.name+" could not be restarted. Check Smart Diagnostics.");}
+        }
       }));
     }catch(error){ console.error("Metrics collection failed",error instanceof Error?error.message:"unknown"); }finally{this.running=false;}
   }
@@ -65,5 +88,5 @@ class HistoryController{
   constructor(private readonly history:History){}
   @Get(":id") get(@Param("id") id:string,@Query("hours") hours:string="24",@CurrentUser() actor:AuthUser){return this.history.get(id,Number(hours),actor);}
 }
-@Module({imports:[MongooseModule.forFeature([{name:Sample.name,schema:SampleSchema},{name:Service.name,schema:ServiceSchema}]),NodesModule,ServicesModule],controllers:[HistoryController],providers:[History]})
+@Module({imports:[MongooseModule.forFeature([{name:Sample.name,schema:SampleSchema},{name:Service.name,schema:ServiceSchema}]),NodesModule,ServicesModule,NotificationsModule],controllers:[HistoryController],providers:[History]})
 export class MetricsHistoryModule{}

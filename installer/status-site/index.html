@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Public QubixHost infrastructure status and incident observations.">
+<title>Service Status · QubixHost</title>
+<link rel="stylesheet" href="/status.css">
+<script src="/status.js" defer></script>
+</head>
+<body>
+<main class="container">
+<header class="header"><a class="brand" href="/" aria-label="QubixHost status home"><span class="mark" aria-hidden="true">Q</span><span>QubixHost <small>STATUS</small></span></a><a class="link" href="https://panel.qubixhost.cyou/">Hosting panel <span aria-hidden="true">↗</span></a></header>
+<section class="hero" aria-labelledby="title">
+<div class="eyebrow"><span class="dot" id="indicator"></span> LIVE INFRASTRUCTURE STATUS</div>
+<h1 id="title">Checking infrastructure…</h1>
+<p id="summary" role="status" aria-live="polite">Retrieving the latest public status.</p>
+<div class="metadata"><span id="checked">Waiting for first observation</span><button type="button" id="refresh">Refresh</button></div>
+</section>
+<section aria-labelledby="nodes-title" class="section">
+<div class="section-heading"><div><h2 id="nodes-title">Compute nodes</h2><p>Availability and uptime from the last 30 days of observations.</p></div><span class="subtle" id="node-count"></span></div>
+<div id="nodes" class="list"><p class="empty">Loading node observations…</p></div>
+</section>
+<section class="section" aria-labelledby="incidents-title">
+<div class="section-heading"><div><h2 id="incidents-title">Recent incidents</h2><p>Recorded outages, degradation and maintenance observations.</p></div></div>
+<div id="incidents" class="list"><p class="empty">Loading incident history…</p></div>
+</section>
+<footer>Samples are collected every five minutes. Unobserved periods are not included in uptime. This site shares the panel's API and VPS; a data fetch failure is not proof that every game server is offline.</footer>
+<noscript><p>JavaScript is required to retrieve current status. The hosting panel is linked above.</p></noscript>
+</main>
+</body>
+</html>

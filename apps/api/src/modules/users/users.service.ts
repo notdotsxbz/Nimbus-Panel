@@ -8,12 +8,14 @@ import {
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
+import { randomUUID } from "node:crypto";
 import * as bcrypt from "bcryptjs";
 import { smartSearch } from "@nimbus/shared";
 import { env } from "../../config/env";
 import { AuditService } from "../audit/audit.service";
 import { User, UserDocument } from "./user.schema";
 
+type LoginSession={_id:string;userId:string;tokenVersion:number;device:string;createdAt:Date;expiresAt:Date;revokedAt?:Date|null};
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 
 @Injectable()
@@ -25,6 +27,8 @@ export class UsersService implements OnModuleInit {
 
   /** Seed the bootstrap administrator (credentials forced to change at first login). */
   async onModuleInit(): Promise<void> {
+    await this.sessions.createIndex({expiresAt:1},{expireAfterSeconds:0});
+    await this.sessions.createIndex({userId:1,tokenVersion:1,createdAt:-1});
     const exists = await this.users.countDocuments({ role: { $in: ["owner", "admin"] } });
     if (exists > 0) return;
     const email = env.bootstrapAdminEmail.toLowerCase();
@@ -68,6 +72,27 @@ export class UsersService implements OnModuleInit {
   }
 
   /** Current tokenVersion for session-revocation checks (banned/bumped users). */
+  private get sessions(){return this.users.db.collection<LoginSession>("login_sessions");}
+  async createSession(userId:string,tokenVersion:number,device:unknown){
+    const id=randomUUID(),now=new Date();
+    const label=typeof device==="string"?device.replace(/[\x00-\x1f\x7f]/g," ").slice(0,200):"Unknown device";
+    await this.sessions.insertOne({_id:id,userId,tokenVersion,device:label,createdAt:now,expiresAt:new Date(now.getTime()+7*86400000)});
+    return id;
+  }
+  async sessionActive(userId:string,id:string,tokenVersion:number){
+    if(!/^[a-f0-9-]{36}$/i.test(id))return false;
+    return !!await this.sessions.findOne({_id:id,userId,tokenVersion,revokedAt:null,expiresAt:{$gt:new Date()}},{projection:{_id:1}});
+  }
+  async listSessions(userId:string,tokenVersion:number,current?:string){
+    const rows=await this.sessions.find({userId,tokenVersion,revokedAt:null,expiresAt:{$gt:new Date()}},{projection:{_id:1,device:1,createdAt:1,expiresAt:1}}).sort({createdAt:-1}).limit(100).toArray();
+    return {sessions:rows.map(row=>({...row,current:row._id===current})),legacy:!current};
+  }
+  async revokeSession(userId:string,id:string){
+    if(!/^[a-f0-9-]{36}$/i.test(id))throw new BadRequestException("Invalid session");
+    await this.sessions.updateOne({_id:id,userId,revokedAt:null},{$set:{revokedAt:new Date()}});
+    return {ok:true};
+  }
+
   async getTokenVersion(userId: string): Promise<number> {
     const user = await this.users.findById(userId).select("+tokenVersion deletedAt suspended");
     if (!user || user.deletedAt || user.suspended) return -1; // deleted accounts fail all sessions
