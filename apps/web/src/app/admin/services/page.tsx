@@ -8,6 +8,7 @@ import { api, ApiError, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
 import { AssignCustomerPicker } from "@/components/assign-customer-picker";
 
+interface ServerTemplate {_id:string;name:string;type:string;softwareId:string;versionId:string;ramMb:number;diskGb:number;cpuPercent:number;durationDays?:number}
 interface ServiceRow {
   _id: string;
   name: string;
@@ -54,6 +55,10 @@ interface SoftwareVersionPage { items: SoftwareVersionRow[] }
 export default function AdminServices() {
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [search, setSearch] = useState("");
+  const [selected,setSelected]=useState<string[]>([]);
+  const [bulkBusy,setBulkBusy]=useState(false);
+  const [bulkResult,setBulkResult]=useState("");
+  const [templates,setTemplates]=useState<ServerTemplate[]>([]);
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [wizardLoading, setWizardLoading] = useState(false);
@@ -118,6 +123,7 @@ export default function AdminServices() {
     const published = page.items.filter(item => item.publicationStatus === "published" && !item.deprecated && item.compatible !== false);
     setCatalogVersions(published);
     setVersionId((published.find(item => item.recommended) ?? published[0])?._id ?? "");
+    return published;
   };
 
   const resolveExactVersion=async()=>{
@@ -152,6 +158,7 @@ export default function AdminServices() {
 
   const openWizard = async () => {
     setOpen(true);
+    void api.get<ServerTemplate[]>("/operations/templates").then(setTemplates).catch(()=>setTemplates([]));
     setServiceType("minecraft");
     setExactVersion("");
     setWizardLoading(true);
@@ -183,6 +190,25 @@ export default function AdminServices() {
     } finally { setWizardLoading(false); }
   };
 
+  const applyTemplate=async(id:string,form:HTMLFormElement|null)=>{
+    const template=templates.find(t=>t._id===id);if(!template||!form)return;
+    const item=catalog.find(s=>s._id===template.softwareId&&s.enabled&&s.serviceTypes.includes(template.type));if(!item){show("Template software is unavailable","err");return;}
+    setServiceType(template.type);setSoftwareId(template.softwareId);setExactVersion("");setVersionId("");
+    for(const [key,value] of Object.entries({ramMb:template.ramMb,diskGb:template.diskGb,cpuPercent:template.cpuPercent,durationDays:template.durationDays??""})){const field=form.elements.namedItem(key);if(field instanceof HTMLInputElement)field.value=String(value);}
+    try{const versions=await loadCatalogVersions(template.softwareId);if(versions.some(v=>v._id===template.versionId))setVersionId(template.versionId);else{setVersionId("");show("Template version unavailable; choose a published version","err");}}catch{show("Could not load template version","err");}
+  };
+  const saveTemplate=async(form:HTMLFormElement|null)=>{
+    if(!form||!softwareId||!versionId){show("Select software and a published version first","err");return;}
+    const name=window.prompt("Template name");if(!name?.trim())return;
+    const f=new FormData(form);
+    try{const row=await api.post<ServerTemplate>("/operations/templates",{name:name.trim(),type:serviceType,softwareId,versionId,ramMb:Number(f.get("ramMb")),diskGb:Number(f.get("diskGb")),cpuPercent:Number(f.get("cpuPercent")),...(f.get("durationDays")?{durationDays:Number(f.get("durationDays"))}:{})});setTemplates(t=>[...t,row]);show("Template saved","ok");}catch(e){show(e instanceof Error?e.message:"Template failed","err");}
+  };
+  const bulkAction=async(action:"restart"|"suspend"|"extend-plan")=>{
+    if(bulkBusy||!selected.length||!confirm(`${action} ${selected.length} selected services?`))return;
+    setBulkBusy(true);setBulkResult("");let ok=0;const failures:string[]=[];
+    for(const id of selected){try{await api.post(`/services/${id}/${action==="restart"?"power/restart":action}`,{});ok++;}catch(e){failures.push(services.find(s=>s._id===id)?.name??id);}setBulkResult(`${ok+failures.length}/${selected.length} processed`);}
+    setBulkResult(`${ok} confirmed · ${failures.length} failed${failures.length?": "+failures.join(", "):""}`);setSelected([]);setBulkBusy(false);await loadServices().catch(()=>{});
+  };
   const assignOwner = async (serviceId: string, ownerId: string) => {
     try {
       await api.patch(`/services/${serviceId}/owner`, { ownerId });
@@ -342,10 +368,13 @@ export default function AdminServices() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>
+      {selected.length>0&&<div className="flex flex-wrap items-center gap-2"><span className="text-sm">{selected.length} selected (maximum 20)</span><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("restart")}>Restart selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("suspend")}>Suspend selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("extend-plan")}>Extend selected +31 days</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>setSelected([])}>Clear selection</button></div>}
+      {bulkResult&&<p role="status" className="text-sm text-muted">{bulkResult}</p>}
       <GlassCard className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wider text-muted">
+              <th className="px-3 py-3"><input type="checkbox" aria-label="Select visible services (up to 20)" disabled={bulkBusy} checked={visibleServices.length>0&&visibleServices.slice(0,20).every(s=>selected.includes(s._id))} onChange={e=>setSelected(e.target.checked?visibleServices.slice(0,20).map(s=>s._id):[])}/></th>
               <th className="px-5 py-3 font-medium">Service</th>
               <th className="px-5 py-3 font-medium">Type</th>
               <th className="px-5 py-3 font-medium">Owner</th>
@@ -359,6 +388,7 @@ export default function AdminServices() {
           <tbody>
             {visibleServices.map((s) => (
               <tr key={s._id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
+                <td className="px-3 py-3"><input type="checkbox" aria-label={`Select ${s.name}`} disabled={bulkBusy||(!selected.includes(s._id)&&selected.length>=20)} checked={selected.includes(s._id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,s._id]:ids.filter(id=>id!==s._id))}/></td>
                 <td className="px-5 py-3 font-medium"><Link className="hover:underline" href={`/dashboard/services/${s._id}`}>{s.name}</Link></td>
                 <td className="px-5 py-3 text-xs uppercase tracking-wider text-muted">{s.type}</td>
                 <td className="px-5 py-3 text-muted">
@@ -377,7 +407,7 @@ export default function AdminServices() {
             ))}
             {visibleServices.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-5 py-10 text-center text-muted">{debouncedSearch.trim() ? "No matching services" : "No services assigned yet"}</td>
+                <td colSpan={9} className="px-5 py-10 text-center text-muted">{debouncedSearch.trim() ? "No matching services" : "No services assigned yet"}</td>
               </tr>
             ) : null}
           </tbody>
@@ -411,6 +441,7 @@ export default function AdminServices() {
               <option value="docker">Docker</option>
             </select>
           </div>
+          {serviceType!=="vps"&&<div className="col-span-2 space-y-2"><label className="label">Server template<select className="input" defaultValue="" disabled={creating||wizardLoading} onChange={e=>{void applyTemplate(e.target.value,e.target.form);}}><option value="">Choose a saved template…</option>{templates.map(t=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label><button type="button" className="btn-ghost text-xs" disabled={creating||wizardLoading} onClick={e=>void saveTemplate(e.currentTarget.form)}>Save current configuration as template</button></div>}
           {serviceType === "vps" ? <div className="col-span-2 space-y-3">
             <p className="text-sm text-muted">Real virtual machines use Proxmox KVM, not Docker. CPU, RAM, disk and network come from the template and can be managed in Virtual Machines.</p>
             {vmLoading && <p role="status">Checking Proxmox provider…</p>}

@@ -19,6 +19,7 @@ import { ServiceResourceGraphs } from "@/components/service-resource-graphs";
 import { AdminServiceAllocations } from "@/components/allocation-controls";
 import { ServicePillNavigation } from "@/components/react-bits-navigation";
 import { PlanCountdown } from "@/components/plan-countdown";
+import { ServiceOperations } from "@/components/service-operations";
 import { SoftwareManager } from "@/components/software-manager";
 
 interface ServiceDetail {
@@ -236,6 +237,7 @@ export default function ServicePage() {
       {tab === "Overview" && isAdmin && service.replacementAllocationId && !service.installationQueuedAt && <GlassCard className="space-y-2 p-4"><p className="text-sm text-amber-300">Allocation replacement did not finish. Retry the requested port, or choose a different free port below.</p><button className="btn-ghost text-xs" disabled={busy} onClick={async () => { setBusy(true); try { await api.post(`/services/${service._id}/replace-allocation`, { allocationId: service.replacementAllocationId }); show("Replacement queued", "info"); await load(); } catch (e) { show(e instanceof Error ? e.message : "Retry failed", "err"); } finally { setBusy(false); } }}>Retry allocation replacement</button></GlassCard>}
       {tab === "Overview" && isAdmin && <AdminServiceAllocations serviceId={service._id} nodeId={typeof service.nodeId === "string" ? service.nodeId : service.nodeId?._id ?? ""} minecraft={service.type === "minecraft"} />}
       {tab === "Overview" && service.type === "minecraft" && (can("properties")||can("files")) && <MinecraftOptimize serviceId={service._id} stopped={metrics?.running === false && service.status === "offline"} />}
+      {tab === "Overview" && !shared && <ServiceOperations serviceId={service._id} type={service.type}/>}
       {tab === "Overview" && <ServiceResourceGraphs metrics={metrics??null} cpu={service.cpuPercent} ram={service.ramMb} disk={service.diskGb} />}
       {tab === "Overview" && (
         <div className="grid gap-4 md:grid-cols-2">

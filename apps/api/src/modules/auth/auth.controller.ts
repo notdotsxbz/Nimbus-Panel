@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Delete,
+  Param,
   Get,
   HttpCode,
   NotFoundException,
@@ -86,7 +88,7 @@ export class AuthController {
       action: "auth.owner.localBootstrapLogin",
       sensitive: true,
     });
-    const token = await this.signSession(user);
+    const token = await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
   }
@@ -108,7 +110,7 @@ export class AuthController {
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
-    const token = await this.signSession(user);
+    const token = await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
   }
@@ -162,7 +164,7 @@ export class AuthController {
     }
     await this.users.recordLogin(user._id.toString(), true);
     await this.audit.log({ actorId: user._id.toString(), action: "auth.register", sensitive: true });
-    const token = await this.signSession(user);
+    const token = await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
   }
@@ -200,7 +202,7 @@ export class AuthController {
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
-    const token = await this.signSession(user);
+    const token = await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
   }
@@ -227,7 +229,7 @@ export class AuthController {
     const user=await this.emailOtp.verify(body?.challengeId,body?.code);
     await this.maintenance.assertAccess(user.role);
     await this.users.recordLogin(String(user._id),true);
-    const token=await this.signSession(user);
+    const token=await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res,token);
     return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
   }
@@ -254,7 +256,7 @@ export class AuthController {
     this.requireFresh(user);
     const updated=await this.discord.verify(body.challengeId,body.code,"setup",user.id);
     // Revoke old sessions by version, then issue a replacement only to the confirming session.
-    const token=await this.signSession(updated,Boolean(updated.discordMfaId));
+    const token=await this.signSession(updated,Boolean(updated.discordMfaId),res.req?.headers['user-agent']);
     this.setCookie(res,token);
     return {ok:true,token,user:this.publicUser(updated),redirect:this.routeForRole(updated.role)};
   }
@@ -266,17 +268,23 @@ export class AuthController {
     const user=await this.discord.verify(body.challengeId,body.code,"login");
     await this.users.recordLogin(user._id.toString(),true);
     await this.maintenance.assertAccess(user.role);
-    const token=await this.signSession(user,true);
+    const token=await this.signSession(user,true,res.req?.headers['user-agent']);
     this.setCookie(res,token);
     return {token,user:this.publicUser(user),redirect:this.routeForRole(user.role)};
   }
 
   @Post("logout")
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@CurrentUser() user:AuthUser,@Res({ passthrough: true }) res: Response) {
+    if(user.sessionId)await this.users.revokeSession(user.id,user.sessionId);
     res.clearCookie(JWT_COOKIE, this.cookieOptions());
     return { ok: true };
   }
+
+  @Get("sessions")
+  sessions(@CurrentUser() user:AuthUser){return this.users.listSessions(user.id,user.sessionTokenVersion??0,user.sessionId);}
+  @Delete("sessions/:id")
+  revokeSession(@Param("id") id:string,@CurrentUser() user:AuthUser){return this.users.revokeSession(user.id,id);}
 
   @Get("me")
   async me(@CurrentUser() user: AuthUser) {
@@ -285,11 +293,13 @@ export class AuthController {
     return {...this.publicUser(full),createdAt:full.createdAt};
   }
 
-  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number; registrationEmailOtpPending?: boolean }, discordMfaVerified=false) {
+  private async signSession(user: { _id: unknown; email: string; username: string; role: string; mustChangePassword?: boolean; tokenVersion?: number; registrationEmailOtpPending?: boolean }, discordMfaVerified=false,device?:unknown) {
     if(user.registrationEmailOtpPending)throw new UnauthorizedException("Complete registration email verification first.");
     await this.maintenance.assertAccess(user.role);
     await this.audit.log({actorId:String(user._id),action:"auth.login",sensitive:true});
+    const sid=await this.users.createSession(String(user._id),user.tokenVersion??0,device);
     return this.jwt.signAsync({
+      sid,
       sub: user._id!.toString(),
       email: user.email,
       username: user.username,

@@ -9,6 +9,7 @@ export interface AuthUser {
   role: Role;
   mustChangePassword?: boolean;
   sessionIssuedAt?: number;
+  sessionId?: string;
   sessionTokenVersion?: number;
   discordMfaVerified?: boolean;
 }

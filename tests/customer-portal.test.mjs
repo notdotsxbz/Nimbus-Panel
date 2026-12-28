@@ -245,7 +245,7 @@ test("only registration uses the server-verified animated OTP dialog",async()=>{
 test("registration email OTP cannot be bypassed using normal Firebase login",async()=>{
  const {AuthController}=require("../apps/api/dist/modules/auth/auth.controller.js");
  const user={_id:new Types.ObjectId(),role:"customer",email:"customer@example.org",username:"testuser",firebaseUid:"uid",registrationEmailOtpPending:true};
- const svc=new AuthController({findByFirebaseUid:async()=>user,recordLogin:async()=>{}},{signAsync:async()=>"session"},{captchaCredentials:async()=>({enabled:false}),verifyIdToken:async()=>({uid:"uid",email:user.email})},{log:async()=>{}},{loginChallenge:async()=>null},{assertAccess:async()=>{}},{requireTerms:async()=>"",accepted:async()=>{}},{registrationChallenge:async()=>{throw Error("Login must not send email")}});
+ const svc=new AuthController({findByFirebaseUid:async()=>user,recordLogin:async()=>{},createSession:async()=>"session-id"},{signAsync:async()=>"session"},{captchaCredentials:async()=>({enabled:false}),verifyIdToken:async()=>({uid:"uid",email:user.email})},{log:async()=>{}},{loginChallenge:async()=>null},{assertAccess:async()=>{}},{requireTerms:async()=>"",accepted:async()=>{}},{registrationChallenge:async()=>{throw Error("Login must not send email")}});
  const res={cookie(){}};await assert.rejects(svc.firebaseLogin({idToken:"token"},res),/registration page/);
  user.registrationEmailOtpPending=false;
  assert.equal((await svc.firebaseLogin({idToken:"token"},res)).token,"session");
@@ -349,7 +349,7 @@ test("Discord setup rotates session without logging out the confirming browser",
  const {AuthController}=require("../apps/api/dist/modules/auth/auth.controller.js");
  const user={_id:new Types.ObjectId(),role:"customer",email:"c@example.org",username:"c",tokenVersion:3,discordMfaId:"123456789012345678"};
  let claims,cookie;
- const controller=new AuthController({}, {signAsync:async payload=>{claims=payload;return "new-session";}}, {},{log:async()=>{}},{verify:async()=>user},{assertAccess:async()=>{}},{},{});
+ const controller=new AuthController({createSession:async()=>"session-id"}, {signAsync:async payload=>{claims=payload;return "new-session";}}, {},{log:async()=>{}},{verify:async()=>user},{assertAccess:async()=>{}},{},{});
  const result=await controller.confirmMfa({id:String(user._id),sessionIssuedAt:Math.floor(Date.now()/1000)},{challengeId:"challenge",code:"12345678"},{cookie:(_name,value)=>{cookie=value;}});
  assert.equal(result.token,"new-session");assert.equal(cookie,"new-session");assert.equal(claims.tokenVersion,3);assert.equal(claims.discordMfaVerified,true);
 });

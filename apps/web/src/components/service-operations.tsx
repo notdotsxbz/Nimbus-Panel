@@ -1,0 +1,30 @@
+"use client";
+import { useEffect,useState } from "react";
+import { api } from "@/lib/api";
+import { GlassCard } from "@/components/glass";
+type Settings={crashProtectionEnabled:boolean;resourceAlertsEnabled:boolean;crashRecoveryAttempts:number};
+type Task={_id:string;action:string;intervalMinutes:number;enabled:boolean;nextRunAt:string;lastResult?:string;command?:string};
+type Diagnose={runtime:string;logsChecked:boolean;findings:{code:string;severity:string;title:string;solution:string}[]};
+export function ServiceOperations({serviceId,type}:{serviceId:string;type:string}){
+ const path="/operations/"+serviceId;
+ const [settings,setSettings]=useState<Settings|null>(null),[tasks,setTasks]=useState<Task[]>([]),[diagnostics,setDiagnostics]=useState<Diagnose|null>(null);
+ const [action,setAction]=useState("restart"),[interval,setIntervalValue]=useState(60),[command,setCommand]=useState("");
+ const [busy,setBusy]=useState(false),[error,setError]=useState(""),[expanded,setExpanded]=useState(false);
+ const load=async()=>{const [s,t]=await Promise.all([api.get<Settings>(path+"/settings"),api.get<Task[]>(path+"/schedules")]);setSettings(s);setTasks(t);};
+ useEffect(()=>{if(!expanded)return;let active=true;Promise.all([api.get<Settings>(path+"/settings"),api.get<Task[]>(path+"/schedules")]).then(([s,t])=>{if(active){setSettings(s);setTasks(t);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[path,expanded]);
+ const run=async(job:()=>Promise<unknown>,refresh=true)=>{if(busy)return;setBusy(true);setError("");try{await job();if(refresh)await load();}catch(e){setError(e instanceof Error?e.message:"Operation failed");}finally{setBusy(false);}};
+ return <GlassCard className="p-5 space-y-4"><div className="flex justify-between items-center gap-2"><div><h2 className="font-semibold">Smart diagnostics & automation</h2><p className="text-xs text-muted">Diagnose problems, schedule tasks and configure alerts.</p></div><button type="button" className="btn-ghost" onClick={()=>setExpanded(v=>!v)}>{expanded?"Close":"Manage"}</button></div>
+ {expanded&&<><div className="space-y-2 border-t border-white/10 pt-3"><button className="btn-primary" disabled={busy} onClick={()=>void run(async()=>setDiagnostics(await api.get<Diagnose>(path+"/diagnostics")),false)}>{busy?"Working…":"Run diagnostics"}</button>
+ {diagnostics&&<div role="status" className="space-y-2"><p className="text-sm text-muted">Runtime: {diagnostics.runtime} · Logs {diagnostics.logsChecked?"checked":"not available"}</p>{diagnostics.findings.length?diagnostics.findings.map(f=><div key={f.code} className="rounded-xl border border-white/10 p-3"><p className={f.severity==="error"?"text-red-300 font-medium":"font-medium"}>{f.title}</p><p className="text-xs text-muted">{f.solution}</p></div>):<p className="text-sm">No recognized issues found in the available evidence.</p>}</div>}</div>
+ {settings&&<div className="space-y-3 border-t border-white/10 pt-3"><label className="flex items-center justify-between gap-4"><span>Resource alerts <small className="block text-muted">90% of allocated capacity; one alert per 2 hours.</small></span><input type="checkbox" checked={settings.resourceAlertsEnabled} disabled={busy} onChange={e=>void run(()=>api.patch(path+"/settings",{resourceAlertsEnabled:e.target.checked}))}/></label>
+ <label className="flex items-center justify-between gap-4"><span>Crash protection <small className="block text-muted">Up to three automatic start attempts, five minutes apart. Manual stops are excluded. Toggle off and on to reset.</small></span><input type="checkbox" checked={settings.crashProtectionEnabled} disabled={busy} onChange={e=>void run(()=>api.patch(path+"/settings",{crashProtectionEnabled:e.target.checked}))}/></label>{settings.crashProtectionEnabled&&<p className="text-xs text-muted">{settings.crashRecoveryAttempts}/3 recovery attempts used.</p>}</div>}
+ <div className="space-y-3 border-t border-white/10 pt-3"><h3 className="font-semibold">Task scheduler</h3><form className="grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void run(async()=>{await api.post(path+"/schedules",{action,intervalMinutes:interval,...(action==="console"?{command}:{})});setCommand("");});}}>
+ <label className="label">Action<select className="input" value={action} onChange={e=>setAction(e.target.value)}><option value="restart">Restart</option><option value="backup">Local backup</option>{type==="minecraft"&&<option value="console">Minecraft console command</option>}</select></label>
+ <label className="label">Repeat every (minutes)<input className="input" type="number" min={action==="backup"?60:5} max={10080} required value={interval} onChange={e=>setIntervalValue(Number(e.target.value))}/></label>
+ {action==="console"&&<label className="label sm:col-span-2">Command<input className="input" required maxLength={500} value={command} onChange={e=>setCommand(e.target.value)}/></label>}
+ {action==="backup"&&<p className="text-xs text-muted sm:col-span-2">Maximum 10 scheduled local backups per service. No automatic deletion of backups.</p>}
+ <button className="btn-primary sm:col-span-2" disabled={busy}>Add schedule</button></form>
+ {tasks.map(task=><div key={task._id} className="flex flex-wrap items-center justify-between gap-2 border border-white/10 rounded-xl p-3"><div className="min-w-0"><p className="font-medium capitalize">{task.action} · Every {task.intervalMinutes} min</p><p className="text-xs text-muted">{task.enabled?"Next: "+new Date(task.nextRunAt).toLocaleString():"Disabled"} {task.lastResult&&" · "+task.lastResult}</p></div><div className="flex gap-2"><button className="btn-ghost" disabled={busy} onClick={()=>void run(()=>api.patch(path+"/schedules/"+task._id,{enabled:!task.enabled}))}>{task.enabled?"Pause":"Enable"}</button><button className="btn-danger" disabled={busy} onClick={()=>{if(confirm("Remove this schedule?"))void run(()=>api.del(path+"/schedules/"+task._id));}}>Remove</button></div></div>)}
+ {!tasks.length&&<p className="text-sm text-muted">No scheduled tasks.</p>}</div>{error&&<p role="alert" className="text-sm text-red-300">{error}</p>}</>}
+ </GlassCard>;
+}

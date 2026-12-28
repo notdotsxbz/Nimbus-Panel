@@ -244,9 +244,11 @@ export async function firebaseGoogleRegister(googleIdToken: string, username?: s
   return session;
 }
 
-export function logout() {
+export async function logout() {
+  const revoke=api.post("/auth/logout").catch(()=>null);
   localStorage.removeItem("nimbus.token");
   localStorage.removeItem("nimbus.user");
+  await revoke;
 }
 
 export function currentUser(): SessionUser | null {

@@ -55,6 +55,11 @@ export class Service {
   @Prop({type:Date}) expiryResumedAt?: Date;
   @Prop({ default: "active" }) subscriptionStatus!: "active" | "expired" | "suspended";
   @Prop({ type: Map, of: String, default: {} }) recoveryPolicy!: Map<string, string>;
+  @Prop({default:false}) crashProtectionEnabled?:boolean;
+  @Prop({default:false}) resourceAlertsEnabled?:boolean;
+  @Prop({default:0}) crashRecoveryAttempts?:number;
+  @Prop({type:Date}) crashRecoveryLastAt?:Date;
+  @Prop({type:Date}) resourceAlertLastAt?:Date;
   @Prop({ default: 0 }) crashCount!: number;
   @Prop() lastCrashAt?: Date;
   @Prop({ type: [{ at: Date, action: String, ok: Boolean, detail: String }] })
