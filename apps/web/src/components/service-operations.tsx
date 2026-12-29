@@ -1,4 +1,5 @@
 "use client";
+import { confirmDeletion } from "@/components/action-confirmation";
 import { useEffect,useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
@@ -24,7 +25,7 @@ export function ServiceOperations({serviceId,type}:{serviceId:string;type:string
  {action==="console"&&<label className="label sm:col-span-2">Command<input className="input" required maxLength={500} value={command} onChange={e=>setCommand(e.target.value)}/></label>}
  {action==="backup"&&<p className="text-xs text-muted sm:col-span-2">Maximum 10 scheduled local backups per service. No automatic deletion of backups.</p>}
  <button className="btn-primary sm:col-span-2" disabled={busy}>Add schedule</button></form>
- {tasks.map(task=><div key={task._id} className="flex flex-wrap items-center justify-between gap-2 border border-white/10 rounded-xl p-3"><div className="min-w-0"><p className="font-medium capitalize">{task.action} · Every {task.intervalMinutes} min</p><p className="text-xs text-muted">{task.enabled?"Next: "+new Date(task.nextRunAt).toLocaleString():"Disabled"} {task.lastResult&&" · "+task.lastResult}</p></div><div className="flex gap-2"><button className="btn-ghost" disabled={busy} onClick={()=>void run(()=>api.patch(path+"/schedules/"+task._id,{enabled:!task.enabled}))}>{task.enabled?"Pause":"Enable"}</button><button className="btn-danger" disabled={busy} onClick={()=>{if(confirm("Remove this schedule?"))void run(()=>api.del(path+"/schedules/"+task._id));}}>Remove</button></div></div>)}
+ {tasks.map(task=><div key={task._id} className="flex flex-wrap items-center justify-between gap-2 border border-white/10 rounded-xl p-3"><div className="min-w-0"><p className="font-medium capitalize">{task.action} · Every {task.intervalMinutes} min</p><p className="text-xs text-muted">{task.enabled?"Next: "+new Date(task.nextRunAt).toLocaleString():"Disabled"} {task.lastResult&&" · "+task.lastResult}</p></div><div className="flex gap-2"><button className="btn-ghost" disabled={busy} onClick={()=>void run(()=>api.patch(path+"/schedules/"+task._id,{enabled:!task.enabled}))}>{task.enabled?"Pause":"Enable"}</button><button className="btn-danger" disabled={busy} onClick={async()=>{if(await confirmDeletion("Remove this schedule?"))void run(()=>api.del(path+"/schedules/"+task._id));}}>Remove</button></div></div>)}
  {!tasks.length&&<p className="text-sm text-muted">No scheduled tasks.</p>}</div>{error&&<p role="alert" className="text-sm text-red-300">{error}</p>}</>}
  </GlassCard>;
 }

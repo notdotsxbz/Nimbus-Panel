@@ -1,4 +1,5 @@
 "use client";
+import { confirmDeletion } from "@/components/action-confirmation";
 import { smartSearch } from "@nimbus/shared";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 
@@ -158,6 +159,7 @@ export default function AdminSoftwarePage() {
     } catch (e) { show(e instanceof Error ? e.message : "Could not retry synchronization", "err"); }
   };
   const retryCleanup = async (operation: OperationRow) => {
+    if (!await confirmDeletion("Retry cleanup of the previous container? Verify that the replacement is running and backed up first.")) return;
     try {
       await api.post("/software/operations/" + operation._id + "/cleanup", {});
       show("Previous container cleanup completed", "ok");
@@ -171,13 +173,13 @@ export default function AdminSoftwarePage() {
   };
 
   const deleteSoftware = async () => {
-    if (!selected || !window.confirm("Delete " + selected.name + "? Software used by a service cannot be deleted.")) return;
+    if (!selected || !await confirmDeletion("Delete " + selected.name + "? Software used by a service cannot be deleted.")) return;
     try { await api.del("/software/" + selected._id); setSelected(null); setVersions([]); show("Software deleted", "ok"); await load(); }
     catch (e) { show(e instanceof Error ? e.message : "Could not delete software", "err"); }
   };
 
   const deleteVersion = async (version: VersionRow) => {
-    if (!selected || !window.confirm("Delete version " + version.version + "?")) return;
+    if (!selected || !await confirmDeletion("Delete version " + version.version + "?")) return;
     try { await api.del("/software/" + selected._id + "/versions/" + version._id); await openSoftware(selected); show("Version deleted", "ok"); }
     catch (e) { show(e instanceof Error ? e.message : "Could not delete version", "err"); }
   };

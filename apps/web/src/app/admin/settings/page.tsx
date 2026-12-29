@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -100,7 +101,7 @@ export default function AdminSettings() {
   };
 
   const disconnectFirebase = async () => {
-    if (!window.confirm("Disconnect Firebase Authentication? Panel sign-in and Firebase user management will stop working.")) return;
+    if (!await confirmDeletion("Disconnect Firebase Authentication? Panel sign-in and Firebase user management will stop working.")) return;
     setBusy(true);
     try { await api.del("/integrations/firebase"); setFirebase({ connected: false, projectId: null, webConfigured: false, connectedAt: null }); show("Firebase disconnected", "ok"); }
     catch (error) { show(error instanceof Error ? error.message : "Disconnect failed", "err"); }
@@ -118,7 +119,7 @@ export default function AdminSettings() {
   };
 
   const disconnectCloudflare = async () => {
-    if (!window.confirm("Disconnect Cloudflare from Nimbus?")) return;
+    if (!await confirmDeletion("Disconnect Cloudflare from Nimbus?")) return;
     setBusy(true);
     try { await api.del("/integrations/cloudflare"); setCloudflare({ connected: false, connectedAt: null }); show("Cloudflare disconnected", "ok"); }
     catch (error) { show(error instanceof Error ? error.message : "Disconnect failed", "err"); }
@@ -134,7 +135,7 @@ export default function AdminSettings() {
   };
 
   const disconnectDrive = async () => {
-    if (!window.confirm("Disconnect Google Drive? New Drive backups will no longer upload.")) return;
+    if (!await confirmDeletion("Disconnect Google Drive? New Drive backups will no longer upload.")) return;
     setBusy(true);
     try { await api.del("/integrations/google-drive"); setDrive({ connected: false, connectedAt: null }); show("Google Drive disconnected", "ok"); }
     catch (error) { show(error instanceof Error ? error.message : "Disconnect failed", "err"); }
@@ -160,7 +161,7 @@ export default function AdminSettings() {
         <GlassCard className="p-6">
           <h2 className="font-semibold">Modrinth plugins</h2>
           <p className="mt-2 text-sm text-muted">{modrinthConfigured ? "Private API token configured." : "Public API mode (no token required)."} The optional token is encrypted and never exposed to customers.</p>
-          {discordOwner && <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const s=await api.post<{configured:boolean}>("/integrations/modrinth",{token:modrinthToken});setModrinthConfigured(s.configured);setModrinthToken("");show("Modrinth settings saved","ok");}catch(error){show(error instanceof Error?error.message:"Modrinth setup failed","err");}finally{setBusy(false);}}}>
+          {discordOwner && <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();if(!modrinthToken && !await confirmDeletion("Remove the configured Modrinth API token?"))return;setBusy(true);try{const s=await api.post<{configured:boolean}>("/integrations/modrinth",{token:modrinthToken});setModrinthConfigured(s.configured);setModrinthToken("");show("Modrinth settings saved","ok");}catch(error){show(error instanceof Error?error.message:"Modrinth setup failed","err");}finally{setBusy(false);}}}>
            <label className="label">Optional API token<input className="input w-full" type="password" autoComplete="new-password" value={modrinthToken} onChange={e=>setModrinthToken(e.target.value)}/></label>
            <button className="btn-primary" disabled={busy||(!modrinthToken&&!modrinthConfigured)}>{modrinthToken ? "Validate & save" : "Remove token"}</button>
           </form>}
@@ -261,7 +262,7 @@ export default function AdminSettings() {
             </div>}
             {minecraftDns.configured && <div className="space-y-2 border-t border-white/10 pt-4">
               <p className="text-xs text-muted">{minecraftDns.customAddresses??0} custom addresses · {minecraftDns.managedAllocations??0} managed allocations</p>
-              <button className="btn-danger" disabled={busy||!!minecraftDns.customAddresses||!!minecraftDns.managedAllocations} onClick={async()=>{if(!window.confirm("Reset the active Minecraft DNS configuration? Existing Cloudflare records will not be deleted."))return;setBusy(true);try{setMinecraftDns(await api.del<MinecraftDnsStatus>("/integrations/minecraft-dns"));setMinecraftDnsForm({domain:"",zoneId:"",apiToken:""});setDnsValidation(false);show("Active DNS configuration reset","ok");}catch(error){show(error instanceof Error?error.message:"Reset failed","err");}finally{setBusy(false);}}}>Reset DNS configuration</button>
+              <button className="btn-danger" disabled={busy||!!minecraftDns.customAddresses||!!minecraftDns.managedAllocations} onClick={async()=>{if(!await confirmDeletion("Reset the active Minecraft DNS configuration? Existing Cloudflare records will not be deleted."))return;setBusy(true);try{setMinecraftDns(await api.del<MinecraftDnsStatus>("/integrations/minecraft-dns"));setMinecraftDnsForm({domain:"",zoneId:"",apiToken:""});setDnsValidation(false);show("Active DNS configuration reset","ok");}catch(error){show(error instanceof Error?error.message:"Reset failed","err");}finally{setBusy(false);}}}>Reset DNS configuration</button>
               <p className="text-xs text-muted">Reset is available only when no custom addresses or managed port allocations remain. Prior credentials are archived securely for cleanup; DNS records are not deleted.</p>
             </div>}
           </div>}
@@ -294,7 +295,7 @@ export default function AdminSettings() {
               reader.readAsDataURL(file);
             }} />
             <button className="btn-primary" disabled={busy || !backgroundImageData} onClick={async () => { setBusy(true); try { await api.patch("/appearance/settings", { backgroundImageData }); setBackgroundAnimationUrl(""); show("Background image saved for all users", "ok"); } catch (error) { show(error instanceof Error ? error.message : "Could not save background image", "err"); } finally { setBusy(false); } }}>Save image</button>
-            <button className="btn-ghost" disabled={busy || !backgroundImageData} onClick={async () => { setBusy(true); try { await api.patch("/appearance/settings", { backgroundImageData: "" }); setBackgroundImageData(""); show("Background image removed", "ok"); } catch (error) { show(error instanceof Error ? error.message : "Could not remove image", "err"); } finally { setBusy(false); } }}>Remove</button>
+            <button className="btn-ghost" disabled={busy || !backgroundImageData} onClick={async () => { if(!await confirmDeletion("Remove the current background image?"))return; setBusy(true); try { await api.patch("/appearance/settings", { backgroundImageData: "" }); setBackgroundImageData(""); show("Background image removed", "ok"); } catch (error) { show(error instanceof Error ? error.message : "Could not remove image", "err"); } finally { setBusy(false); } }}>Remove</button>
           </div>
           {backgroundImageData ? <img src={backgroundImageData} alt="Selected panel background preview" className="mt-4 max-h-40 max-w-xs rounded-xl object-cover" /> : null}
         </GlassCard>
@@ -325,6 +326,7 @@ export default function AdminSettings() {
               }
             }}>Save animation</button>
             <button className="btn-ghost" disabled={busy || !backgroundAnimationUrl} onClick={async () => {
+              if(!await confirmDeletion("Remove the current background animation?"))return;
               setBusy(true);
               try {
                 await api.patch("/appearance/settings", { backgroundImageData: "" });

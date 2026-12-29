@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
@@ -90,7 +91,7 @@ export default function AdminTickets() {
   };
 
   const deleteTicket = async (ticket: TicketRow) => {
-    if (!window.confirm(`Permanently delete ticket "${ticket.subject}"? This cannot be undone.`)) return;
+    if (!await confirmDeletion(`Permanently delete ticket "${ticket.subject}"? This cannot be undone.`)) return;
     try {
       await api.del(`/tickets/${ticket._id}`);
       if (detail?._id === ticket._id) setDetail(null);

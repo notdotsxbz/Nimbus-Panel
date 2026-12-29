@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { applyBranding } from "@/components/branding";
 import { api } from "@/lib/api";
@@ -253,7 +254,7 @@ export default function AppearanceStudio() {
                         {t.isPublished ? "Unpublish" : "Publish"}
                       </button>
                       <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => void themeAction(t.key, "default")}>Set default</button>
-                      <button className="btn-danger !px-2.5 !py-1 text-xs" onClick={() => { if (confirm(`Delete theme "${t.name}"?`)) void deleteTheme(t.key); }}>Delete</button>
+                      <button className="btn-danger !px-2.5 !py-1 text-xs" onClick={async () => { if (await confirmDeletion(`Delete theme "${t.name}"?`)) await deleteTheme(t.key); }}>Delete</button>
                     </>
                   ) : null}
                   {t.isPublished && t.key !== settings.defaultThemeKey ? (

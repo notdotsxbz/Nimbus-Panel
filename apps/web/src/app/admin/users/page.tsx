@@ -1,5 +1,6 @@
 "use client";
 
+import { HoldToConfirm } from "@/components/action-confirmation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
@@ -256,7 +257,7 @@ export default function AdminUsers() {
           Owner accounts cannot be deleted.
         </p>
         <div className="mt-5 flex gap-2">
-          <button className="btn-danger flex-1" onClick={() => void deleteUser()}>Delete user</button>
+          <HoldToConfirm className="flex-1" onConfirm={deleteUser}>Delete user</HoldToConfirm>
           <button className="btn-ghost flex-1" onClick={() => setDeleteTarget(null)}>Cancel</button>
         </div>
       </Modal>

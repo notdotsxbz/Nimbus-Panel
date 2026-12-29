@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useEffect, useState } from "react";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
@@ -72,7 +73,7 @@ export default function AdminNetwork() {
     }catch(e){show(e instanceof Error?e.message:"Bulk IP change failed","err");}finally{setEditBusy(false);}
   };
   const deleteSelected=async()=>{
-    if(!selectedFree.length||deleteBusy||editBusy||!window.confirm("Delete "+selectedFree.length+" unused allocations? Assigned ports and DNS claims will be preserved."))return;
+    if(!selectedFree.length||deleteBusy||editBusy||!await confirmDeletion("Delete "+selectedFree.length+" unused allocations? Assigned ports and DNS claims will be preserved."))return;
     setDeleteBusy(true);
     try{
       const result=await api.post<{deleted:string[];skipped:{id:string;reason:string}[]}>("/allocations/bulk-delete",{ids:selectedFree});

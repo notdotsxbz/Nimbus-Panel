@@ -1,3 +1,4 @@
+import { DestructiveConfirmationHost } from "@/components/action-confirmation";
 import type { Metadata, Viewport } from "next";
 import { ProtectionMonitor } from "@/components/protection-monitor";
 import { BrandingSync } from "@/components/branding";
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AppearanceSync />
         <BrandingSync />
         <BrandedLoadingScreen />
+        <DestructiveConfirmationHost />
         <div className="relative z-10 min-h-dvh">{children}</div>
       </body>
     </html>

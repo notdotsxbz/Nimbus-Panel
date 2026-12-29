@@ -1,4 +1,5 @@
 "use client";
+import { SlideAction } from "@/components/action-confirmation";
 import { smartSearch } from "@nimbus/shared";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { SidebarNavLink, useNimbusMotion } from "@/components/react-bits-navigation";
@@ -153,12 +154,12 @@ export function Shell({
         <button onClick={toggleLowBandwidth} className="nimbus-nav-mode"><span>Low bandwidth</span><span className="nimbus-nav-toggle" data-on={lowBandwidth} aria-hidden="true"/><span className="sr-only">{lowBandwidth ? "On" : "Off"}</span></button>
         <a href="https://status.qubixhost.cyou/" className="block px-3 py-2 text-xs text-muted hover:text-current">Service status</a>
         <Link href="/terms" className="block px-3 py-2 text-xs text-muted hover:text-current">Terms and Conditions</Link>
-        <button onClick={doLogout} className="btn-ghost w-full text-xs">Sign out</button>
+        <SlideAction label="Sign out" busyLabel="Signing out…" onConfirm={doLogout} className="w-full text-xs" />
       </div>
     </nav>
   );
 
-  if(maintenance&&user&&!["owner","admin"].includes(user.role))return <main className="min-h-dvh grid place-items-center p-8"><div className="glass-raised max-w-md p-8 text-center space-y-4"><h1 className="text-xl font-semibold">Scheduled maintenance</h1><p className="text-sm text-muted">Customer access is temporarily paused. This page will reopen automatically when maintenance ends.</p><button className="btn-ghost" onClick={doLogout}>Sign out</button></div></main>;
+  if(maintenance&&user&&!["owner","admin"].includes(user.role))return <main className="min-h-dvh grid place-items-center p-8"><div className="glass-raised max-w-md p-8 text-center space-y-4"><h1 className="text-xl font-semibold">Scheduled maintenance</h1><p className="text-sm text-muted">Customer access is temporarily paused. This page will reopen automatically when maintenance ends.</p><SlideAction label="Sign out" busyLabel="Signing out…" onConfirm={doLogout} className="w-full" /></div></main>;
   return (
     <div className="min-h-dvh">
       {/* Desktop sidebar */}

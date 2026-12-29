@@ -1,4 +1,5 @@
 "use client";
+import { SlideAction } from "@/components/action-confirmation";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { useEmailOtpVerification } from "@/components/email-otp-verification";
 import { Captcha } from "@/components/captcha";
@@ -205,7 +206,7 @@ export default function RegisterPage() {
             <Captcha action="register" attempt={attempt} onToken={setCaptchaToken} />
             <div className="flex gap-3">
               <button type="button" className="btn-ghost flex-1" disabled={busy} onClick={goBack}>Back</button>
-              <button type="submit" className="btn-primary flex-1" disabled={busy || captchaToken === undefined || !termsReady(content,accepted)}>{busy ? "Creating account…" : "Create account"}</button>
+              <SlideAction submit label="Create account" busy={busy} busyLabel="Creating account…" disabled={captchaToken === undefined || !termsReady(content,accepted)} className="flex-1" />
             </div>
           </form>
         ) : null}

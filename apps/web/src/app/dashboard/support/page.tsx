@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Modal, Toast, useToast } from "@/components/glass";
@@ -102,7 +103,7 @@ export default function CustomerSupport() {
   };
 
   async function deleteTicket(t:TicketRow){
-    if(!confirm("Remove this conversation from your support list? Staff will retain the support record."))return;
+    if(!await confirmDeletion("Remove this conversation from your support list? Staff will retain the support record."))return;
     try{await api.del(`/tickets/${t._id}`);if(detail?._id===t._id)setDetail(null);void load();}catch(e){show(e instanceof Error?e.message:"Could not remove ticket","err");}
   }
   async function toggleAI(enabled:boolean){

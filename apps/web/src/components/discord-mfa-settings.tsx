@@ -1,4 +1,5 @@
 "use client";
+import { confirmDeletion } from "@/components/action-confirmation";
 import {useEffect,useState,FormEvent} from "react";
 import {api,currentUser,type AuthSession} from "@/lib/api";
 import {GlassCard,useToast} from "@/components/glass";
@@ -14,7 +15,7 @@ export function DiscordMfaSettings(){
   useEffect(()=>{if(!linkCode)return;const timer=setInterval(()=>{if(Date.now()>=Date.parse(linkCode.expiresAt)){setLinkCode(undefined);return;}void loadBridge();},3000);return()=>clearInterval(timer);},[linkCode]);
   useEffect(()=>{if(bridge?.linked)setLinkCode(undefined);},[bridge?.linked]);
   async function generateLink(){setBusy(true);try{const r=await api.post<{code:string;expiresAt:string}>("/discord-link");setBridge(b=>b?{...b,linked:false}:b);setLinkCode(r);}catch(e){show(e instanceof Error?e.message:"Could not create link code","err");}finally{setBusy(false);}}
-  async function unlinkBot(){setBusy(true);try{await api.del("/discord-link");setLinkCode(undefined);await loadBridge();show("Discord bot link removed; login 2FA is unchanged.","ok");}catch(e){show(e instanceof Error?e.message:"Unlink failed","err");}finally{setBusy(false);}}
+  async function unlinkBot(){if(busy||!await confirmDeletion("Unlink your Discord hosting bot? Login 2FA is unchanged."))return;setBusy(true);try{await api.del("/discord-link");setLinkCode(undefined);await loadBridge();show("Discord bot link removed; login 2FA is unchanged.","ok");}catch(e){show(e instanceof Error?e.message:"Unlink failed","err");}finally{setBusy(false);}}
   useEffect(()=>{
     void loadStatus();
     const url=new URL(location.href);
