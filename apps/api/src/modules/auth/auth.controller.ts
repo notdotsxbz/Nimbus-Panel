@@ -180,12 +180,13 @@ export class AuthController {
   ) {
     const acceptedVersion=await this.portal.requireTerms(body?.termsVersion);
     await verifyCaptcha(body?.captchaToken, "login", fetch, await this.integrations.captchaCredentials());
-    const decoded = await this.integrations.verifyIdToken(body.idToken);
+    const decoded = await this.integrations.verifyIdToken(body.idToken).catch(async error=>{await this.audit.log({action:"auth.login.failed",sensitive:true});throw error;});
     let user = await this.users.findByFirebaseUid(decoded.uid);
     if (!user && decoded.email) user = await this.users.findByEmail(decoded.email);
     // Firebase sign-in must never provision a Nimbus account. An owner must
     // create the account in the panel first; only then can its email be linked.
     if (!user || user.deletedAt) {
+      await this.audit.log({action:"auth.login.failed",sensitive:true});
       throw new UnauthorizedException("This account has not been created by the Nimbus owner");
     }
     if (user.firebaseUid && user.firebaseUid !== decoded.uid) {
@@ -196,12 +197,13 @@ export class AuthController {
       user.firebaseUid = decoded.uid;
       await user.save();
     }
-    if (user.suspended) throw new UnauthorizedException("Account suspended");
+    if (user.suspended) {await this.audit.log({actorId:String(user._id),action:"auth.login.failed",sensitive:true});throw new UnauthorizedException("Account suspended");}
     if (user.registrationEmailOtpPending) throw new UnauthorizedException("Complete email verification on the registration page before signing in.");
     await this.portal.accepted(user._id.toString(),acceptedVersion);
     const challenge = await this.discord.loginChallenge(user._id.toString());
     if (challenge) return challenge;
     await this.users.recordLogin(user._id.toString(), true);
+    await this.audit.log({actorId:String(user._id),action:"auth.login",sensitive:true});
     const token = await this.signSession(user,false,res.req?.headers['user-agent']);
     this.setCookie(res, token);
     return { token, user: this.publicUser(user), redirect: this.routeForRole(user.role) };
@@ -226,7 +228,7 @@ export class AuthController {
 
   @Public() @Post("email-otp/verify") @HttpCode(200) @Throttle({default:{ttl:60000,limit:10}})
   async verifyEmailOtp(@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
-    const user=await this.emailOtp.verify(body?.challengeId,body?.code);
+    const user=await this.emailOtp.verify(body?.challengeId,body?.code).catch(async error=>{await this.audit.log({action:"auth.mfa.failed",sensitive:true});throw error;});
     await this.maintenance.assertAccess(user.role);
     await this.users.recordLogin(String(user._id),true);
     const token=await this.signSession(user,false,res.req?.headers['user-agent']);
@@ -265,7 +267,7 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({default:{ttl:60000,limit:10}})
   async verifyMfa(@Body() body:{challengeId:string;code:string},@Res({passthrough:true}) res:Response){
-    const user=await this.discord.verify(body.challengeId,body.code,"login");
+    const user=await this.discord.verify(body.challengeId,body.code,"login").catch(async error=>{await this.audit.log({action:"auth.mfa.failed",sensitive:true});throw error;});
     await this.users.recordLogin(user._id.toString(),true);
     await this.maintenance.assertAccess(user.role);
     const token=await this.signSession(user,true,res.req?.headers['user-agent']);

@@ -234,7 +234,10 @@ test("login artwork cache is limited to four public images and expires; clearing
  writeLoginArtwork(storage,Array(5).fill(image),100);
  assert.deepEqual(readLoginArtwork(storage,101),Array(4).fill(image));
  assert.deepEqual(Object.keys(JSON.parse([...rows.values()][0])).sort(),["at","images"]);
- assert.deepEqual(readLoginArtwork(storage,3600101),[]);
+ const week=7*24*60*60*1000;
+ assert.deepEqual(readLoginArtwork(storage,100+60*60*1000+1),Array(4).fill(image));
+ assert.deepEqual(readLoginArtwork(storage,100+week),Array(4).fill(image));
+ assert.deepEqual(readLoginArtwork(storage,101+week),[]);
  assert.equal(rows.size,0);
  writeLoginArtwork(storage,[image],100);
  writeLoginArtwork(storage,[],101);

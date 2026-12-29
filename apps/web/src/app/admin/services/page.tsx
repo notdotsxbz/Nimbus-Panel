@@ -26,6 +26,10 @@ interface ServiceRow {
   installationQueuedAt?: string;
   installationLeaseUntil?: string;
   deletionPending?: boolean;
+  recycledAt?: string;
+  expiryGraceUntil?: string;
+  retentionStopVerifiedAt?: string;
+  retentionError?: string;
   deletionReason?: "expiry" | "manual";
   deletionNextAttemptAt?: string;
   deletionLeaseUntil?: string;
@@ -56,6 +60,7 @@ interface SoftwareVersionPage { items: SoftwareVersionRow[] }
 export default function AdminServices() {
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [search, setSearch] = useState("");
+  const [recycleView,setRecycleView]=useState(false);
   const [selected,setSelected]=useState<string[]>([]);
   const [bulkBusy,setBulkBusy]=useState(false);
   const [bulkResult,setBulkResult]=useState("");
@@ -104,7 +109,7 @@ export default function AdminServices() {
   };
 
   useEffect(() => { void load(); }, []);
-  const hasQueuedWork = services.some(s => s.status === "installing" || s.installationQueuedAt || (s.deletionPending && deletionScheduled(s)));
+  const hasQueuedWork = services.some(s => (s.recycledAt || s.expiryGraceUntil) && !s.retentionStopVerifiedAt || s.status === "installing" || s.installationQueuedAt || (s.deletionPending && deletionScheduled(s)));
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -191,6 +196,11 @@ export default function AdminServices() {
     } finally { setWizardLoading(false); }
   };
 
+  const recommendNode=async(form:HTMLFormElement|null)=>{
+    if(!form)return;const fields=new FormData(form);const ram=Number(fields.get("ramMb")),disk=Number(fields.get("diskGb"));
+    if(!Number.isInteger(ram)||ram<256||!Number.isInteger(disk)||disk<1){show("Enter valid RAM and disk requirements first","err");return;}
+    try{const ranked=await api.get<NodeOption[]>(`/nodes/capacity?ramMb=${ram}&diskGb=${disk}`);if(!ranked.length){show("No healthy node can fit this request","err");return;}setNodes(ranked);setNodeId(ranked[0].nodeId);show("Best available node selected; review before assigning","ok");}catch(e){show(e instanceof Error?e.message:"Node recommendation failed","err");}
+  };
   const applyTemplate=async(id:string,form:HTMLFormElement|null)=>{
     const template=templates.find(t=>t._id===id);if(!template||!form)return;
     const item=catalog.find(s=>s._id===template.softwareId&&s.enabled&&s.serviceTypes.includes(template.type));if(!item){show("Template software is unavailable","err");return;}
@@ -308,10 +318,11 @@ export default function AdminServices() {
   };
 
   const serviceAction = async (service: ServiceRow, action: "suspend" | "unsuspend" | "delete") => {
-    if (action === "delete" ? !await confirmDeletion(`Delete "${service.name}" and its containers? Data directories are retained on the node for recovery.`) : !window.confirm(`${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
+    if (action === "delete" ? !await confirmDeletion(service.recycledAt || service.deletionPending ? `Permanently remove "${service.name}" from the panel and delete its containers? Existing data directories are retained on the node.` : `Move "${service.name}" to the recycle bin? It will be stopped and its resources reserved until restored or permanently removed.`) : !window.confirm(`${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
     setWorkingId(service._id);
     try {
       if (action === "delete") {
+        if(!service.recycledAt && !service.deletionPending){await api.post(`/services/${service._id}/recycle`,{});show("Moved to recycle bin; verified stop scheduled","ok");return;}
         const result = await api.del<{ deleted:boolean; queued?:boolean }>(`/services/${service._id}`);
         if (result.deleted) { setServices(rows=>rows.filter(row=>row._id!==service._id)); show("Service deleted", "ok"); }
         else if (result.queued) { setServices(rows=>rows.map(row=>row._id===service._id?{...row,deletionPending:true,deletionNextAttemptAt:new Date().toISOString(),deletionError:undefined}:row)); show("Deletion queued; monitoring node confirmation", "info"); }
@@ -323,6 +334,8 @@ export default function AdminServices() {
     } catch (err) { show(err instanceof Error ? err.message : "Service operation failed", "err"); }
     finally { await load(); setWorkingId(null); }
   };
+
+  const restoreRecycle=async(service:ServiceRow)=>{setWorkingId(service._id);try{await api.post(`/services/${service._id}/recycle/restore`,{});show("Restored as suspended. Renew if needed, then unsuspend.","ok");}catch(e){show(e instanceof Error?e.message:"Restore failed","err");}finally{await load();setWorkingId(null);}};
 
   const removeOrphan = async (service: ServiceRow) => {
     const confirmedId = window.prompt(`Owner recovery: only proceed after independently checking the compute host and confirming that the container nimbus-${service._id} and any previous upgrade containers are absent. This removes the panel record, not remote files. Type the exact service ID: ${service._id}`);
@@ -349,11 +362,11 @@ export default function AdminServices() {
 
   const debouncedSearch=useDebouncedValue(search);
   const ownerNames=useMemo(()=>new Map(users.map(user=>[user._id,user.username])),[users]);
-  const visibleServices=useMemo(()=>smartSearch(services,debouncedSearch,service=>{
+  const visibleServices=useMemo(()=>smartSearch(services.filter(service=>Boolean(service.recycledAt)===recycleView),debouncedSearch,service=>{
     const ownerId=typeof service.ownerId==="object"?service.ownerId?._id:service.ownerId;
     const owner=typeof service.ownerId==="object"?service.ownerId?.username:ownerId?ownerNames.get(ownerId):undefined;
     return [service.name,service._id,owner,ownerId];
-  }),[services,ownerNames,debouncedSearch]);
+  }),[services,ownerNames,debouncedSearch,recycleView]);
 
   const nodeName = (n: ServiceRow["nodeId"]) => (typeof n === "object" ? n?.name : "—");
   const ownerName = (o: ServiceRow["ownerId"]) => (typeof o === "object" ? o?.username : "—");
@@ -362,20 +375,20 @@ export default function AdminServices() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">All Services</h1>
+          <h1 className="text-2xl font-semibold">{recycleView?"Service recycle bin":"All Services"}</h1>
           <p className="mt-1 text-sm text-muted">Assign and manage every hosted service.</p>
         </div>
-        <div className="flex flex-wrap gap-2"><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
+        <div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={()=>{setRecycleView(!recycleView);setSelected([]);}}>{recycleView?"Active services":`Recycle bin (${services.filter(s=>s.recycledAt).length})`}</button><Link className="btn-ghost" href="/admin/migration">Node migration</Link><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
       </header>
 
       <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>
-      {selected.length>0&&<div className="flex flex-wrap items-center gap-2"><span className="text-sm">{selected.length} selected (maximum 20)</span><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("restart")}>Restart selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("suspend")}>Suspend selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("extend-plan")}>Extend selected +31 days</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>setSelected([])}>Clear selection</button></div>}
+      {!recycleView&&selected.length>0&&<div className="flex flex-wrap items-center gap-2"><span className="text-sm">{selected.length} selected (maximum 20)</span><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("restart")}>Restart selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("suspend")}>Suspend selected</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>void bulkAction("extend-plan")}>Extend selected +31 days</button><button className="btn-ghost" disabled={bulkBusy} onClick={()=>setSelected([])}>Clear selection</button></div>}
       {bulkResult&&<p role="status" className="text-sm text-muted">{bulkResult}</p>}
       <GlassCard className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wider text-muted">
-              <th className="px-3 py-3"><input type="checkbox" aria-label="Select visible services (up to 20)" disabled={bulkBusy} checked={visibleServices.length>0&&visibleServices.slice(0,20).every(s=>selected.includes(s._id))} onChange={e=>setSelected(e.target.checked?visibleServices.slice(0,20).map(s=>s._id):[])}/></th>
+              <th className="px-3 py-3"><input type="checkbox" aria-label="Select visible services (up to 20)" disabled={bulkBusy||recycleView} checked={visibleServices.length>0&&visibleServices.slice(0,20).every(s=>selected.includes(s._id))} onChange={e=>setSelected(e.target.checked?visibleServices.slice(0,20).map(s=>s._id):[])}/></th>
               <th className="px-5 py-3 font-medium">Service</th>
               <th className="px-5 py-3 font-medium">Type</th>
               <th className="px-5 py-3 font-medium">Owner</th>
@@ -389,11 +402,11 @@ export default function AdminServices() {
           <tbody>
             {visibleServices.map((s) => (
               <tr key={s._id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-                <td className="px-3 py-3"><input type="checkbox" aria-label={`Select ${s.name}`} disabled={bulkBusy||(!selected.includes(s._id)&&selected.length>=20)} checked={selected.includes(s._id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,s._id]:ids.filter(id=>id!==s._id))}/></td>
+                <td className="px-3 py-3"><input type="checkbox" aria-label={`Select ${s.name}`} disabled={bulkBusy||recycleView||(!selected.includes(s._id)&&selected.length>=20)} checked={selected.includes(s._id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,s._id]:ids.filter(id=>id!==s._id))}/></td>
                 <td className="px-5 py-3 font-medium"><Link className="hover:underline" href={`/dashboard/services/${s._id}`}>{s.name}</Link></td>
                 <td className="px-5 py-3 text-xs uppercase tracking-wider text-muted">{s.type}</td>
                 <td className="px-5 py-3 text-muted">
-                  <select className="input min-w-36 !py-1 text-xs" aria-label={`Assign ${s.name} to customer`} value={typeof s.ownerId === "object" ? s.ownerId?._id ?? "" : s.ownerId} onChange={(e) => void assignOwner(s._id, e.target.value)}>
+                  <select className="input min-w-36 !py-1 text-xs" disabled={Boolean(s.recycledAt||s.deletionPending)} aria-label={`Assign ${s.name} to customer`} value={typeof s.ownerId === "object" ? s.ownerId?._id ?? "" : s.ownerId} onChange={(e) => void assignOwner(s._id, e.target.value)}>
                     {users.map((u) => <option key={u._id} value={u._id}>{u.username}</option>)}
                   </select>
                 </td>
@@ -401,9 +414,9 @@ export default function AdminServices() {
                 <td className="tnum px-5 py-3 text-xs text-muted">
                   {s.ramMb} MB · {s.diskGb} GB
                 </td>
-                <td className="px-5 py-3"><StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.runtimeStatus ?? (s.status === "online" ? "unverified" : s.status)} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}{s.deletionReason === "expiry" || s.deletionError?.startsWith("Minecraft DNS removal pending") ? " · auto-retry" : "/3"}</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
+                <td className="px-5 py-3">{s.recycledAt&&!s.deletionPending?<p className="text-xs text-amber-300">{s.retentionStopVerifiedAt?"Suspended in recycle bin":"Stop pending · node verification required"}</p>:null}{s.expiryGraceUntil&&!s.recycledAt?<p className="text-xs text-amber-300">Expiry grace until {new Date(s.expiryGraceUntil).toLocaleString()}</p>:null}{s.retentionError?<p className="text-xs text-amber-300">{s.retentionError}</p>:null}<StatusBadge status={s.deletionPending ? (s.deletionLeaseUntil && Date.parse(s.deletionLeaseUntil) > Date.now() ? "Deleting" : s.deletionNextAttemptAt ? "Deletion queued" : "Deletion needs attention") : s.runtimeStatus ?? (s.status === "online" ? "unverified" : s.status)} />{s.deletionPending&&s.deletionError&&<p className="mt-1 max-w-64 text-xs text-red-400">{s.deletionError}</p>}{s.deletionPending&&s.deletionAttempts ? <p className="text-xs text-muted">Attempts: {s.deletionAttempts}{s.deletionReason === "expiry" || s.deletionError?.startsWith("Minecraft DNS removal pending") ? " · auto-retry" : "/3"}</p>:null}{s.status === "installing" && <p className="text-xs text-muted">{s.installationLeaseUntil ? "Installing on node" : "Waiting for worker"}</p>}{s.status === "error" && !s.deletionPending && <details className="mt-1 max-w-56 text-xs"><summary className="cursor-pointer text-red-400">Installation details</summary><p className="mt-1 break-words text-muted">{[...(s.activity ?? [])].reverse().find(item => item.action === "install" && !item.ok)?.detail ?? "No installation diagnostic recorded."}</p></details>}</td>
                 <td className="px-5 py-3 text-xs">{s.expiryPausedAt ? <span className="text-amber-300">Paused · {Math.max(0,Math.ceil((Date.parse(s.expiresAt??"")-Date.parse(s.expiryPausedAt))/3600000))} h left</span> : s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : "Unlimited"}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap gap-2"><button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Plan duration</button>{s.expiresAt && <button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void extendPlan(s)}>+31 days</button>}<button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Delete"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-2">{s.recycledAt?<><button className="btn-ghost text-xs" disabled={workingId===s._id||!s.retentionStopVerifiedAt||!!s.deletionPending} onClick={()=>void restoreRecycle(s)}>Restore</button><button className="btn-danger text-xs" disabled={workingId===s._id||!s.retentionStopVerifiedAt||Boolean(s.deletionPending&&deletionScheduled(s))} onClick={()=>void serviceAction(s,"delete")}>{s.deletionPending?"Retry removal":"Permanently remove"}</button></>:<><button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void updateExpiry(s)}>Plan duration</button>{s.expiresAt && <button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void extendPlan(s)}>+31 days</button>}<button disabled={workingId === s._id || !!s.deletionPending} className="btn-ghost text-xs" onClick={() => void serviceAction(s, s.subscriptionStatus === "suspended" ? "unsuspend" : "suspend")}>{s.subscriptionStatus === "suspended" ? "Unsuspend" : "Suspend"}</button><button disabled={workingId === s._id || Boolean(s.installationQueuedAt) || s.status === "installing" || Boolean(s.deletionPending && deletionScheduled(s))} className="btn-danger text-xs" onClick={() => void serviceAction(s, "delete")}>{s.deletionPending?(deletionScheduled(s)?"Deleting…":"Retry deletion"):"Recycle"}</button>{s.status === "error" && !s.deletionPending && !s.installationQueuedAt && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void retryInstall(s)}>Retry installation</button>}{currentUser()?.role === "owner" && ["error", "suspended", "offline"].includes(s.status) && <button disabled={workingId === s._id} className="btn-ghost text-xs" onClick={() => void removeOrphan(s)}>Recover orphan record</button>}</>}</div></td>
               </tr>
             ))}
             {visibleServices.length === 0 ? (
@@ -467,6 +480,7 @@ export default function AdminServices() {
                 </option>
               ))}
             </select>
+            <button type="button" className="btn-ghost mt-2 text-xs" onClick={e=>void recommendNode(e.currentTarget.form)}>Recommend best node</button>
           </div>
           {serviceType === "minecraft" && <p className="col-span-2 text-xs text-muted">Java Minecraft automatically leases an available TCP port from the selected node. Create allocations (with optional DNS aliases) under Admin → Allocations before installing. Without a free port the server remains private.</p>}
           <div>
@@ -482,7 +496,7 @@ export default function AdminServices() {
             <input id="s-cpu" name="cpuPercent" type="number" min={10} max={400} defaultValue={100} required className="input" />
           </div>
           {serviceType==="minecraft" && <div className="col-span-2"><label className="label" htmlFor="s-subdomain">Minecraft subdomain (optional)</label><input id="s-subdomain" name="subdomain" className="input" maxLength={63} pattern="[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" placeholder="Optional custom name"/><p className="mt-1 text-xs text-muted">Leave blank to use the manually configured allocation hostname. Automatic port pools can generate a short address. Enter a name only if you want a custom DNS alias.</p></div>}
-          <div className="col-span-2"><label className="label" htmlFor="s-duration">Plan duration (days, optional)</label><input id="s-duration" name="durationDays" type="number" min={1} max={3650} step={1} className="input" placeholder="Leave blank for unlimited" /><p className="mt-1 text-xs text-muted">Each day is 24 hours. Time pauses if the compute node goes offline. Finite services are automatically deleted at expiry.</p></div>
+          <div className="col-span-2"><label className="label" htmlFor="s-duration">Plan duration (days, optional)</label><input id="s-duration" name="durationDays" type="number" min={1} max={3650} step={1} className="input" placeholder="Leave blank for unlimited" /><p className="mt-1 text-xs text-muted">Each day is 24 hours. Time pauses if the compute node goes offline. Finite services enter a seven-day recovery grace period at expiry, then the recycle bin.</p></div>
           <details className="col-span-2"><summary className="cursor-pointer text-sm text-muted">Advanced startup settings (optional)</summary><div className="mt-2">
             <label className="label" htmlFor="s-startup">Startup command (optional, one argument per line)</label>
             <textarea id="s-startup" name="startupCommand" rows={2} className="input" placeholder={"npm\nstart"} />

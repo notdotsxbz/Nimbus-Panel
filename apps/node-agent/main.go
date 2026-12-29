@@ -42,6 +42,7 @@ type Config struct {
 	NodeID          string
 	AgentToken      string
 	DataDir         string
+	RequireDiskQuota bool
 }
 
 func main() {
@@ -50,6 +51,7 @@ func main() {
 	flag.StringVar(&cfg.EnrollmentToken, "token", os.Getenv("NIMBUS_ENROLLMENT_TOKEN"), "single-use enrollment token")
 	flag.StringVar(&cfg.ListenAddr, "listen", ":7443", "agent HTTPS listen address")
 	flag.StringVar(&cfg.DataDir, "data", "/var/lib/nimbus", "service data root")
+	flag.BoolVar(&cfg.RequireDiskQuota,"require-disk-quota",os.Getenv("NIMBUS_REQUIRE_DISK_QUOTA")=="true","require XFS project quotas and container layer limits")
 	flag.Parse()
 
 	if cfg.APIURL == "" {
@@ -80,6 +82,7 @@ func main() {
 
 	srv := NewAgentServer(cfg)
 	go heartbeatLoop(cfg, client)
+	go recycleLoop(cfg.DataDir)
 
 	log.Printf("NIMBUS agent listening on %s", cfg.ListenAddr)
 	if err := http.ListenAndServeTLS(cfg.ListenAddr, "/etc/nimbus/agent.crt", "/etc/nimbus/agent.key", srv.mux); err != nil {

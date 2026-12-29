@@ -64,6 +64,12 @@ jobs:
       - name: Google sign-in loader regression tests
         run: node --experimental-strip-types --test tests/google-identity.test.mjs tests/intro-session.test.mjs tests/action-gestures.test.mjs
 
+      - name: Production metrics and artwork preload tests
+        run: node --experimental-strip-types --test tests/production-metrics.test.mjs
+
+      - name: Production scripts syntax check
+        run: bash -n installer/safe-upgrade.sh installer/external-uptime-monitor.sh
+
       - name: Build web
         run: npm run build --workspace @nimbus/web
         env:

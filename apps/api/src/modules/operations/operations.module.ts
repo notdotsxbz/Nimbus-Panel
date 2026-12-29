@@ -1,3 +1,4 @@
+import { httpMetricSnapshot } from "../../common/http-metrics";
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, OnModuleInit, OnModuleDestroy, Param, Patch, Post, Query } from "@nestjs/common";
 import { InjectConnection } from "@nestjs/mongoose";
 import { Connection, Types } from "mongoose";
@@ -147,6 +148,9 @@ class Operations implements OnModuleInit,OnModuleDestroy {
   const [current,uptime,incidents]=await Promise.all([this.snapshot(),this.samples.aggregate([{$unwind:"$nodes"},{$group:{_id:"$nodes.key",observations:{$sum:1},online:{$sum:{$cond:[{$eq:["$nodes.state","online"]},1,0]}}}}]).toArray(),this.samples.find({state:{$in:["outage","degraded","maintenance"]}},{projection:{_id:0,at:1,state:1}}).sort({at:-1}).limit(30).toArray()]);
   return {...current,checkedAt:new Date(),nodes:current.nodes.map(n=>{const row=uptime.find(r=>r._id===n.key);return {...n,observations:row?.observations??0,uptime:row?.observations?Math.round(row.online/row.observations*10000)/100:null};}),incidents};
  }
+ async apiHealth(){
+  return {checkedAt:new Date(),database:this.db.readyState===1?"connected":"disconnected",uptimeSeconds:Math.floor(process.uptime()),...httpMetricSnapshot()};
+ }
  async listTemplates(){return this.templates.find({}).sort({name:1}).limit(100).toArray();}
  async createTemplate(body:Record<string,unknown>,actor:AuthUser){
   const name=typeof body?.name==="string"?body.name.trim():"",type=body?.type;
@@ -162,6 +166,7 @@ class Operations implements OnModuleInit,OnModuleDestroy {
 class OperationsController{
  constructor(private readonly ops:Operations,private readonly appearance:AppearanceService){}
  @Public() @Get("status") status(@Query("view") view?:string){return view==="appearance"?this.appearance.getPublicStatusAppearance():this.ops.publicStatus();}
+ @Get("api-health") @Roles("owner","admin","staff") apiHealth(){return this.ops.apiHealth();}
  @Get("templates") @Roles("owner","admin") templates(){return this.ops.listTemplates();}
  @Post("templates") @Roles("owner","admin") saveTemplate(@Body() body:Record<string,unknown>,@CurrentUser() actor:AuthUser){return this.ops.createTemplate(body,actor);}
  @Delete("templates/:template") @Roles("owner","admin") removeTemplate(@Param("template") id:string,@CurrentUser() actor:AuthUser){return this.ops.deleteTemplate(id,actor);}

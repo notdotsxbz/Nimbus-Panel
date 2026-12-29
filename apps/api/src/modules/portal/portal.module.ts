@@ -169,7 +169,7 @@ class PortalController{
     const {type,bytes}=await this.portal.artwork(hash);
     res.setHeader("Content-Type",type);
     res.setHeader("X-Content-Type-Options","nosniff");
-    if(!res.hasHeader("Cache-Control"))res.setHeader("Cache-Control","private, max-age=86400, immutable");
+    if(!res.hasHeader("Cache-Control"))res.setHeader("Cache-Control","private, max-age=604800, immutable");
     res.send(bytes);
   }
   @Roles("owner","admin") @Patch("content") update(@Body() body:Partial<PortalContent>,@CurrentUser() actor:AuthUser){return this.portal.update(body,actor);}

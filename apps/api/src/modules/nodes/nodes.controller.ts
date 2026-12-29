@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  Query,
   Body,
   Controller,
   Delete,
@@ -30,11 +32,33 @@ export class NodesController {
     return this.nodes.list();
   }
 
+  @Get(":id/disk-quota")
+  @Roles("owner","admin")
+  quota(@Param("id") id:string){return this.nodes.quotaCapabilities(id);}
+  @Post(":id/agent-target")
+  @Roles("owner","admin")
+  agentTarget(@Param("id") id:string,@Body() dto:{commit?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.setAgentTarget(id,dto?.commit,actor.id);}
+  @Post(":id/diagnostics")
+  @Roles("owner","admin")
+  diagnostics(@Param("id") id:string,@Body() dto:{action?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.diagnostics(id,dto?.action,actor.id);}
+  @Get("recycle")
+  @Roles("owner","admin")
+  recycleList(){return this.nodes.listRecycled();}
+  @Post(":id/recycle")
+  @Roles("owner","admin")
+  recycle(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.recycleNode(id,actor.id);}
+  @Post(":id/recycle/restore")
+  @Roles("owner","admin")
+  restore(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.restoreNode(id,actor.id);}
+  @Post(":id/recycle/purge")
+  @Roles("owner","admin")
+  purge(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.purgeNode(id,actor);}
   @SkipThrottle()
   @Get("capacity")
   @Roles("owner", "admin", "staff")
-  capacity() {
-    return this.nodes.findCapacity(0, 0);
+  capacity(@Query("ramMb") ram?:string,@Query("diskGb") disk?:string) {
+    const parse=(v:string|undefined)=>{if(v===undefined)return 0;if(!/^\d{1,9}$/.test(v))throw new BadRequestException("Invalid resource footprint");return Number(v);};
+    return this.nodes.findCapacity(parse(ram), parse(disk));
   }
 
   // Node enrollment is an authenticated admin operation. Shared reverse-proxy IP

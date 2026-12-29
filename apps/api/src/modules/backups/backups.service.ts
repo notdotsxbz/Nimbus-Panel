@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import axios from "axios";
@@ -16,7 +16,11 @@ import { IntegrationsService } from "../integrations/integrations.service";
  * agent extracts to a staging directory first and the API records the restore.
  */
 @Injectable()
-export class BackupsService {
+export class BackupsService implements OnModuleInit,OnModuleDestroy {
+  private integrityTimer?:ReturnType<typeof setInterval>;
+  private verifying=false;
+  onModuleInit(){this.integrityTimer=setInterval(()=>void this.verifyNext().catch(()=>{}),15*60_000);this.integrityTimer.unref?.();}
+  onModuleDestroy(){if(this.integrityTimer)clearInterval(this.integrityTimer);}
   constructor(
     @InjectModel(Backup.name) private readonly backups: Model<BackupDocument>,
     private readonly nodes: NodesService,
@@ -87,6 +91,42 @@ export class BackupsService {
       sensitive: true,
     });
     return backup;
+  }
+
+  private async checkLocalIntegrity(backup:BackupDocument){
+    const lease=new Date(Date.now()+12*60_000);
+    const claimed=await this.backups.findOneAndUpdate({_id:backup._id,status:"completed",destination:"local",$or:[{integrityLeaseUntil:null},{integrityLeaseUntil:{$lte:new Date()}}]},{$set:{integrityLeaseUntil:lease}},{new:true});
+    if(!claimed)throw new BadRequestException("Backup verification is already running or backup is not local and completed");
+    let state:"verified"|"corrupt"|"unavailable"="unavailable";
+    try{
+      const service=await this.services.get(String(claimed.serviceId),{id:"system",role:"owner"} as never);
+      const node=await this.nodes.get(String(service.nodeId));
+      const result=await this.nodes.agentCall(node,"/backups/verify",{serviceId:String(service._id),backupId:String(claimed._id)},"POST",10*60_000);
+      if(typeof result?.checksum!=="string"||!Number.isSafeInteger(result?.sizeBytes))throw Error("Unverified response");
+      const actual=Buffer.from(result.checksum,"base64");
+      const expected=claimed.checksum??"";
+      const equal=actual.length===32&&(actual.toString("base64")===expected||actual.toString("hex")===expected);
+      state=equal&&result.sizeBytes===claimed.sizeBytes?"verified":"corrupt";
+    }catch{/* Older agents or missing archives must be reported as unavailable, not verified. */}
+    await this.backups.updateOne({_id:claimed._id,integrityLeaseUntil:lease},{$set:{integrityStatus:state,integrityCheckedAt:new Date()},$unset:{integrityLeaseUntil:""}});
+    if(state!=="verified")await this.audit.log({action:"backups.integrity."+state,targetType:"backup",targetId:String(claimed._id),sensitive:true});
+    return {integrityStatus:state,integrityCheckedAt:new Date()};
+  }
+  async verifyLocal(id:string,user:{id:string;role:string}){
+    if(!["owner","admin"].includes(user.role))throw new BadRequestException("Administrator required");
+    if(!Types.ObjectId.isValid(id))throw new BadRequestException("Invalid backup ID");
+    const backup=await this.backups.findById(id);
+    if(!backup)throw new NotFoundException("Backup not found");
+    return this.checkLocalIntegrity(backup);
+  }
+  private async verifyNext(){
+    if(this.verifying)return;
+    this.verifying=true;
+    try{
+      const now=new Date();
+      const row=await this.backups.findOne({status:"completed",destination:"local",$and:[{$or:[{integrityCheckedAt:null},{integrityCheckedAt:{$lte:new Date(now.getTime()-24*3600000)}}]},{$or:[{integrityLeaseUntil:null},{integrityLeaseUntil:{$lte:now}}]}]}).sort({integrityCheckedAt:1,createdAt:1});
+      if(row)await this.checkLocalIntegrity(row);
+    }finally{this.verifying=false;}
   }
 
   async downloadableService(backupId: string, user: { id: string; role: string }) {

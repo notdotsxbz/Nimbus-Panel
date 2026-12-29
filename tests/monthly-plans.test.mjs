@@ -38,15 +38,15 @@ test("expiry claims only overdue, non-busy finite plans and honors concurrent re
  findOneAndUpdate:async(filter,update)=>{
   assert.ok(filter.expiresAt.$lte instanceof Date);
   assert.equal(filter.deletionPending.$ne,true);
-  assert.equal(update.$set.deletionReason,"expiry");
+  assert.ok(update.$set.expiryGraceUntil.getTime()>=Date.now()+7*day-1000);
   assert.equal(update.$set.subscriptionStatus,"expired");
-  assert.equal(update.$set.deletionPending,true);
+  assert.equal(update.$set.deletionPending,undefined);
   return ++n===1?rows[0]:null; // renewed between read and claim
  }};
  const service=new ServicesService(model,{}, {withPlanClock:async(id,fn)=>fn({_id:id,online:true,lastHeartbeatAt:new Date()}),pauseNodePlans:async()=>null},{log:async item=>audit.push(item)});
  service.runDeletionQueue=async()=>{queue++;};
  assert.equal(await service.expireSweep(),1);
- assert.equal(queue,1);
+ assert.equal(queue,0);
  assert.equal(audit.length,1);
 });
 test("expiry deletion continues retrying after three failures without releasing allocation",async()=>{
@@ -156,4 +156,19 @@ test("expiry after outage start is never queued before recovery",async()=>{
  const svc=new ServicesService(model,{}, {withPlanClock:async(_id,fn)=>fn({online:false,lastHeartbeatAt}),pauseNodePlans:async()=>{paused++;}},{log:async()=>assert.fail("must not queue deletion")});
  assert.equal(await svc.expireSweep(),0);
  assert.equal(paused,1);assert.equal(attempts,1);
+});
+
+test("retention claims no verified stop when the node is unreachable", async()=>{
+ const row={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),containerId:"existing"};
+ const writes=[];
+ const svc=new ServicesService({findOneAndUpdate:async()=>row,updateOne:async(f,u)=>writes.push(u),updateMany:async(f,u)=>{assert.deepEqual(f.retentionStopVerifiedAt,{$type:"date"});assert.ok(u.$set.recycledAt);}}, {}, {get:async()=>({online:false,status:"active",lastHeartbeatAt:new Date(0)}),agentCall:async()=>assert.fail("offline node")},{log:async()=>{}});
+ await svc.retentionSweep();
+ assert.equal(writes.length,1);assert.equal(writes[0].$set.retentionStopVerifiedAt,undefined);assert.ok(writes[0].$set.retentionError);
+});
+test("retention marks suspension only after agent confirms offline",async()=>{
+ const row={_id:new Types.ObjectId(),nodeId:new Types.ObjectId(),containerId:"existing"};
+ let write;
+ const svc=new ServicesService({findOneAndUpdate:async()=>row,updateOne:async(f,u)=>{write=u;},updateMany:async()=>{}}, {}, {get:async()=>({online:true,status:"active",lastHeartbeatAt:new Date()}),agentCall:async(_node,path)=>{assert.match(path,/\/stop$/);return {status:"offline"};}},{log:async()=>{}});
+ await svc.retentionSweep();
+ assert.equal(write.$set.status,"suspended");assert.ok(write.$set.retentionStopVerifiedAt instanceof Date);
 });

@@ -8,6 +8,7 @@ import { BrandedLoadingScreen } from "@/components/branded-loading-screen";
 import { NO_FLASH_SCRIPT } from "@/lib/theme";
 import { INTRO_CONFIG_SCRIPT } from "@/lib/intro-config";
 import { INTRO_SESSION_SCRIPT } from "@/lib/intro-session";
+import { LOGIN_ARTWORK_PRELOAD_SCRIPT } from "@/lib/login-artwork";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script id="nimbus-theme-noflash" dangerouslySetInnerHTML={{ __html: NO_FLASH_SCRIPT }} />
         <script id="nimbus-intro-session" dangerouslySetInnerHTML={{ __html: INTRO_SESSION_SCRIPT }} />
         <script id="nimbus-intro-config" dangerouslySetInnerHTML={{ __html: INTRO_CONFIG_SCRIPT }} />
+        <script id="nimbus-artwork-preload" dangerouslySetInnerHTML={{ __html: LOGIN_ARTWORK_PRELOAD_SCRIPT }} />
       </head>
       <body className="font-sans">
         <ProtectionMonitor />

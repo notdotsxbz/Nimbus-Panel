@@ -30,6 +30,9 @@ export class Node {
   @Prop() lastHeartbeatAt?: Date;
   // Interface-typed embedded document — mongoose needs the explicit raw type.
   @Prop({ type: Object }) lastHeartbeat?: NodeHeartbeat;
+  @Prop({ type: Date, index: true }) recycledAt?: Date;
+  @Prop() agentTargetCommit?: string;
+  @Prop({type:Date}) agentTargetSetAt?: Date;
   @Prop({ default: false }) maintenanceMode!: boolean;
   @Prop({ default: "active" }) status!: "enrolling" | "active" | "maintenance" | "retired";
   @Prop({ type: [String], default: [] }) tags!: string[];

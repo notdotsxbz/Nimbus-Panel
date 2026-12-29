@@ -211,7 +211,12 @@ func handleManagedFileOperation(w http.ResponseWriter, r *http.Request, base, op
 	}
 	// The service root's parent is agent-controlled, never mounted inside
 	// customer containers. Stage privately on that filesystem before publishing.
-	stage,err := os.MkdirTemp(filepath.Dir(base),".nimbus-managed-")
+	stageRoot:=filepath.Dir(base)
+	// If the service has a private recycle directory, it is also inside the
+	// same XFS project on quota-enabled nodes. Stage here to preserve atomic rename.
+	candidate:=filepath.Join(filepath.Dir(stageRoot),"file-recycle",filepath.Base(base))
+	if info,e:=os.Lstat(candidate);e==nil&&info.IsDir()&&info.Mode().Perm()==0700{stageRoot=candidate}
+	stage,err := os.MkdirTemp(stageRoot,".nimbus-managed-")
 	if err != nil { managedError(w,err); return }; defer os.RemoveAll(stage)
 	stageDir,err := os.Open(stage)
 	if err != nil { managedError(w,err); return }; defer stageDir.Close()

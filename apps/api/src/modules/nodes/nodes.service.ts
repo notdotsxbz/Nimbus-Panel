@@ -81,7 +81,7 @@ export class NodesService {
 
   async list() {
     await this.nodes.updateMany({ online: true, status: { $ne: "retired" }, lastHeartbeatAt: { $not: { $gte: new Date(Date.now() - 60_000) } } }, { $set: { online: false } });
-    const rows = await this.nodes.find({ status: { $ne: "retired" } }).sort({ name: 1 });
+    const rows = await this.nodes.find({ status: { $ne: "retired" },recycledAt:null }).sort({ name: 1 });
     return Promise.all(rows.map(async node => {
       const connection = await this.connectionStatus(node);
       return { ...node.toObject(), online: connection.status === "online", connection };
@@ -170,7 +170,7 @@ export class NodesService {
   /** Admin edit of node metadata/capacity. Registration identity is immutable. */
   async updateNode(id: string, dto: Partial<NodeDto>, actorId: string) {
     const node = await this.get(id);
-    if (node.status === "retired") throw new BadRequestException("Node is retired");
+    if (node.status === "retired"||node.recycledAt) throw new BadRequestException("Node is retired or recycled");
     if (dto.ip !== undefined && (typeof dto.ip !== "string" || isIP(dto.ip.trim()) !== 4)) throw new BadRequestException("Enter a valid IPv4 address");
     if (dto.ip !== undefined) dto.ip = dto.ip.trim();
     const privateIp = dto.agentPrivateIp === undefined ? node.agentPrivateIp : normalizePrivateAgentIp(dto.agentPrivateIp);
@@ -238,7 +238,7 @@ export class NodesService {
    */
   async revokeCredentials(id: string, actorId: string) {
     const node = await this.get(id);
-    if (node.status === "retired") throw new BadRequestException("Register a new node instead");
+    if (node.status === "retired"||node.recycledAt) throw new BadRequestException("Restore the node or register a new node instead");
     await this.nodes.updateOne({ _id: node._id }, { $unset: { agentTokenHash: "", agentTokenEncrypted: "" } });
     node.status = "enrolling";
     node.online = false;
@@ -256,8 +256,9 @@ export class NodesService {
    * registration and revokes credentials; the remote machine, its software
    * and all customer data are untouched.
    */
-  async removeNode(id: string, mode: "safe" | "force", actor: { id: string; role: string }, confirmName?: string, password?: string) {
+  async removeNode(id: string, mode: "safe" | "force", actor: { id: string; role: string }, confirmName?: string, password?: string, requireRecycled=false) {
     const node = await this.get(id);
+    if(requireRecycled&&(!node.recycledAt||node.status!=="maintenance"))throw new BadRequestException("Node is no longer in the recycle bin");
     if (node.status === "retired") throw new BadRequestException("Node is already deleted");
 
     const services = await this.services.find({ nodeId: node._id }, "name type status");
@@ -302,7 +303,8 @@ export class NodesService {
     }
     const originalName = node.name;
     const wasOnline = node.online;
-    await this.nodes.updateOne({ _id: node._id }, { $set: { status: "retired", online: false, name: `retired-${node._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "" } });
+    const retired=await this.nodes.updateOne({ _id: node._id,...(requireRecycled?{recycledAt:node.recycledAt,status:"maintenance"}:{}) }, { $set: { status: "retired", online: false, name: `retired-${node._id}` }, $unset: { agentTokenHash: "", agentTokenEncrypted: "", enrollmentJtiHash: "",recycledAt:"" } });
+    if(requireRecycled&&!retired.modifiedCount)throw new BadRequestException("Node status changed; retry");
     if (mode === "safe") await this.allocations.deleteMany({ nodeId: node._id, serviceId: null });
     await this.audit.log({
       actorId: actor.id,
@@ -428,11 +430,9 @@ export class NodesService {
   }
 
   async setMaintenance(id: string, mode: boolean, actorId: string) {
-    const node = await this.nodes.findByIdAndUpdate(
-      id,
-      { maintenanceMode: mode, status: mode ? "maintenance" : "active" },
-      { new: true },
-    );
+    if(typeof mode!=="boolean")throw new BadRequestException("Invalid maintenance state");
+    const node = await this.nodes.findOneAndUpdate({_id:id,recycledAt:null,status:{$in:["active","maintenance"]}},{$set:{maintenanceMode:mode,status:mode?"maintenance":"active"}},{new:true});
+    if(!node)throw new BadRequestException("Node is not available for maintenance changes");
     await this.audit.log({
       actorId,
       action: mode ? "nodes.maintenance.enable" : "nodes.maintenance.disable",
@@ -443,6 +443,43 @@ export class NodesService {
     return node;
   }
 
+  async quotaCapabilities(id:string){
+    const node=await this.get(id);
+    const reply=await this.agentCall(node,"/services/000000000000000000000000/capabilities",undefined,"GET",8000);
+    return {required:reply?.diskQuotaRequired===true,configured:reply?.diskQuotaConfigured===true,status:typeof reply?.diskQuotaStatus==="string"?reply.diskQuotaStatus:"unsupported"};
+  }
+  async setAgentTarget(id:string,commit:unknown,actorId:string){
+    if(typeof commit!=="string"||!/^[a-f0-9]{40}$/.test(commit))throw new BadRequestException("Enter the exact 40-character reviewed main-branch commit SHA");
+    const node=await this.nodes.findOneAndUpdate({_id:id,recycledAt:null,status:{$in:["active","maintenance"]}},{$set:{agentTargetCommit:commit,agentTargetSetAt:new Date()}},{new:true});
+    if(!node)throw new NotFoundException("Active compute node not found");
+    await this.audit.log({actorId,action:"nodes.agent.target",targetType:"node",targetId:id,sensitive:true});
+    return {target:node.agentTargetCommit,installed:node.lastHeartbeat?.agentVersion??null};
+  }
+  async diagnostics(id:string,action:unknown,actorId:string){
+    if(typeof action!=="string"||!["uptime","memory","disk","containers"].includes(action))throw new BadRequestException("Unsupported diagnostic");
+    const node=await this.get(id);if(node.status==="retired"||node.recycledAt)throw new BadRequestException("Node unavailable");
+    await this.audit.log({actorId,action:"nodes.diagnostic."+action,targetType:"node",targetId:id,sensitive:true});
+    const result=await this.agentCall(node,"/node/diagnostics",{action},"POST",8000);
+    return {output:typeof result?.output==="string"?result.output.slice(0,32768):""};
+  }
+  async listRecycled(){return this.nodes.find({recycledAt:{$type:"date"},status:"maintenance"}).select("name recycledAt status").sort({recycledAt:-1});}
+  async recycleNode(id:string,actorId:string){
+    const node=await this.setMaintenance(id,true,actorId);
+    const [services,allocations]=await Promise.all([this.services.countDocuments({nodeId:node._id}),this.allocations.countDocuments({nodeId:node._id,serviceId:{$ne:null}})]);
+    if(services||allocations)throw new BadRequestException("Node is draining. Move or remove all workloads and allocations before recycling it.");
+    const result=await this.nodes.findOneAndUpdate({_id:node._id,status:"maintenance",recycledAt:null},{$set:{recycledAt:new Date(),maintenanceMode:true}},{new:true});
+    if(!result)throw new BadRequestException("Node status changed; refresh and retry");
+    await this.audit.log({actorId,action:"nodes.recycle",targetType:"node",targetId:id,sensitive:true});return {ok:true};
+  }
+  async restoreNode(id:string,actorId:string){
+    const node=await this.nodes.findOneAndUpdate({_id:id,status:"maintenance",recycledAt:{$type:"date"}},{$unset:{recycledAt:""}},{new:true});
+    if(!node)throw new NotFoundException("Recycled node not found");
+    await this.audit.log({actorId,action:"nodes.recycle.restore",targetType:"node",targetId:id,sensitive:true});return {ok:true};
+  }
+  async purgeNode(id:string,actor:{id:string;role:string}){
+    const node=await this.get(id);if(!node.recycledAt||node.status!=="maintenance")throw new BadRequestException("Move the empty node to the recycle bin first");
+    return this.removeNode(id,"safe",actor,undefined,undefined,true);
+  }
   /** Nodes with real capacity for a requested footprint — never overcommits. */
   async findCapacity(ramMb: number, diskGb: number) {
     const nodes = await this.nodes.find({ online: true, status: "active", maintenanceMode: false, lastHeartbeatAt: { $gte: new Date(Date.now() - 60_000) } });
@@ -473,6 +510,9 @@ export class NodesService {
           diskTotalGb: n.diskTotalGb,
           healthy: true, // only verified responsive, non-maintenance nodes reach this mapping
         };
+      }).sort((a,b)=>{
+        const load=(x:typeof a)=>Math.max((x.ramAllocatedMb+ramMb)/Math.max(1,x.ramTotalMb),(x.diskAllocatedGb+diskGb)/Math.max(1,x.diskTotalGb));
+        return load(a)-load(b)||a.nodeId.localeCompare(b.nodeId);
       });
   }
 

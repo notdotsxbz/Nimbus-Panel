@@ -33,6 +33,7 @@ type AgentServer struct {
 func NewAgentServer(cfg *Config) *AgentServer {
 	s := &AgentServer{cfg: cfg}
 	s.mux = http.NewServeMux()
+	s.mux.Handle("/node/diagnostics", s.auth(http.HandlerFunc(handleNodeDiagnostics)))
 	s.mux.Handle("/services/", s.auth(http.HandlerFunc(s.handleService)))
 	s.mux.Handle("/backups/", s.auth(http.HandlerFunc(s.handleBackup)))
 	s.mux.Handle("/files/", s.auth(http.HandlerFunc(handleFiles(s))))
@@ -172,7 +173,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serviceID, op := parts[1], parts[2]
-	if op == "capabilities" && r.Method == http.MethodGet { writeJSON(w, map[string]bool{"minecraftPortPublishing": true}); return }
+	if op == "capabilities" && r.Method == http.MethodGet { quota,status:=s.quotaStatus(s.cfg.DataDir); writeJSON(w, map[string]any{"minecraftPortPublishing": true,"diskQuotaRequired":s.cfg.RequireDiskQuota,"diskQuotaConfigured":quota,"diskQuotaStatus":status}); return }
 	if op == "metrics" && r.Method == http.MethodGet { s.serviceMetrics(w, r, serviceID); return }
 	// Serialize lifecycle operations, including a timed-out install still running.
 	if (op == "delete" || op == "presence" || op == "prepare-reinstall") && !regexp.MustCompile("^[a-fA-F0-9]{24}$").MatchString(serviceID) {
@@ -184,6 +185,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.serviceLocks.Delete(serviceID)
+	if op == "migration-verify" {s.migrationVerify(w,r,serviceID);return}
 	if op == "delete" || op == "presence" || op == "prepare-reinstall" {
 		if ((op == "delete" || op == "prepare-reinstall") && r.Method != http.MethodPost) || (op == "presence" && r.Method != http.MethodGet) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -266,6 +268,12 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 
 	switch op {
 	case "install":
+        if s.cfg.RequireDiskQuota {
+            if !quotaService.MatchString(serviceID)||r.Method!=http.MethodPost {http.Error(w,"invalid quota install request",http.StatusBadRequest);return}
+            ctx,cancel:=context.WithTimeout(r.Context(),120*time.Second)
+            err:=s.ensureDiskQuota(ctx,serviceID,dir,req.DiskGb);cancel()
+            if err!=nil{http.Error(w,"required disk quota could not be verified; installation refused",http.StatusConflict);return}
+        }
         if req.DockerImage == "itzg/minecraft-server" || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server:") || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server@") {
             if err := seedMinecraftMOTD(dir); err != nil { http.Error(w, "could not initialize Minecraft server properties", http.StatusInternalServerError); return }
         }
@@ -274,8 +282,10 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			"--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0),
 			"--restart", "no",
 			"--security-opt", "no-new-privileges",
+            "--log-driver","json-file","--log-opt","max-size=10m","--log-opt","max-file=3",
 			"-v", dir + ":/data",
 			"-w", "/data"}
+		if s.cfg.RequireDiskQuota {args=append(args,"--storage-opt",fmt.Sprintf("size=%dG",req.DiskGb))}
 		if req.HostPort != 0 {
 			if req.HostPort < 1024 || req.HostPort > 65535 { http.Error(w, "invalid host port", http.StatusBadRequest); return }
 			args = append(args, "-p", fmt.Sprintf("%d:25565/tcp", req.HostPort))
@@ -395,6 +405,14 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			if strings.TrimSpace(key) != "" { environment[key] = value }
 		}
 		if _, err := docker("stop", "--time", "30", oldName); err != nil { http.Error(w, "could not stop existing container: "+err.Error(), http.StatusBadGateway); return }
+        if s.cfg.RequireDiskQuota {
+            ctx,cancel:=context.WithTimeout(r.Context(),120*time.Second)
+            quotaErr:=s.ensureDiskQuota(ctx,serviceID,dir,req.DiskGb);cancel()
+            if quotaErr!=nil {
+                if _, startErr:=docker("start",oldName);startErr!=nil{http.Error(w,"disk quota verification failed and original container needs administrator attention",http.StatusInternalServerError);return}
+                http.Error(w,"required disk quota could not be verified; upgrade refused",http.StatusConflict);return
+            }
+        }
 		if _, err := docker("rename", oldName, previousName); err != nil { _, _ = docker("start", oldName); http.Error(w, "could not stage existing container: "+err.Error(), http.StatusBadGateway); return }
 		rollback := func() error {
 			s.captureInstallDiagnostics(serviceID, oldName)
@@ -404,6 +422,8 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		args := []string{"run", "-d", "--name", oldName, "--memory", fmt.Sprintf("%dm", req.RAMMb), "--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0), "--restart", "unless-stopped", "--security-opt", "no-new-privileges", "-v", dir + ":/data", "-w", "/data"}
+		args=append(args,"--log-driver","json-file","--log-opt","max-size=10m","--log-opt","max-file=3")
+        if s.cfg.RequireDiskQuota {args=append(args,"--storage-opt",fmt.Sprintf("size=%dG",req.DiskGb))}
 		// Preserve published ports across replacement; never publish new ports implicitly.
 		for target, bindings := range existing[0].HostConfig.PortBindings {
 			for _, binding := range bindings {
@@ -540,6 +560,13 @@ func (s *AgentServer) handleBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]any{"checksum": sum, "sizeBytes": size})
+	case "verify":
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		info, err := os.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() { http.Error(w, "backup unavailable", http.StatusNotFound); return }
+		sum, size, err := checksumFile(target)
+		if err != nil { http.Error(w, "backup verification failed", http.StatusInternalServerError); return }
+		writeJSON(w, map[string]any{"checksum":sum,"sizeBytes":size})
 	case "download":
 		if req.BackupID == "" || strings.ContainsAny(req.BackupID, "/\\\\") || strings.Contains(req.BackupID, "..") {
 			http.Error(w, "invalid backup id", http.StatusBadRequest)
@@ -656,12 +683,13 @@ func run(name string, args ...string) error {
 }
 
 func checksumFile(path string) (string, int64, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	sum := sha256.Sum256(data)
-	return base64.StdEncoding.EncodeToString(sum[:]), int64(len(data)), nil
+	in, err := os.Open(path)
+	if err != nil { return "", 0, err }
+	defer in.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, in)
+	if err != nil { return "", 0, err }
+	return base64.StdEncoding.EncodeToString(hash.Sum(nil)), size, nil
 }
 
 func reply(w http.ResponseWriter, err error, payload map[string]string) {
