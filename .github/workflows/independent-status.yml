@@ -1,0 +1,35 @@
+name: Independent status probe
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: independent-status-probe
+  cancel-in-progress: false
+jobs:
+  status:
+    if: vars.NIMBUS_EXTERNAL_MONITOR_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public status independently of panel VPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --connect-timeout 8 --max-time 20 https://status.qubixhost.cyou/ -o "$RUNNER_TEMP/status.html"
+          grep -qi '<html' "$RUNNER_TEMP/status.html"
+          curl --fail --silent --show-error --connect-timeout 8 --max-time 20 https://status.qubixhost.cyou/api/v1/operations/status -o "$RUNNER_TEMP/status.json"
+          python3 - "$RUNNER_TEMP/status.json" <<'PY'
+          import json, sys
+          from datetime import datetime, timezone
+          with open(sys.argv[1]) as f:
+              status = json.load(f)
+          assert isinstance(status["nodes"], list), "Invalid public status"
+          timestamp = datetime.fromisoformat(status["checkedAt"].replace("Z", "+00:00"))
+          assert abs((datetime.now(timezone.utc) - timestamp).total_seconds()) < 600, "Stale public status"
+          assert status["state"] in ("operational", "degraded", "maintenance", "outage", "unknown"), "Unexpected state"
+          print("Public status:", status["state"])
+          if status["state"] in ("outage", "unknown", "degraded"):
+              raise SystemExit("Service incident detected")
+          PY

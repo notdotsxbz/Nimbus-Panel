@@ -2,13 +2,13 @@
 
 ## No additional database
 
-MongoDB remains the control-plane store. The file recycle bin uses node-local storage. A second host or separately administered object/file storage is needed for actual offsite disaster recovery and independent uptime monitoring. A local copy on the same VPS is not disaster recovery.
+MongoDB remains the control-plane store. The file recycle bin uses node-local storage. A separate backup host or independently administered file storage is needed for actual offsite disaster recovery. Independent monitoring can run on a second machine or GitHub Actions. A local copy on the same VPS is not disaster recovery.
 
 ## Quotas (opt-in, real kernel enforcement)
 
 This agent supports XFS project quotas on a **dedicated** Nimbus data filesystem mounted at the configured data directory (normally /var/lib/nimbus), with project quota enforcement enabled and xfsprogs installed. The Docker storage driver must also support container layer size limits. Have a system administrator create and verify the dedicated filesystem before enabling quotas; never format an existing node automatically. Reserve the filesystem exclusively for Nimbus-managed project IDs. Preserve the root-owned quota-registry directory in every backup. Do not delete or reuse project IDs.
 
-Set NIMBUS_REQUIRE_DISK_QUOTA=true in the nimbus-agent systemd environment after preparing the filesystem and restart the agent. New installations will refuse to proceed unless the project hard limit is verified and Docker accepts the storage size option. The data and file recycle directory share one project; container writable layer has a separate limit and logs are bounded. This does not automatically retrofit an existing container; stage and verify recreation first. Backups, image layers and filesystem metadata consume additional node space. Run a staging test that exceeds the configured quota before relying on it. The node details display capability status, not proof that every old container is limited.
+Set NIMBUS_REQUIRE_DISK_QUOTA=true in the nimbus-agent systemd environment after preparing the filesystem and restart the agent. New installations and software upgrades will refuse to proceed unless the project hard limit is verified and Docker accepts the storage size option. The data and file recycle directory share one project; container writable layer has a separate limit and logs are bounded. This does not automatically retrofit an existing container; stage and verify recreation first. Backups, image layers and filesystem metadata consume additional node space. Run a staging test that exceeds the configured quota before relying on it. The node details display capability status, not proof that every old container is limited.
 
 Reference: https://man7.org/linux/man-pages/man8/xfs_quota.8.html
 
@@ -36,3 +36,5 @@ The panel mode uses the current control-plane database/configuration backup. The
 ## Independent monitoring
 
 Run installer/external-uptime-monitor.sh on a second machine with a periodic scheduler and alarm delivery. Hosting the monitor on the same VPS cannot detect whole-VPS outages independently.
+
+Alternatively, the opt-in Independent status probe workflow runs on hosted GitHub infrastructure, hourly at minute 17. After merging, set repository Actions variable NIMBUS_EXTERNAL_MONITOR_ENABLED to true and enable Actions failure notifications; run the workflow manually to confirm. It checks the public status HTML and public JSON endpoint and fails on an outage or invalid response. No panel credentials are used. Scheduled runs can be delayed, and private repositories share the account's Actions compute allowance; review the quota first. This is not a guaranteed real-time monitor.

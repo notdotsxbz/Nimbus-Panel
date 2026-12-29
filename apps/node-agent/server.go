@@ -405,6 +405,14 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			if strings.TrimSpace(key) != "" { environment[key] = value }
 		}
 		if _, err := docker("stop", "--time", "30", oldName); err != nil { http.Error(w, "could not stop existing container: "+err.Error(), http.StatusBadGateway); return }
+        if s.cfg.RequireDiskQuota {
+            ctx,cancel:=context.WithTimeout(r.Context(),120*time.Second)
+            quotaErr:=s.ensureDiskQuota(ctx,serviceID,dir,req.DiskGb);cancel()
+            if quotaErr!=nil {
+                if _, startErr:=docker("start",oldName);startErr!=nil{http.Error(w,"disk quota verification failed and original container needs administrator attention",http.StatusInternalServerError);return}
+                http.Error(w,"required disk quota could not be verified; upgrade refused",http.StatusConflict);return
+            }
+        }
 		if _, err := docker("rename", oldName, previousName); err != nil { _, _ = docker("start", oldName); http.Error(w, "could not stage existing container: "+err.Error(), http.StatusBadGateway); return }
 		rollback := func() error {
 			s.captureInstallDiagnostics(serviceID, oldName)
@@ -414,6 +422,8 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		args := []string{"run", "-d", "--name", oldName, "--memory", fmt.Sprintf("%dm", req.RAMMb), "--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0), "--restart", "unless-stopped", "--security-opt", "no-new-privileges", "-v", dir + ":/data", "-w", "/data"}
+		args=append(args,"--log-driver","json-file","--log-opt","max-size=10m","--log-opt","max-file=3")
+        if s.cfg.RequireDiskQuota {args=append(args,"--storage-opt",fmt.Sprintf("size=%dG",req.DiskGb))}
 		// Preserve published ports across replacement; never publish new ports implicitly.
 		for target, bindings := range existing[0].HostConfig.PortBindings {
 			for _, binding := range bindings {
