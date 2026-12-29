@@ -15,7 +15,7 @@ import { AppearanceModule } from "../appearance/appearance.module";
 import { AppearanceService } from "../appearance/appearance.service";
 import { AuditModule } from "../audit/audit.module";
 import { AuditService } from "../audit/audit.service";
-import { diagnoseLogs, isScheduleAction, scheduleInterval, validConsoleCommand, type Finding } from "./operations-rules";
+import { diagnoseLogs, isScheduleAction, scheduleInterval, validConsoleCommand, publicAgentUptime, type Finding } from "./operations-rules";
 
 type Schedule={_id:string;serviceId:string;creatorId:string;action:"restart"|"backup"|"console";command?:string;intervalMinutes:number;enabled:boolean;nextRunAt:Date;leaseUntil?:Date|null;leaseId?:string;lastRunAt?:Date;lastResult?:string;createdAt:Date};
 type PublicNode={key:string;state:"online"|"offline"|"maintenance"};
@@ -124,16 +124,20 @@ class Operations implements OnModuleInit,OnModuleDestroy {
   }catch{console.error("Nimbus schedule worker unavailable");}finally{this.working=false;}
  }
  private async snapshot(){
-  const rows=await this.db.collection("nodes").find({status:{$in:["active","maintenance"]}},{projection:{_id:1,status:1,online:1,lastHeartbeatAt:1,maintenanceMode:1}}).sort({_id:1}).limit(200).toArray();
+  const rows=await this.db.collection("nodes").find({status:{$in:["active","maintenance"]}},{projection:{_id:1,name:1,status:1,online:1,lastHeartbeatAt:1,maintenanceMode:1,"lastHeartbeat.uptimeSeconds":1}}).sort({_id:1}).limit(200).toArray();
   const settings=await this.db.collection<{_id:string;enabled:boolean}>("platform_settings").findOne({_id:"maintenance"});
-  const nodes:PublicNode[]=rows.map(node=>({key:statusKey(node._id),state:node.maintenanceMode||node.status==="maintenance"?"maintenance":fresh(node as never)?"online":"offline"}));
+  const nodes=rows.map(node=>{
+   const key=statusKey(node._id);
+   const state:PublicNode["state"]=node.maintenanceMode||node.status==="maintenance"?"maintenance":fresh(node as never)?"online":"offline";
+   return {key,name:typeof node.name==="string"&&node.name.trim()?node.name.slice(0,128):"Compute "+key.toUpperCase(),state,...publicAgentUptime(state,node.lastHeartbeatAt,node.lastHeartbeat?.uptimeSeconds,Date.now())};
+  });
   const maintenance=settings?.enabled===true;
   const state=maintenance?"maintenance":!nodes.length?"unknown":nodes.every(n=>n.state==="online")?"operational":nodes.every(n=>n.state==="offline")?"outage":"degraded";
   return {nodes,maintenance,state};
  }
  private async recordStatus(){
   if(this.statusWorking||Date.now()-this.lastSample<300000)return;
-  this.statusWorking=true;try{const at=new Date(Math.floor(Date.now()/300000)*300000);const sample=await this.snapshot();await this.samples.updateOne({_id:at.toISOString()},{$setOnInsert:{at,...sample}},{upsert:true});this.lastSample=Date.now();}catch{console.error("Nimbus status sample unavailable");}finally{this.statusWorking=false;}
+  this.statusWorking=true;try{const at=new Date(Math.floor(Date.now()/300000)*300000);const sample=await this.snapshot();await this.samples.updateOne({_id:at.toISOString()},{$setOnInsert:{at,...sample,nodes:sample.nodes.map(({key,state})=>({key,state}))}},{upsert:true});this.lastSample=Date.now();}catch{console.error("Nimbus status sample unavailable");}finally{this.statusWorking=false;}
  }
  async publicStatus(){
   if(this.statusCache&&this.statusCache.until>Date.now())return this.statusCache.value;
