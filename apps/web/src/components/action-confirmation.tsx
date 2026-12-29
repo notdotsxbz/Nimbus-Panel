@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { usePathname } from "next/navigation";
 
-import { HOLD_MS, holdProgress, slideProgress, slideComplete } from "@/lib/action-gestures";
+import { HOLD_MS, holdProgress, slideProgress, slideComplete, holdBorderPath } from "@/lib/action-gestures";
 const CONFIRM_EVENT = "nimbus-destructive-confirmation";
 type Request = { message: string; resolve: (approved: boolean) => void };
 
@@ -20,6 +20,23 @@ export function HoldToConfirm({ children, onConfirm, disabled = false, className
 }) {
   const [progress, setProgress] = useState(0);
   const [running, setRunning] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const [border, setBorder] = useState({ width: 0, height: 0, path: "" });
+  useEffect(() => {
+    const element = button.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      const radius = parseFloat(getComputedStyle(element).borderTopLeftRadius);
+      const path = holdBorderPath(width, height, radius);
+      setBorder(previous => previous.width === width && previous.height === height && previous.path === path ? previous : { width, height, path });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const start = useRef<number | null>(null);
   const frame = useRef(0);
   const pointer = useRef<number | null>(null);
@@ -52,9 +69,9 @@ export function HoldToConfirm({ children, onConfirm, disabled = false, className
       if (fraction >= 1) {
         start.current = null;
         pointer.current = null;
-        setProgress(0);
+        setProgress(1);
         setRunning(true);
-        Promise.resolve().then(() => latest.current()).finally(() => setRunning(false)).catch(() => {});
+        Promise.resolve().then(() => latest.current()).finally(() => { setRunning(false); setProgress(0); }).catch(() => {});
       } else {
         setProgress(fraction);
         frame.current = requestAnimationFrame(tick);
@@ -63,7 +80,8 @@ export function HoldToConfirm({ children, onConfirm, disabled = false, className
     frame.current = requestAnimationFrame(tick);
   };
   const remaining = Math.max(0, HOLD_MS * (1 - progress) / 1000);
-  return <button type="button" className={`btn-danger nimbus-hold-action ${className}`} disabled={disabled || running}
+  const trace = (running ? 1 : progress) * 100;
+  return <button ref={button} type="button" className={`btn-danger nimbus-hold-action ${className}`} data-holding={trace > 0 ? "true" : undefined} disabled={disabled || running}
     aria-label={typeof children === "string" ? children + " — hold for 3 seconds" : "Hold for 3 seconds to confirm"}
     onPointerDown={e => { if (!e.isPrimary || e.button !== 0 || disabled || running) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); begin(); }}
     onPointerMove={e => { if (pointer.current !== e.pointerId) return; const r = e.currentTarget.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) stop(); }}
@@ -72,8 +90,16 @@ export function HoldToConfirm({ children, onConfirm, disabled = false, className
     onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) begin(); } }}
     onKeyUp={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); stop(); } }}
     onClick={e => e.preventDefault()} onContextMenu={e => e.preventDefault()}>
-    <span aria-hidden="true" className="nimbus-hold-fill" style={{ width: `${progress * 100}%`, opacity: progress > 0 ? 1 : 0 }}/>
-    <span className="nimbus-hold-label">{running ? "Confirming…" : progress > 0 ? `Keep holding · ${remaining.toFixed(1)}s` : <>{children}<small>Hold 3s</small></>}</span>
+    {border.path && trace > 0 && <svg aria-hidden="true" focusable="false" className="nimbus-hold-perimeter" viewBox={`0 0 ${border.width} ${border.height}`} preserveAspectRatio="none">
+      <path className="nimbus-hold-track" d={border.path}/>
+      <path className="nimbus-hold-trail" d={border.path} pathLength={100} strokeDasharray={`${trace} 100`}/>
+      <path className="nimbus-hold-dot" d={border.path} pathLength={100} strokeDasharray="0.01 99.99" strokeDashoffset={-trace}/>
+    </svg>}
+    <span className="nimbus-hold-label">
+      <span className="nimbus-hold-caption" data-visible={!running && progress === 0}>{children}<small>Hold 3s</small></span>
+      <span className="nimbus-hold-caption" data-visible={!running && progress > 0}>Keep holding<small>{remaining.toFixed(1)}s remaining</small></span>
+      <span className="nimbus-hold-caption" data-visible={running}>Confirming…</span>
+    </span>
   </button>;
 }
 
