@@ -17,6 +17,9 @@ export class Backup {
   trigger!: string;
   @Prop() error?: string;
   @Prop() completedAt?: Date;
+  @Prop({ type:String, enum:["verified","corrupt","unavailable"] }) integrityStatus?: "verified"|"corrupt"|"unavailable";
+  @Prop({type:Date,index:true}) integrityCheckedAt?: Date;
+  @Prop({type:Date,select:false}) integrityLeaseUntil?: Date;
   @Prop() createdAt!: Date;
   @Prop() updatedAt!: Date;
 }

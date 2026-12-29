@@ -28,6 +28,8 @@ export function monthlyExpiry(months: number, from = Date.now()): Date {
   return new Date(from + months * PLAN_MONTH_MS);
 }
 
+export const EXPIRY_GRACE_MS = 7 * PLAN_DAY_MS;
+const RETENTION_LEASE_MS = 2 * 60_000;
 const INSTALLATION_LEASE_MS = 40 * 60_000; // longer than the longest agent installation request
 
 const SERVICE_TYPES = ["minecraft", "discord", "website", "backend", "nodejs", "python", "vps", "vds", "mongodb", "database", "docker", "custom", "lavalink"] as const satisfies readonly ServiceType[];
@@ -144,7 +146,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   private async runExpirySweep() {
     if (this.sweeping) return;
     this.sweeping = true;
-    try { await this.nodes.pauseOfflinePlans(); await this.expireSweep(); }
+    try { await this.nodes.pauseOfflinePlans(); await this.expireSweep(); await this.retentionSweep(); }
     catch (error) { console.error("Service expiry sweep failed", error); }
     finally { this.sweeping = false; }
   }
@@ -160,7 +162,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   /** Customers see only their own services; staff sees all. */
   async listFor(user: AuthUser, filter: Record<string, unknown> = {}, permission?: ServicePermission) {
-    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { $and: [filter, permission ? {$or:[{ownerId:new Types.ObjectId(user.id)},{type:"minecraft",subscriptionStatus:"active",deletionPending:{$ne:true},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}},{expiryPausedAt:{$ne:null},$expr:{$gt:["$expiresAt","$expiryPausedAt"]}}],delegates:{$elemMatch:{userId:new Types.ObjectId(user.id),permissions:permission}}}]} : {ownerId:new Types.ObjectId(user.id)}] };
+    const query: Record<string, unknown> = isStaffRole(user.role) ? { ...filter } : { $and: [filter, {recycledAt:null}, permission ? {$or:[{ownerId:new Types.ObjectId(user.id)},{type:"minecraft",subscriptionStatus:"active",deletionPending:{$ne:true},$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}},{expiryPausedAt:{$ne:null},$expr:{$gt:["$expiresAt","$expiryPausedAt"]}}],delegates:{$elemMatch:{userId:new Types.ObjectId(user.id),permissions:permission}}}]} : {ownerId:new Types.ObjectId(user.id)}] };
     return this.services.find(query).populate("nodeId", "name location online").limit(200);
   }
 
@@ -189,7 +191,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   /** Ownership-enforced read — the base for every per-service operation. */
   async get(id: string, user: AuthUser, permission?: ServicePermission | ServicePermission[]): Promise<ServiceDocument> {
     const service = await this.services.findById(id);
-    if (!service) throw new NotFoundException("Service not found");
+    if (!service || (service.recycledAt && !isStaffRole(user.role))) throw new NotFoundException("Service not found");
     const owner = (service.ownerId as Types.ObjectId).toString();
     if (!isStaffRole(user.role) && owner !== user.id) {
       const granted = delegatedPermissions(service,user.id);
@@ -576,7 +578,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     }
     const nextStatus =
       action === "start" ? "starting" : action === "stop" ? "stopping" : action === "restart" ? "restarting" : "installing";
-    const locked = await this.services.updateOne({_id:service._id,status:before,deletionPending:{$ne:true},...(autoRecovery?{crashProtectionEnabled:true}:{} )},{$set:{status:nextStatus,containerAbsentVerified:false}});
+    const locked = await this.services.updateOne({_id:service._id,status:before,subscriptionStatus:"active",recycledAt:null,deletionPending:{$ne:true},...(autoRecovery?{crashProtectionEnabled:true}:{} )},{$set:{status:nextStatus,containerAbsentVerified:false}});
     if (!locked.modifiedCount) throw new BadRequestException("Service state changed or deletion pending");
     service.status = nextStatus;
     service.containerAbsentVerified = false;
@@ -648,22 +650,25 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!["owner","admin"].includes(actor.role)) throw new ForbiddenException("Only administrators can change service plans");
     const initial=await this.get(id,actor);
     if(initial.deletionPending)throw new BadRequestException("Deletion has begun; this service cannot be renewed");
+    if(initial.recycledAt)throw new BadRequestException("Restore from the recycle bin before renewing");
     return this.nodes.withPlanClock(String(initial.nodeId),async node=>{
       const now=Date.now();
       const outage=await this.nodes.pauseNodePlans(node,now);
       const service=await this.get(id,actor);
       if(String(service.nodeId)!==String(node._id))throw new BadRequestException("Service node changed. Refresh and try again.");
       if(service.deletionPending)throw new BadRequestException("Deletion has begun; this service cannot be renewed");
+      if(service.subscriptionStatus==="expired" && service.expiryGraceUntil && !service.retentionStopVerifiedAt)throw new BadRequestException("Wait for verified expiry stop before renewing");
+      if(service.recycledAt || service.retentionStopLeaseUntil && service.retentionStopLeaseUntil.getTime()>now)throw new BadRequestException("Retention operation pending; wait for verified stop or restore from the recycle bin");
       if(extend&&!service.expiresAt)throw new BadRequestException("Unlimited plans do not need renewal");
       const next=planDeadline(service,expiry,extend,now,PLAN_MONTH_MS,outage);
       const update={$set:{
         ...(next.expiry?{expiresAt:next.expiry}:{}),
         ...(next.pausedAt?{expiryPausedAt:next.pausedAt}:{}),
         ...(service.subscriptionStatus==="expired"?{subscriptionStatus:"suspended"}:{}),
-      },$unset:{...(!next.expiry?{expiresAt:""}:{}),...(!next.pausedAt?{expiryPausedAt:""}:{})}};
+      },$unset:{...(!next.expiry?{expiresAt:""}:{}),...(!next.pausedAt?{expiryPausedAt:""}:{}),...(service.subscriptionStatus==="expired"?{expiryGraceUntil:"",retentionStopLeaseUntil:"",retentionStopVerifiedAt:"",retentionError:""}:{})}};
       const updated=await this.services.findOneAndUpdate({
         _id:service._id,nodeId:service.nodeId,deletionPending:{$ne:true},expiresAt:service.expiresAt??null,
-        expiryPausedAt:service.expiryPausedAt??null,subscriptionStatus:service.subscriptionStatus,
+        expiryPausedAt:service.expiryPausedAt??null,subscriptionStatus:service.subscriptionStatus,recycledAt:null,$or:[{retentionStopLeaseUntil:null},{retentionStopLeaseUntil:{$lte:new Date(now)}}],
       },update,{new:true});
       if(!updated)throw new BadRequestException("The plan changed or deletion started. Refresh and try again.");
       await this.audit.log({actorId:actor.id,action:extend?"services.planExtended":"services.expiry",targetType:"service",targetId:id,sensitive:true,detail:next.expiry?.toISOString()??"Unlimited"});
@@ -694,14 +699,13 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
 
   async unsuspend(id: string, actor: AuthUser) {
     const service = await this.get(id, actor);
-    if (service.deletionPending) throw new BadRequestException("Service deletion pending");
+    if (service.deletionPending || service.recycledAt || service.retentionStopLeaseUntil && service.retentionStopLeaseUntil.getTime()>Date.now()) throw new BadRequestException("Service deletion or recycle operation pending");
     if (planExpired(service)) throw new BadRequestException("Extend the expiry date before unsuspending");
     if (service.subscriptionStatus !== "suspended") throw new BadRequestException("Service is not suspended");
-    service.subscriptionStatus = "active";
-    service.status = "offline";
-    await service.save();
+    const updated=await this.services.findOneAndUpdate({_id:service._id,subscriptionStatus:"suspended",recycledAt:null,deletionPending:{$ne:true},$or:[{retentionStopLeaseUntil:null},{retentionStopLeaseUntil:{$lte:new Date()}}]},{$set:{subscriptionStatus:"active",status:"offline"}},{new:true});
+    if(!updated)throw new BadRequestException("Service status changed; retry");
     await this.audit.log({ actorId: actor.id, action: "services.unsuspend", targetType: "service", targetId: id, sensitive: true });
-    return service;
+    return updated;
   }
 
   /** Queue an explicit deletion request, independently of browser/proxy timeouts. */
@@ -713,9 +717,10 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const busy: ServiceStatus[] = ["installing", "updating", "starting", "stopping", "restarting"];
     if (service.installationQueuedAt || busy.includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
+    if(service.recycledAt && !service.retentionStopVerifiedAt)throw new BadRequestException("Wait for verified stop before permanently deleting the recycle-bin record");
     // A duplicate click must not reset an active lease or its retry counter.
     const locked = await this.services.findOneAndUpdate({
-      _id: service._id, status: { $nin: busy },
+      _id: service._id, status: { $nin: busy },recycledAt:service.recycledAt??null,
       $or: [{ deletionLeaseUntil: null }, { deletionLeaseUntil: { $lte: now } }],
     }, { $set: {
       deletionPending: true, deletionRequestedAt: now, deletionRequestedBy: actor.id,
@@ -848,34 +853,80 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     return { deleted: true, remoteCleanupVerified: false, dataRetained: true };
   }
 
-  /** Claim expired plans atomically and use the same verified deletion queue as manual deletion.
-   * Legacy already-expired/suspended records from the old policy are not retroactively deleted. */
+  /** Move a service into the recoverable bin without freeing its allocations. */
+  async recycle(id:string,actor:AuthUser) {
+    if(!["owner","admin"].includes(actor.role))throw new ForbiddenException("Only administrators can recycle services");
+    const service=await this.get(id,actor);
+    if(service.recycledAt)return service;
+    const row=await this.services.findOneAndUpdate({_id:service._id, recycledAt:null, subscriptionStatus:service.subscriptionStatus,deletionPending:{$ne:true},installationQueuedAt:null,replacementAllocationId:null,status:{$in:["online","offline","suspended","error"]},$or:[{retentionStopLeaseUntil:null},{retentionStopLeaseUntil:{$lte:new Date()}}]},{$set:{recycledAt:new Date(),recycledBy:actor.id,subscriptionStatus:service.subscriptionStatus==="expired"?"expired":"suspended"},$unset:{retentionStopVerifiedAt:"",retentionError:""}},{new:true});
+    if(!row)throw new BadRequestException("Service is busy; wait before recycling it");
+    await this.audit.log({actorId:actor.id,action:"services.recycle",targetType:"service",targetId:id,sensitive:true});
+    // The durable retention sweep retries if the node is offline.
+    return row;
+  }
+
+  async restoreRecycled(id:string,actor:AuthUser) {
+    if(!["owner","admin"].includes(actor.role))throw new ForbiddenException("Only administrators can restore services");
+    if(!Types.ObjectId.isValid(id))throw new BadRequestException("Invalid service ID");
+    const row=await this.services.findOneAndUpdate({_id:id,recycledAt:{$type:"date"},retentionStopVerifiedAt:{$type:"date"},deletionPending:{$ne:true},$or:[{retentionStopLeaseUntil:null},{retentionStopLeaseUntil:{$lte:new Date()}}]},{$set:{status:"suspended",subscriptionStatus:"suspended"},$unset:{recycledAt:"",recycledBy:"",expiryGraceUntil:"",retentionStopVerifiedAt:"",retentionError:"",retentionStopLeaseUntil:""}},{new:true});
+    if(!row)throw new BadRequestException("Service is not restorable yet; verify that it has stopped and is not being deleted");
+    await this.audit.log({actorId:actor.id,action:"services.recycle.restore",targetType:"service",targetId:id,sensitive:true});
+    return row;
+  }
+
+  /** Hold newly expired plans for seven days. The customer can renew before
+   * the grace period ends. No allocations or data are deleted on expiry. */
   async expireSweep(): Promise<number> {
     const now = new Date();
     const filter = { expiresAt: { $lte: now }, expiryPausedAt:null, subscriptionStatus: { $in: ["active","suspended"] as Service["subscriptionStatus"][] },
-      installationQueuedAt:null, deletionPending:{$ne:true},
+      recycledAt:null,installationQueuedAt:null, deletionPending:{$ne:true},
       status:{$nin:["installing","updating","starting","stopping","restarting"] as ServiceStatus[]} };
     const expired = await this.services.find(filter).limit(100);
-    let queued = 0;
-    for (const service of expired) {
-      const claim=await this.nodes.withPlanClock(String(service.nodeId),async node=>{
+    let claimed=0;
+    for(const service of expired){
+      const row=await this.nodes.withPlanClock(String(service.nodeId),async node=>{
         const outage=nodeOutageAt(node);
         if(outage)await this.nodes.pauseNodePlans(node);
-        // An already-ended plan is not revived by an outage; an eligible
-        // paused plan is excluded by the atomic expiryPausedAt guard.
         const deadline=outage&&outage<now?outage:now;
-        return this.services.findOneAndUpdate({ ...filter, expiresAt:{$lte:deadline}, _id:service._id,nodeId:service.nodeId }, {
-        $set: { subscriptionStatus:"expired", deletionPending:true, deletionReason:"expiry",
-          deletionRequestedAt:now, deletionNextAttemptAt:now, deletionAttempts:0 },
-        $unset: { deletionLeaseUntil:"", deletionError:"", deletionVerifiedAt:"", deletionRequestedBy:"" },
-        }, {new:true});
+        return this.services.findOneAndUpdate({...filter,expiresAt:{$lte:deadline},_id:service._id,nodeId:service.nodeId},{$set:{subscriptionStatus:"expired",expiryGraceUntil:new Date(now.getTime()+EXPIRY_GRACE_MS)},$unset:{retentionStopVerifiedAt:"",retentionError:""}},{new:true});
       }).catch(error=>{if(error instanceof NotFoundException)return null;throw error;});
-      if (!claim) continue; // node unavailable, renewed, deleted, or a lifecycle operation began
-      queued++;
-      await this.audit.log({action:"services.expiryDeletionRequested",targetType:"service",targetId:service._id.toString(),sensitive:true,detail:"Plan ended; verified deletion queued"});
+      if(!row)continue;
+      claimed++;
+      await this.audit.log({action:"services.expiryGrace",targetType:"service",targetId:String(row._id),sensitive:true,detail:"Plan expired; seven-day recovery grace period started"});
     }
-    if (queued) void this.runDeletionQueue();
-    return queued;
+    return claimed;
+  }
+
+  /** Verify remote stop before claiming suspension. A failed or offline node
+   * leaves a persistent retryable record, never a falsely stopped service. */
+  async retentionSweep(){
+    const now=new Date(),lease=new Date(now.getTime()+RETENTION_LEASE_MS);
+    const row=await this.services.findOneAndUpdate({
+      deletionPending:{$ne:true},installationQueuedAt:null,retentionStopVerifiedAt:null,
+      status:{$in:["online","offline","suspended","error"]},
+      $and:[{$or:[{recycledAt:{$type:"date"}},{subscriptionStatus:"expired",expiryGraceUntil:{$type:"date"}}]},{$or:[{retentionStopLeaseUntil:null},{retentionStopLeaseUntil:{$lte:now}}]}],
+    },{$set:{retentionStopLeaseUntil:lease}},{new:true,sort:{retentionStopLeaseUntil:1}});
+    if(row){
+      const guard={_id:row._id,retentionStopLeaseUntil:lease};
+      try{
+        const node=await this.nodes.get(String(row.nodeId));
+        if(nodeOutageAt(node))throw Error("Node offline; stop will retry");
+        if(row.containerId){
+          const result=await this.nodes.agentCall(node,`/services/${row._id}/stop`,{},"POST",60000);
+          if(result?.status!=="offline")throw Error("Stop not confirmed");
+        }else{
+          const result=await this.nodes.agentCall(node,`/services/${row._id}/presence`,undefined,"GET",10000);
+          if(result?.absent!==true)throw Error("Container presence unknown; cannot verify stop");
+        }
+        await this.services.updateOne(guard,{$set:{status:"suspended",retentionStopVerifiedAt:new Date()},$unset:{retentionStopLeaseUntil:"",retentionError:""}});
+      }catch{
+        // Stagger retries; never mark the service remotely stopped on error.
+        await this.services.updateOne(guard,{$set:{retentionError:"Unable to verify stop; retry scheduled",retentionStopLeaseUntil:new Date(Date.now()+RETENTION_LEASE_MS)}});
+      }
+    }
+    // Grace expiration moves the verified-stopped service to the admin bin.
+    // Only an explicit permanent-delete request uses the original deletion queue.
+    await this.services.updateMany({subscriptionStatus:"expired",expiryGraceUntil:{$lte:now},recycledAt:null,retentionStopVerifiedAt:{$type:"date"},deletionPending:{$ne:true}},{$set:{recycledAt:now,recycledBy:"expiry"}});
   }
 
   async stats() {

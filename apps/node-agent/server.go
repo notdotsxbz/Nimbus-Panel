@@ -540,6 +540,13 @@ func (s *AgentServer) handleBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]any{"checksum": sum, "sizeBytes": size})
+	case "verify":
+		if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		info, err := os.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() { http.Error(w, "backup unavailable", http.StatusNotFound); return }
+		sum, size, err := checksumFile(target)
+		if err != nil { http.Error(w, "backup verification failed", http.StatusInternalServerError); return }
+		writeJSON(w, map[string]any{"checksum":sum,"sizeBytes":size})
 	case "download":
 		if req.BackupID == "" || strings.ContainsAny(req.BackupID, "/\\\\") || strings.Contains(req.BackupID, "..") {
 			http.Error(w, "invalid backup id", http.StatusBadRequest)
@@ -656,12 +663,13 @@ func run(name string, args ...string) error {
 }
 
 func checksumFile(path string) (string, int64, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	sum := sha256.Sum256(data)
-	return base64.StdEncoding.EncodeToString(sum[:]), int64(len(data)), nil
+	in, err := os.Open(path)
+	if err != nil { return "", 0, err }
+	defer in.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, in)
+	if err != nil { return "", 0, err }
+	return base64.StdEncoding.EncodeToString(hash.Sum(nil)), size, nil
 }
 
 func reply(w http.ResponseWriter, err error, payload map[string]string) {

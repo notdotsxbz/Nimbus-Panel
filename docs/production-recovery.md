@@ -1,0 +1,12 @@
+# Production safety — first release
+
+- Expired services have a seven-day grace period (chosen default). A verified agent stop is required before the admin service recycle bin or restoration. The bin retains records until explicit admin removal. Existing permanent-delete workflow retains service directories; it is not a physical data wipe. User file and node bins are not covered yet.
+- Local backups can be SHA-256 checked against their original checksum. The agent and panel must both be updated; previous agents cannot verify. Verification never restores or deletes a backup. A matching checksum is not proof of application-level recoverability.
+- Existing `installer/backup.sh` backs up the control plane, not customer volumes. Keep encrypted offsite copies of both control-plane archives and node backups, and perform isolated restoration drills. See `installer/recovery.sh`. Do not store the only copy on the production VPS.
+- `sudo bash installer/safe-upgrade.sh` attempts a fast-forward upgrade with a pre-upgrade backup, service health probes and code rollback. This causes downtime during build. It requires a healthy status endpoint and npm dependencies available. Database changes are NOT rolled back automatically; test compatibility and the rollback on a staging VPS before production.
+- On a separate machine, run `bash installer/external-uptime-monitor.sh https://panel.example/ https://status.example/api/v1/operations/status`. Repeat periodically and alert on nonzero exit. It checks HTTP availability, not the status payload, and does not send notifications itself. A redirect/challenge is reported as unexpected HTTP. Configure a dedicated reachable health target rather than weakening protection. The separate machine must remain independent from the panel.
+- The admin dashboard includes per-process latency samples and database connection state. It is not a distributed metrics store or an active database query probe.
+- Node capacity results rank healthy, non-maintenance nodes by projected resource utilization. Existing allocation checks remain mandatory.
+- Login artwork uses versioned immutable URLs and a bounded early preload cache; re-save existing artwork in Customer Experience to convert it to WebP.
+
+Remaining work: user-file and node recycle bins, end-to-end disaster recovery automation, actual storage quota enforcement, migration with verified transfer, terminal, network accounting, fleet agent updater, security alerts and external alert delivery. Existing maintenance and installation queue are not new implementations.

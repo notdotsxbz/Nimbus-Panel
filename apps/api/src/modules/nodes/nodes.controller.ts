@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  Query,
   Body,
   Controller,
   Delete,
@@ -33,8 +35,9 @@ export class NodesController {
   @SkipThrottle()
   @Get("capacity")
   @Roles("owner", "admin", "staff")
-  capacity() {
-    return this.nodes.findCapacity(0, 0);
+  capacity(@Query("ramMb") ram?:string,@Query("diskGb") disk?:string) {
+    const parse=(v:string|undefined)=>{if(v===undefined)return 0;if(!/^\d{1,9}$/.test(v))throw new BadRequestException("Invalid resource footprint");return Number(v);};
+    return this.nodes.findCapacity(parse(ram), parse(disk));
   }
 
   // Node enrollment is an authenticated admin operation. Shared reverse-proxy IP

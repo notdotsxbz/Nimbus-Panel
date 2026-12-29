@@ -29,6 +29,13 @@ export class Service {
   @Prop({ default: 0 }) deletionAttempts?: number;
   @Prop() deletionError?: string;
   @Prop({ type: Date }) deletionVerifiedAt?: Date;
+  // Retention state is independent from the irreversible deletion queue.
+  @Prop({ type: Date, index: true }) recycledAt?: Date;
+  @Prop() recycledBy?: string;
+  @Prop({ type: Date, index: true }) expiryGraceUntil?: Date;
+  @Prop({ type: Date }) retentionStopLeaseUntil?: Date;
+  @Prop({ type: Date }) retentionStopVerifiedAt?: Date;
+  @Prop() retentionError?: string;
   @Prop({ required: true }) cpuPercent!: number;
   @Prop({ required: true }) ramMb!: number;
   @Prop({ required: true }) diskGb!: number;

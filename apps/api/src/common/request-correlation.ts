@@ -1,3 +1,4 @@
+import { recordHttpMetric } from "./http-metrics";
 import { randomUUID } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 
@@ -18,6 +19,7 @@ export function requestCorrelation() {
     res.once("finish", () => {
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
       const statusCode = res.statusCode;
+      recordHttpMetric(statusCode,durationMs);
       const level = statusCode >= 500 ? "error" : statusCode >= 400 ? "warn" : "info";
       const record = {
         timestamp: new Date().toISOString(),

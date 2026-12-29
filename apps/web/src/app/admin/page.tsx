@@ -5,12 +5,15 @@ import { api } from "@/lib/api";
 import { currentUser } from "@/lib/api";
 import { GlassCard, Stat, StatusBadge } from "@/components/glass";
 
+interface HealthData {database:string;uptimeSeconds:number;samples:number;clientErrors:number;serverErrors:number;p95Ms:number|null;p99Ms:number|null;sampleLimit:number;windowSeconds:number}
 interface DashboardData {
   services: { customerCount: number; total: number; active: number; expired: number; suspended: number };
   nodes: { online: number; offline: number; ramTotalMb: number; ramAllocatedMb: number; diskTotalGb: number; diskAllocatedGb: number };
 }
 
 export default function AdminDashboard() {
+  const [health,setHealth]=useState<HealthData|null>(null);
+  const [healthFailed,setHealthFailed]=useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +58,15 @@ export default function AdminDashboard() {
     return () => { alive = false; window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
   }, []);
 
+  useEffect(()=>{
+    let alive=true,running=false;
+    const refresh=async()=>{if(running||!alive)return;running=true;try{
+      const value=await api.get<HealthData>("/operations/api-health");
+      if(alive){setHealth(value);setHealthFailed(false);}
+    }catch{if(alive)setHealthFailed(true);}finally{running=false;}};
+    void refresh();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void refresh();},30000);
+    return()=>{alive=false;window.clearInterval(timer);};
+  },[]);
   if (error) {
     return (
       <GlassCard className="p-6 text-sm text-err" role="alert">
@@ -87,6 +99,19 @@ export default function AdminDashboard() {
         <Stat label="Healthy node disk assigned" value={data ? `${data.nodes.diskAllocatedGb} / ${data.nodes.diskTotalGb} GB` : "—"} />
       </div>
 
+      <GlassCard className="p-6">
+        <h2 className="mb-1 text-lg font-semibold">API health</h2>
+        <p className="mb-4 text-xs text-muted">Rolling five-minute sample, up to 4,096 requests on this API process. Database driver connection state.</p>
+        {healthFailed?<p role="alert" className="text-sm text-err">Health unavailable; retrying automatically.</p>:!health?<p className="text-sm text-muted">Loading health metrics…</p>:
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+          <Stat label="MongoDB" value={health.database} />
+          <Stat label="Requests sampled" value={health.samples} />
+          <Stat label="P95 latency" value={health.p95Ms===null?"—":health.p95Ms+" ms"} />
+          <Stat label="P99 latency" value={health.p99Ms===null?"—":health.p99Ms+" ms"} />
+          <Stat label="4xx responses" value={health.clientErrors} />
+          <Stat label="5xx responses" value={health.serverErrors} />
+        </div>}
+      </GlassCard>
       <GlassCard className="p-6">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Quick actions</h2>
         <div className="flex flex-wrap gap-3">

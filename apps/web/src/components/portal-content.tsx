@@ -40,7 +40,7 @@ export function AuthArtwork({content}:{content?:PortalContent}){
           const image=images[(index%4+column)%images.length];
           return <div className="nimbus-auth-wall-tile" key={index}>
             <span>{labels[(index%4+column)%labels.length]}</span>
-            {image&&<img src={image} alt="" loading="eager" decoding="async" fetchPriority={index===0?"high":"auto"}/>}
+            {image&&<img src={image} alt="" loading="eager" decoding="async" fetchPriority={index===0?"high":"low"}/>}
           </div>;
         })}
       </div>)}
@@ -62,7 +62,7 @@ export async function imageData(file:File,maxBytes=300000):Promise<string>{
   const img=await createImageBitmap(file);try{
     const canvas=document.createElement("canvas");const scale=Math.min(1,1200/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
     const ctx=canvas.getContext("2d");if(!ctx)throw Error("Image conversion unavailable");ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    for(let q=.92;q>=.25;q-=.12){const data=canvas.toDataURL("image/webp",q);if(data.length<Math.floor(maxBytes/3)*4)return data;}
+    for(let q=.92;q>=.25;q-=.12){const data=canvas.toDataURL("image/webp",q);if(data.startsWith("data:image/webp;")&&data.length<Math.floor(maxBytes/3)*4)return data;}
     throw Error("Image cannot fit the upload limit; choose a smaller image.");
   }finally{img.close();}
 }

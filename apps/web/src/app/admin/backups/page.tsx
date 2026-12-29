@@ -12,6 +12,8 @@ interface BackupRow {
   trigger: string;
   sizeBytes?: number;
   createdAt: string;
+  integrityStatus?: "verified"|"corrupt"|"unavailable";
+  integrityCheckedAt?: string;
 }
 interface ServiceOption { _id: string; name: string; type: string; }
 
@@ -20,6 +22,8 @@ export default function AdminBackups() {
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [serviceId, setServiceId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [verifying,setVerifying]=useState("");
+  const verify=async(id:string)=>{setVerifying(id);try{const r=await api.post<{integrityStatus:string}>(`/backups/${id}/verify`,{});show(`Integrity: ${r.integrityStatus}`,r.integrityStatus==="verified"?"ok":"err");await load();}catch(e){show(e instanceof Error?e.message:"Verification failed","err");}finally{setVerifying("");}};
   const { show, node } = useToast();
 
   const load = async (silent=false) => {
@@ -81,7 +85,7 @@ export default function AdminBackups() {
               <th className="px-5 py-3 font-medium">Trigger</th>
               <th className="px-5 py-3 font-medium">Size</th>
               <th className="px-5 py-3 font-medium">Status</th>
-              <th className="px-5 py-3 font-medium">Created</th>
+              <th className="px-5 py-3 font-medium">Created</th><th className="px-5 py-3 font-medium">Integrity</th>
             </tr>
           </thead>
           <tbody>
@@ -93,9 +97,10 @@ export default function AdminBackups() {
                 <td className="tnum px-5 py-3 text-xs">{b.sizeBytes ? `${(b.sizeBytes / 1048576).toFixed(1)} MB` : "—"}</td>
                 <td className="px-5 py-3"><span className="inline-flex items-center gap-2 text-xs"><span className={`status-dot ${b.status === "completed" ? "status-online" : b.status === "failed" ? "status-error" : "status-installing"}`} />{b.status}</span></td>
                 <td className="tnum px-5 py-3 text-xs text-muted">{new Date(b.createdAt).toLocaleString()}</td>
+              <td className="px-5 py-3 text-xs">{b.destination!=="local"?"Remote · not checked":<><p>{b.integrityStatus??"Not checked"}</p>{b.integrityCheckedAt&&<p className="text-muted">{new Date(b.integrityCheckedAt).toLocaleString()}</p>}{b.status==="completed"&&<button className="btn-ghost text-xs mt-1" disabled={Boolean(verifying)} onClick={()=>void verify(b._id)}>{verifying===b._id?"Checking…":"Verify backup"}</button>}</>}</td>
               </tr>
             ))}
-            {rows.length === 0 ? <tr><td colSpan={6} className="px-5 py-10 text-center text-muted">No backups recorded yet</td></tr> : null}
+            {rows.length === 0 ? <tr><td colSpan={7} className="px-5 py-10 text-center text-muted">No backups recorded yet</td></tr> : null}
           </tbody>
         </table>
       </GlassCard>

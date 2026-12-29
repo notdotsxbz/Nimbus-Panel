@@ -473,6 +473,9 @@ export class NodesService {
           diskTotalGb: n.diskTotalGb,
           healthy: true, // only verified responsive, non-maintenance nodes reach this mapping
         };
+      }).sort((a,b)=>{
+        const load=(x:typeof a)=>Math.max((x.ramAllocatedMb+ramMb)/Math.max(1,x.ramTotalMb),(x.diskAllocatedGb+diskGb)/Math.max(1,x.diskTotalGb));
+        return load(a)-load(b)||a.nodeId.localeCompare(b.nodeId);
       });
   }
 

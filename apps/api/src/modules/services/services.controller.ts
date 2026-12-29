@@ -84,6 +84,13 @@ export class ServicesController {
     return this.services.retryInstall(id, actor, dto?.backgroundInstall === true);
   }
 
+  @Post(":id/recycle")
+  @Roles("owner","admin")
+  recycle(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.recycle(id,actor);}
+  @Post(":id/recycle/restore")
+  @Roles("owner","admin")
+  restoreRecycled(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.restoreRecycled(id,actor);}
+
   @Delete(":id")
   @HttpCode(202)
   @Roles("owner", "admin")

@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res, StreamableFile, UnauthorizedException } from "@nestjs/common";
 import type { Response } from "express";
-import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
+import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { Public } from "../../common/public.decorator";
 import { UsersService } from "../users/users.service";
 import { BackupDownloadTickets } from "./download-tickets";
@@ -87,6 +87,10 @@ export class BackupsController {
     if (dto?.confirm !== true) throw new BadRequestException("Explicit restore confirmation is required");
     return this.backups.restoreSelected(dto.backupIds, user);
   }
+
+  @Post(":id/verify")
+  @Roles("owner","admin")
+  verify(@Param("id") id:string,@CurrentUser() user:AuthUser){return this.backups.verifyLocal(id,user);}
 
   @Post(":id/restore")
   restore(@Param("id") id: string, @CurrentUser() user: AuthUser, @Body() dto: { confirm?: boolean }) {
