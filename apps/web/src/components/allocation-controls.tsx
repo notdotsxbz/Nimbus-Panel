@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard } from "@/components/glass";
@@ -33,7 +34,7 @@ export function AllocationControls({ row, rows, onChange, serviceId, nodeId }: {
   return <div className="space-y-2 text-left">
     {row && <div className="flex flex-wrap gap-2">
       <button type="button" className="btn-ghost text-xs" disabled={busy} onClick={() => { setIp(row.ip); setHostname(row.hostname ?? ""); setEditing(v => !v); }}>Edit IP / domain</button>
-      {!row.serviceId && !row.reserved && <button type="button" className="btn-danger text-xs" disabled={busy} onClick={() => { if (window.confirm("Delete this unused allocation?")) void run(() => api.del("/allocations/" + row._id), "Allocation deleted"); }}>Delete</button>}
+      {!row.serviceId && !row.reserved && <button type="button" className="btn-danger text-xs" disabled={busy} onClick={async () => { if (await confirmDeletion("Delete this unused allocation?")) void run(() => api.del("/allocations/" + row._id), "Allocation deleted"); }}>Delete</button>}
     </div>}
     {editing && row && <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void run(() => api.patch("/allocations/" + row._id, { ip, hostname }), "Allocation updated. Verify DNS separately."); }}>
       <label className="text-xs">Public IP<input className="input" value={ip} onChange={e => setIp(e.target.value)} required /></label>

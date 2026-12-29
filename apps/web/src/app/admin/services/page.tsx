@@ -1,4 +1,5 @@
 "use client";
+import { confirmDeletion } from "@/components/action-confirmation";
 import { smartSearch } from "@nimbus/shared";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 
@@ -307,7 +308,7 @@ export default function AdminServices() {
   };
 
   const serviceAction = async (service: ServiceRow, action: "suspend" | "unsuspend" | "delete") => {
-    if (!window.confirm(action === "delete" ? `Delete "${service.name}" and its containers? Data directories are retained on the node for recovery.` : `${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
+    if (action === "delete" ? !await confirmDeletion(`Delete "${service.name}" and its containers? Data directories are retained on the node for recovery.`) : !window.confirm(`${action === "suspend" ? "Suspend" : "Unsuspend"} "${service.name}"?`)) return;
     setWorkingId(service._id);
     try {
       if (action === "delete") {
@@ -326,7 +327,7 @@ export default function AdminServices() {
   const removeOrphan = async (service: ServiceRow) => {
     const confirmedId = window.prompt(`Owner recovery: only proceed after independently checking the compute host and confirming that the container nimbus-${service._id} and any previous upgrade containers are absent. This removes the panel record, not remote files. Type the exact service ID: ${service._id}`);
     if (confirmedId !== service._id) return;
-    if (!window.confirm("I verified that no container exists for this service and understand remote cleanup is not performed. Remove the record?")) return;
+    if (!await confirmDeletion("I verified that no container exists for this service and understand remote cleanup is not performed. Remove the record?")) return;
     setWorkingId(service._id);
     try { await api.post(`/services/${service._id}/remove-orphan`, { confirmedId, verifiedAbsent: true }); show("Orphan record removed; remote data retained", "ok"); await load(); }
     catch (err) { show(err instanceof Error ? err.message : "Recovery failed", "err"); }

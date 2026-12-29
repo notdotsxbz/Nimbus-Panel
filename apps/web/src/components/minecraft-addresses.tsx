@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { CopyField } from "@/components/glass";
@@ -49,7 +50,7 @@ export function MinecraftAddresses({ serviceId, defaultAddress }: Props) {
     finally { setBusy(false); }
   };
   const remove = async (id: string) => {
-    if (!window.confirm("Remove this custom Minecraft address and its managed Cloudflare CNAME and SRV records? The default address and server files are unchanged.")) return;
+    if (!await confirmDeletion("Remove this custom Minecraft address and its managed Cloudflare CNAME and SRV records? The default address and server files are unchanged.")) return;
     setBusy(true); setError(null);
     try { setData(await api.del<AddressData>(endpoint + "/" + id)); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not remove address"); try { setData(await api.get<AddressData>(endpoint)); } catch {} }

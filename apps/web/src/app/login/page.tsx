@@ -1,4 +1,5 @@
 "use client";
+import { SlideAction } from "@/components/action-confirmation";
 import { useDiscordOtpVerification } from "@/components/email-otp-verification";
 import { AuthArtwork, TermsConsent, usePortalContent, termsReady } from "@/components/portal-content";
 import { Captcha } from "@/components/captcha";
@@ -78,7 +79,7 @@ export default function LoginPage() {
           {error ? <p id="login-error" role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p> : null}
           <TermsConsent content={content} error={termsError} accepted={accepted} onChange={setAccepted}/>
           <Captcha action="login" attempt={attempt} onToken={onCaptcha} />
-          <button type="submit" className="btn-primary w-full" disabled={busy || !ready || !termsReady(content,accepted)}>{busy ? "Signing in…" : "Sign in"}</button>
+          <SlideAction submit label="Sign in" busy={busy} busyLabel="Signing in…" disabled={!ready || !termsReady(content,accepted)} className="w-full" />
         </form>
 
         <div className="mt-5"><GoogleAuthButton onCredential={onGoogleCredential} disabled={!ready || busy || !termsReady(content,accepted)} disabledReason={busy?"Signing in…":!ready?"Complete security verification first.":"Accept the terms and conditions to continue."}/></div>

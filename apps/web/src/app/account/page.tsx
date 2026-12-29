@@ -1,4 +1,5 @@
 "use client";
+import { SlideAction, confirmDeletion } from "@/components/action-confirmation";
 import { LoginSessions } from "@/components/login-sessions";
 
 import { FormEvent, useEffect, useState } from "react";
@@ -119,6 +120,7 @@ export default function AccountSettings() {
   };
 
   async function updateImage(field:"banner"|"avatar",file?:File){
+    if (!file && !await confirmDeletion(field === "banner" ? "Remove your profile banner?" : "Remove your profile picture?")) return;
     setUploading(true);try{const data=file?await imageData(file,field==="banner"?600000:300000):"";setProfile(await api.patch<typeof profile>("/portal/profile",{[field]:data}));show("Profile updated","ok");}catch(e){show(e instanceof Error?e.message:"Upload failed","err");}finally{setUploading(false);}
   }
 
@@ -162,7 +164,7 @@ export default function AccountSettings() {
             <input id="p-next" name="next" type="password" required minLength={8} className="input" autoComplete="new-password" />
           </div>
           <div><label className="label" htmlFor="p-confirm">Confirm new password</label><input id="p-confirm" name="confirm" type="password" required minLength={8} className="input" autoComplete="new-password"/></div>
-          <button className="btn-primary">Update password &amp; sign out</button>
+          <SlideAction submit label="Update password & sign out" className="w-full" />
         </form>
       </GlassCard>
 

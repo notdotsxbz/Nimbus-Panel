@@ -1,5 +1,6 @@
 "use client";
 
+import { HoldToConfirm } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
@@ -562,13 +563,13 @@ export default function AdminNodes() {
             {deleteMode === "safe" && (!deleteInfo || deleteInfo.workloads.length > 0 || deleteInfo.allocationsInUse > 0) && <p className="text-sm text-amber-300" role="status">Safe Delete is unavailable until all workloads and in-use allocations are cleared. <a href="/admin/services" className="underline">Manage services</a>.</p>}
             <div className="flex gap-2">
               <button className="btn-ghost flex-1" onClick={() => setDeleteOpen(false)}>Cancel</button>
-              <button
-                className="btn-danger flex-1"
+              <HoldToConfirm
+                className="flex-1"
                 disabled={busy || (deleteMode === "safe" && (!deleteInfo || deleteInfo.workloads.length > 0 || deleteInfo.allocationsInUse > 0)) || (deleteMode === "force" && (confirmName !== detail.name || !reauthPassword))}
-                onClick={() => void deleteNodeWithBody()}
+                onConfirm={deleteNodeWithBody}
               >
                 {busy ? "Deleting…" : deleteMode === "force" ? "Force Delete Node" : "Safe Delete Node"}
-              </button>
+              </HoldToConfirm>
             </div>
           </div>
         ) : null}

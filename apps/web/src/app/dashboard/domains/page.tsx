@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GlassCard, Toast, useToast } from "@/components/glass";
@@ -65,6 +66,7 @@ export default function MyDomains() {
   };
 
   const remove = async (id: string) => {
+    if (!await confirmDeletion("Remove this domain?")) return;
     await api.del(`/domains/${id}`);
     void load();
   };

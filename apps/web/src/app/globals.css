@@ -454,3 +454,68 @@ html[data-animations="off"] .nimbus-otp-good,html[data-animations="off"] .nimbus
   .nimbus-domino-fit { height:384px; }
   .nimbus-domino-scaled { transform:scale(.78); }
 }
+
+
+/* Deliberate account actions and destructive confirmations. Keep the functional
+   progress indicator visible even when decorative animations are disabled. */
+.nimbus-slide-action {
+  position: relative; display: inline-flex; isolation: isolate; align-items: center; justify-content: center;
+  min-width: 9rem; min-height: 46px; padding: 8px 16px 8px 48px;
+  border: 1px solid var(--nb-border-strong); border-radius: 999px;
+  background: var(--nb-surface-raised); color: var(--nb-text); cursor: grab;
+  font-size: .875rem; font-weight: 600; text-align: center; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.nimbus-slide-action:disabled { opacity: .55; cursor: not-allowed; }
+.nimbus-slide-action:focus-visible, .nimbus-hold-action:focus-visible { outline: 2px solid var(--nb-primary); outline-offset: 3px; }
+.nimbus-slide-action:active:not(:disabled) { cursor: grabbing; }
+.nimbus-slide-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--nb-primary) 18%, transparent); pointer-events: none; }
+.nimbus-slide-label { position: relative; pointer-events: none; overflow-wrap: anywhere; }
+.nimbus-slide-thumb {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 38px;
+  display: grid; place-items: center; border-radius: 999px; pointer-events: none;
+  background: var(--nb-primary); color: var(--nb-primary-text);
+  box-shadow: 0 2px 10px rgb(0 0 0 / .25);
+}
+.nimbus-hold-action {
+  position: relative; isolation: isolate; overflow: visible; min-height: 48px;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  border-color: color-mix(in srgb, var(--nb-status-error) 46%, var(--nb-border));
+}
+.nimbus-hold-action[data-holding="true"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--nb-status-error) 9%, var(--nb-surface));
+}
+.nimbus-hold-perimeter {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible;
+}
+.nimbus-hold-perimeter path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.nimbus-hold-track { stroke: color-mix(in srgb, var(--nb-status-error) 25%, var(--nb-border)); stroke-width: 2; }
+.nimbus-hold-trail {
+  stroke: var(--nb-status-error); stroke-width: 2.25;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--nb-status-error) 45%, transparent));
+}
+.nimbus-hold-dot {
+  stroke: color-mix(in srgb, var(--nb-status-error) 75%, white); stroke-width: 5;
+  filter: drop-shadow(0 0 4px var(--nb-status-error)) drop-shadow(0 0 2px var(--nb-status-error));
+}
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-hold-trail, .nimbus-hold-dot { filter: none; }
+}
+html[data-animations="off"] .nimbus-hold-trail,
+html[data-animations="off"] .nimbus-hold-dot { filter: none; }
+.nimbus-hold-label { position: relative; display: grid; align-items: center; justify-items: center; min-height: 32px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+/* Stack all captions in the same grid cell so the perimeter never jumps when
+   the countdown replaces the action label. */
+.nimbus-hold-caption { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: center; text-align: center; visibility: hidden; }
+.nimbus-hold-caption[data-visible="true"] { visibility: visible; }
+.nimbus-hold-label small { font-size: .7rem; margin-top: 4px; font-weight: 400; opacity: .85; }
+.nimbus-confirm-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(calc(100% - 2rem), 28rem); max-height: calc(100dvh - 2rem);
+  padding: 1.5rem; color: var(--nb-text); background: var(--nb-modal-bg); overflow-y: auto;
+}
+.nimbus-confirm-dialog::backdrop { background: rgb(0 0 0 / .75); backdrop-filter: blur(6px); }
+.nimbus-confirm-dialog[open] { animation: nimbus-confirm-enter 180ms ease-out; }
+@keyframes nimbus-confirm-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .nimbus-confirm-dialog[open] { animation: none; } }
+html[data-animations="off"] .nimbus-confirm-dialog[open] { animation: none; }

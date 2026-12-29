@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -128,7 +129,7 @@ export function FileManager({
     const source = join(path,entry.name);
     let to: string | undefined;
     if (action === "Delete") {
-      if (!confirm('Delete "' + entry.name + '"? This cannot be undone.')) return;
+      if (!await confirmDeletion('Delete "' + entry.name + '"? This cannot be undone.')) return;
     } else if (action === "Rename") {
       const name = prompt("New name:",entry.name);
       if (!name || name === entry.name) return;
