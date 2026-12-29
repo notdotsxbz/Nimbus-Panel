@@ -32,6 +32,9 @@ export class NodesController {
     return this.nodes.list();
   }
 
+  @Post(":id/agent-target")
+  @Roles("owner","admin")
+  agentTarget(@Param("id") id:string,@Body() dto:{commit?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.setAgentTarget(id,dto?.commit,actor.id);}
   @Post(":id/diagnostics")
   @Roles("owner","admin")
   diagnostics(@Param("id") id:string,@Body() dto:{action?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.diagnostics(id,dto?.action,actor.id);}

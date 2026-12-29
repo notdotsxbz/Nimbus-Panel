@@ -24,6 +24,8 @@ function NodeConnection({ connection }: { connection?: ConnectionInfo }) {
 }
 
 interface NodeRow {
+  agentTargetCommit?:string;
+  agentTargetSetAt?:string;
   _id: string;
   name: string;
   ip: string;
@@ -82,6 +84,8 @@ interface HealthInfo {
 const GB = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
 export default function AdminNodes() {
+  const [agentTarget,setAgentTarget]=useState("");
+  const saveAgentTarget=async(id:string)=>{try{await api.post(`/nodes/${id}/agent-target`,{commit:agentTarget.trim()});setDetail(d=>d?{...d,agentTargetCommit:agentTarget.trim()}:d);show("Agent target recorded; run the pinned upgrade on this node","ok");await load();}catch(e){show(e instanceof Error?e.message:"Target update failed","err");}};
   const [diagnostic,setDiagnostic]=useState("");
   const [diagBusy,setDiagBusy]=useState(false);
   const runDiagnostic=async(id:string,action:string)=>{setDiagBusy(true);setDiagnostic("");try{const result=await api.post<{output:string}>(`/nodes/${id}/diagnostics`,{action});setDiagnostic(result.output||"No output");}catch(e){setDiagnostic(e instanceof Error?e.message:"Diagnostic failed");}finally{setDiagBusy(false);}};
@@ -143,7 +147,7 @@ export default function AdminNodes() {
   }, [load]);
 
   const openDetails = async (n: NodeRow) => {
-    setDetail(n);setDiagnostic("");
+    setDetail(n);setDiagnostic("");setAgentTarget(n.agentTargetCommit??"");
     setHealth(null);
     setWorkloads(null);
     setAllocs(null);
@@ -424,6 +428,7 @@ export default function AdminNodes() {
               <div className="glass-soft p-2.5"><dt className="text-muted">Status</dt><dd><NodeConnection connection={nodesLoadError ? undefined : detail.connection} /> {detail.maintenanceMode ? "· maintenance" : ""}</dd></div>
             </dl>
 
+            {["owner","admin"].includes(role??"")&&<div className="glass-soft p-3 space-y-2"><h3 className="font-semibold">Agent update manager</h3><p className="text-xs text-muted break-all">Reported: {detail.lastHeartbeat?.agentVersion??"Unknown"} · target: {detail.agentTargetCommit??"Not set"}</p><form className="flex gap-2" onSubmit={e=>{e.preventDefault();void saveAgentTarget(detail._id);}}><input className="input min-w-0 flex-1" placeholder="Reviewed main commit SHA" value={agentTarget} onChange={e=>setAgentTarget(e.target.value)} required pattern="[a-f0-9]{40}"/><button className="btn-ghost text-xs">Set target</button></form>{detail.agentTargetCommit&&<><p className="text-xs text-muted">{detail.lastHeartbeat?.agentVersion===detail.agentTargetCommit?"Target confirmed by heartbeat":"Update pending — execute on this node"}</p><pre className="overflow-x-auto text-xs">sudo bash installer/upgrade-node.sh {detail.agentTargetCommit}</pre></>}</div>}
             {["owner","admin"].includes(role??"")&&<div className="glass-soft p-3"><h3 className="font-semibold">Maintenance console</h3><p className="text-xs text-muted">Audited, read-only commands. No arbitrary host shell.</p><div className="my-2 flex flex-wrap gap-2">{["uptime","memory","disk","containers"].map(action=><button key={action} className="btn-ghost text-xs" disabled={diagBusy} onClick={()=>void runDiagnostic(detail._id,action)}>{action}</button>)}</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs" aria-live="polite">{diagBusy?"Running…":diagnostic}</pre></div>}
             <div className="glass-soft p-3 text-xs">
               <div className="flex items-center justify-between">

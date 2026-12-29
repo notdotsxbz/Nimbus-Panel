@@ -57,7 +57,7 @@ type heartbeat struct {
 	ServiceRuntimeComplete bool `json:"serviceRuntimeComplete,omitempty"`
 }
 
-const agentVersion = "1.1.0"
+var agentVersion = "1.1.0" // upgrade-node.sh injects the reviewed Git commit at build time
 
 func parseOSRelease(raw []byte) (string, string) {
 	var id, version string

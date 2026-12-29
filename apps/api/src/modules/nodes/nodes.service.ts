@@ -443,6 +443,13 @@ export class NodesService {
     return node;
   }
 
+  async setAgentTarget(id:string,commit:unknown,actorId:string){
+    if(typeof commit!=="string"||!/^[a-f0-9]{40}$/.test(commit))throw new BadRequestException("Enter the exact 40-character reviewed main-branch commit SHA");
+    const node=await this.nodes.findOneAndUpdate({_id:id,recycledAt:null,status:{$in:["active","maintenance"]}},{$set:{agentTargetCommit:commit,agentTargetSetAt:new Date()}},{new:true});
+    if(!node)throw new NotFoundException("Active compute node not found");
+    await this.audit.log({actorId,action:"nodes.agent.target",targetType:"node",targetId:id,sensitive:true});
+    return {target:node.agentTargetCommit,installed:node.lastHeartbeat?.agentVersion??null};
+  }
   async diagnostics(id:string,action:unknown,actorId:string){
     if(typeof action!=="string"||!["uptime","memory","disk","containers"].includes(action))throw new BadRequestException("Unsupported diagnostic");
     const node=await this.get(id);if(node.status==="retired"||node.recycledAt)throw new BadRequestException("Node unavailable");
