@@ -197,6 +197,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
       const granted = delegatedPermissions(service,user.id);
       if (!permission || !(Array.isArray(permission)?permission:[permission]).some(p=>granted.includes(p))) throw new ForbiddenException("You do not have permission for this service operation");
     }
+    if(service.migrationTargetId)throw new BadRequestException("Service is locked for node migration");
     return service;
   }
 
@@ -714,13 +715,14 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException("Invalid service ID");
     const service = await this.services.findById(id);
     if (!service) return { deleted: true, dataRetained: true };
+    if(service.migrationTargetId||service.migrationSourceNodeId)throw new BadRequestException("Cancel or finalize migration before deleting");
     const now = new Date();
     const busy: ServiceStatus[] = ["installing", "updating", "starting", "stopping", "restarting"];
     if (service.installationQueuedAt || busy.includes(service.status)) throw new BadRequestException("A service operation is in progress. Wait for it to complete before deleting.");
     if(service.recycledAt && !service.retentionStopVerifiedAt)throw new BadRequestException("Wait for verified stop before permanently deleting the recycle-bin record");
     // A duplicate click must not reset an active lease or its retry counter.
     const locked = await this.services.findOneAndUpdate({
-      _id: service._id, status: { $nin: busy },recycledAt:service.recycledAt??null,
+      _id: service._id, status: { $nin: busy },recycledAt:service.recycledAt??null,migrationTargetId:null,
       $or: [{ deletionLeaseUntil: null }, { deletionLeaseUntil: { $lte: now } }],
     }, { $set: {
       deletionPending: true, deletionRequestedAt: now, deletionRequestedBy: actor.id,
@@ -828,7 +830,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     if (actor.role !== "owner") throw new ForbiddenException("Only the owner can remove orphaned records");
     if (confirmedId !== id || verifiedAbsent !== true) throw new BadRequestException("Verify the container is absent on the host and confirm the exact service ID");
     const service = await this.get(id, actor);
-    if (service.installationQueuedAt || !["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
+    if (service.migrationSourceNodeId||service.installationQueuedAt || !["error", "suspended", "offline"].includes(service.status)) throw new BadRequestException("Only stopped, suspended or failed service records qualify");
     const node = await this.nodes.get(service.nodeId.toString()).catch(error => { if (error instanceof NotFoundException) return null; throw error; });
     if (node && node.status !== "retired" && node.online && node.lastHeartbeatAt && Date.now() - node.lastHeartbeatAt.getTime() <= 60_000) throw new BadRequestException("Node is reachable; use normal deletion");
     const recoveryLease = new Date(Date.now() + 180_000);
@@ -879,7 +881,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
   async expireSweep(): Promise<number> {
     const now = new Date();
     const filter = { expiresAt: { $lte: now }, expiryPausedAt:null, subscriptionStatus: { $in: ["active","suspended"] as Service["subscriptionStatus"][] },
-      recycledAt:null,installationQueuedAt:null, deletionPending:{$ne:true},
+      recycledAt:null,migrationTargetId:null,installationQueuedAt:null, deletionPending:{$ne:true},
       status:{$nin:["installing","updating","starting","stopping","restarting"] as ServiceStatus[]} };
     const expired = await this.services.find(filter).limit(100);
     let claimed=0;
@@ -929,6 +931,82 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     await this.services.updateMany({subscriptionStatus:"expired",expiryGraceUntil:{$lte:now},recycledAt:null,retentionStopVerifiedAt:{$type:"date"},deletionPending:{$ne:true}},{$set:{recycledAt:now,recycledBy:"expiry"}});
   }
 
+  private async migrationRow(id:string,actor:AuthUser){
+    if(!["owner","admin"].includes(actor.role))throw new ForbiddenException("Administrator required");
+    if(!Types.ObjectId.isValid(id))throw new BadRequestException("Invalid service ID");
+    const service=await this.services.findById(id);if(!service)throw new NotFoundException("Service not found");
+    return service;
+  }
+  async beginMigration(id:string,target:unknown,actor:AuthUser){
+    const row=await this.migrationRow(id,actor);
+    if(typeof target!=="string"||!Types.ObjectId.isValid(target)||target===String(row.nodeId))throw new BadRequestException("Choose a different target node");
+    if(row.status!=="suspended"||row.subscriptionStatus!=="suspended"||row.recycledAt||row.deletionPending||row.installationQueuedAt||row.migrationTargetId||row.migrationSourceNodeId||planExpired(row))throw new BadRequestException("Suspend the service and ensure no other operations are pending first");
+    if(row.customDomain||row.minecraftAliasId||await this.services.db.collection("minecraft_aliases").findOne({serviceId:row._id}))throw new BadRequestException("Remove custom addresses and wait for DNS cleanup before migration");
+    // Backups are currently stored on the service node; never silently strand them.
+    if(await this.services.db.collection("backups").findOne({serviceId:row._id,destination:"local"}))throw new BadRequestException("Local backups must be exported and removed from the panel before migration");
+    const ranked=await this.nodes.findCapacity(row.ramMb,row.diskGb);
+    if(!ranked.some(n=>n.nodeId===target))throw new BadRequestException("Target node is not healthy or lacks free capacity");
+    const updated=await this.services.findOneAndUpdate({_id:row._id,nodeId:row.nodeId,status:"suspended",subscriptionStatus:"suspended",migrationTargetId:null,installationQueuedAt:null,deletionPending:{$ne:true},recycledAt:null},{$set:{migrationTargetId:new Types.ObjectId(target),migrationStartedAt:new Date()}},{new:true});
+    if(!updated)throw new BadRequestException("Service state changed; retry");
+    await this.audit.log({actorId:actor.id,action:"services.migration.begin",targetType:"service",targetId:id,sensitive:true});
+    return {sourceNodeId:String(row.nodeId),targetNodeId:target,serviceId:id};
+  }
+  async migrationStatus(id:string,actor:AuthUser){
+    const row=await this.migrationRow(id,actor);
+    if(!row.migrationTargetId)return {pending:false,sourceCleanupNodeId:row.migrationSourceNodeId?String(row.migrationSourceNodeId):null};
+    return {pending:true,sourceNodeId:String(row.nodeId),targetNodeId:String(row.migrationTargetId),serviceId:id,startedAt:row.migrationStartedAt,busy:!!row.migrationLeaseUntil&&row.migrationLeaseUntil.getTime()>Date.now()};
+  }
+  async cancelMigration(id:string,actor:AuthUser){
+    const row=await this.migrationRow(id,actor);
+    const result=await this.services.updateOne({_id:row._id,migrationTargetId:{$type:"objectId"},$or:[{migrationLeaseUntil:null},{migrationLeaseUntil:{$lte:new Date()}}]},{$unset:{migrationTargetId:"",migrationStartedAt:"",migrationLeaseUntil:""}});
+    if(!result.modifiedCount)throw new BadRequestException("Migration is not pending or verification is running");
+    await this.audit.log({actorId:actor.id,action:"services.migration.cancel",targetType:"service",targetId:id,sensitive:true});
+    return {ok:true,note:"Source remains suspended; any manually copied target data is retained."};
+  }
+  async completeMigration(id:string,actor:AuthUser){
+    const row=await this.migrationRow(id,actor);
+    if(!row.migrationTargetId)throw new BadRequestException("Migration has not been prepared");
+    const targetId=row.migrationTargetId,lease=new Date(Date.now()+10*60_000);
+    const claim=await this.services.findOneAndUpdate({_id:row._id,nodeId:row.nodeId,migrationTargetId:targetId,status:"suspended",subscriptionStatus:"suspended",deletionPending:{$ne:true},$or:[{migrationLeaseUntil:null},{migrationLeaseUntil:{$lte:new Date()}}]},{$set:{migrationLeaseUntil:lease}},{new:true});
+    if(!claim)throw new BadRequestException("Migration is busy or changed");
+    const guard={_id:row._id,nodeId:row.nodeId,migrationTargetId:targetId,migrationLeaseUntil:lease};
+    try {
+      const [source,target]=await Promise.all([this.nodes.get(String(row.nodeId)),this.nodes.get(String(targetId))]);
+      const ranked=await this.nodes.findCapacity(row.ramMb,row.diskGb);
+      if(!ranked.some(n=>n.nodeId===String(targetId)))throw new BadRequestException("Target capacity is no longer available");
+      const [a,b]=await Promise.all([this.nodes.agentCall(source,`/services/${id}/migration-verify`,{},"POST",260000),this.nodes.agentCall(target,`/services/${id}/migration-verify`,{},"POST",260000)]);
+      const manifest=(x:any)=>x&&typeof x.checksum==="string"&&(/^[a-f0-9]{64}$/.test(x.checksum)||x.checksum==="")&&Number.isSafeInteger(x.entries)&&x.entries>=0&&Number.isSafeInteger(x.bytes)&&x.bytes>=0;
+      const equal=(x:any,y:any)=>manifest(x)&&manifest(y)&&x.checksum===y.checksum&&x.entries===y.entries&&x.bytes===y.bytes;
+      if(a?.stopped!==true||b?.stopped!==true||b?.absent!==true||!a.data?.checksum||!equal(a.data,b.data)||!equal(a.recycle,b.recycle))throw new BadRequestException("Source and target data or recycle-bin manifests differ; no cutover performed");
+      // Cut over the panel pointer only after both copies match. Keep source
+      // container stopped, source data and all old ports reserved until the
+      // destination is installed and the admin explicitly finalizes cleanup.
+      if(planExpired(claim))throw new BadRequestException("Plan expired during migration; resolve expiry before switching");
+      const switched=await this.services.findOneAndUpdate(guard,{$set:{nodeId:targetId,status:"error",containerAbsentVerified:true,subscriptionStatus:"active",migrationSourceNodeId:row.nodeId},$unset:{containerId:"",primaryAllocationId:"",migrationTargetId:"",migrationStartedAt:"",migrationLeaseUntil:""},$push:{activity:{at:new Date(),action:"migration.cutover",ok:true,detail:"Data manifests verified. Source retained; retry installation on destination."}}},{new:true});
+      if(!switched)throw new BadRequestException("Cutover state changed; source data and target copy retained, manual recovery required");
+      await this.audit.log({actorId:actor.id,action:"services.migration.cutover",targetType:"service",targetId:id,sensitive:true});
+      return {ok:true,note:"Verified copy selected. Retry installation on the destination; original container and ports retained until explicit cleanup."};
+    }finally{await this.services.updateOne(guard,{$unset:{migrationLeaseUntil:""}});}
+  }
+  async finalizeMigration(id:string,actor:AuthUser){
+    const row=await this.migrationRow(id,actor);
+    if(!row.migrationSourceNodeId||!row.containerId||!["online","offline","suspended"].includes(row.status)||row.deletionPending||row.installationQueuedAt)throw new BadRequestException("Verify the destination installation before finalizing source cleanup");
+    const sourceId=row.migrationSourceNodeId,lease=new Date(Date.now()+7*60_000);
+    const claim=await this.services.findOneAndUpdate({_id:row._id,migrationSourceNodeId:sourceId,migrationTargetId:null,deletionPending:{$ne:true},$or:[{migrationLeaseUntil:null},{migrationLeaseUntil:{$lte:new Date()}}]},{$set:{migrationLeaseUntil:lease}},{new:true});
+    if(!claim)throw new BadRequestException("Source cleanup is already running or changed");
+    const guard={_id:row._id,migrationSourceNodeId:sourceId,migrationLeaseUntil:lease};
+    try{
+      const source=await this.nodes.get(String(sourceId));
+      const checked=await this.nodes.agentCall(source,`/services/${id}/migration-verify`,{},"POST",260000);
+      if(checked?.stopped!==true)throw new BadRequestException("Original container stop cannot be confirmed");
+      const deleted=await this.nodes.agentCall(source,`/services/${id}/delete`,{},"POST",95000);
+      if(deleted?.absenceVerified!==true||deleted?.dataRetained!==true)throw new BadRequestException("Source container deletion was not verified");
+      await this.services.db.collection("allocations").updateMany({serviceId:row._id,nodeId:sourceId},{$set:{serviceId:null}});
+      await this.services.updateOne(guard,{$unset:{migrationSourceNodeId:"",migrationLeaseUntil:""}});
+      await this.audit.log({actorId:actor.id,action:"services.migration.finalize",targetType:"service",targetId:id,sensitive:true});
+      return {ok:true,note:"Source container and port leases released; source data retained for manual recovery."};
+    }finally{await this.services.updateOne(guard,{$unset:{migrationLeaseUntil:""}});}
+  }
   async stats() {
     const [total, active, expired, suspended, byStatus, customers] = await Promise.all([
       this.services.countDocuments(),

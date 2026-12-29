@@ -378,7 +378,7 @@ export default function AdminServices() {
           <h1 className="text-2xl font-semibold">{recycleView?"Service recycle bin":"All Services"}</h1>
           <p className="mt-1 text-sm text-muted">Assign and manage every hosted service.</p>
         </div>
-        <div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={()=>{setRecycleView(!recycleView);setSelected([]);}}>{recycleView?"Active services":`Recycle bin (${services.filter(s=>s.recycledAt).length})`}</button><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
+        <div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={()=>{setRecycleView(!recycleView);setSelected([]);}}>{recycleView?"Active services":`Recycle bin (${services.filter(s=>s.recycledAt).length})`}</button><Link className="btn-ghost" href="/admin/migration">Node migration</Link><Link className="btn-ghost" href="/admin/virtual-machines">Manage VPS</Link><button className="btn-primary" onClick={() => void openWizard()}>Assign Service</button></div>
       </header>
 
       <div className="flex flex-wrap items-center gap-2"><input type="search" className="input max-w-md" aria-label="Search services by name or owner" placeholder="Search service name or owner…" value={search} maxLength={150} onChange={event => setSearch(event.target.value)} /><button type="button" className="btn-ghost" onClick={() => setSearch("")} disabled={!search}>Clear</button><span className="text-xs text-muted">{visibleServices.length} of {services.length} services</span></div>

@@ -44,7 +44,7 @@ export default function MyServices() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold">My Services</h1>
+        <h1 className="text-2xl font-semibold">My Services</h1><Link href="/dashboard/recycle-bin" className="btn-ghost">Recycle bin</Link>
         <p className="mt-1 text-sm text-muted">Everything assigned to your account.</p>
       </header>
       {error ? (

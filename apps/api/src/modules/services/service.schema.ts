@@ -31,6 +31,10 @@ export class Service {
   @Prop({ type: Date }) deletionVerifiedAt?: Date;
   // Retention state is independent from the irreversible deletion queue.
   @Prop({ type: Date, index: true }) recycledAt?: Date;
+  @Prop({type:Types.ObjectId,index:true}) migrationTargetId?:Types.ObjectId;
+  @Prop({type:Date}) migrationStartedAt?:Date;
+  @Prop({type:Types.ObjectId}) migrationSourceNodeId?:Types.ObjectId;
+  @Prop({type:Date}) migrationLeaseUntil?:Date;
   @Prop() recycledBy?: string;
   @Prop({ type: Date, index: true }) expiryGraceUntil?: Date;
   @Prop({ type: Date }) retentionStopLeaseUntil?: Date;

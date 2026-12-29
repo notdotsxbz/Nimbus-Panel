@@ -84,6 +84,21 @@ export class ServicesController {
     return this.services.retryInstall(id, actor, dto?.backgroundInstall === true);
   }
 
+  @Get(":id/migration")
+  @Roles("owner","admin")
+  migration(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.migrationStatus(id,actor);}
+  @Post(":id/migration")
+  @Roles("owner","admin")
+  beginMigration(@Param("id") id:string,@CurrentUser() actor:AuthUser,@Body() dto:{targetNodeId?:unknown}){return this.services.beginMigration(id,dto?.targetNodeId,actor);}
+  @Post(":id/migration/complete")
+  @Roles("owner","admin")
+  completeMigration(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.completeMigration(id,actor);}
+  @Post(":id/migration/finalize")
+  @Roles("owner","admin")
+  finalizeMigration(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.finalizeMigration(id,actor);}
+  @Post(":id/migration/cancel")
+  @Roles("owner","admin")
+  cancelMigration(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.cancelMigration(id,actor);}
   @Post(":id/recycle")
   @Roles("owner","admin")
   recycle(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.services.recycle(id,actor);}

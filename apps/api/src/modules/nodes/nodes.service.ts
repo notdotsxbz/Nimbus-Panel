@@ -443,6 +443,11 @@ export class NodesService {
     return node;
   }
 
+  async quotaCapabilities(id:string){
+    const node=await this.get(id);
+    const reply=await this.agentCall(node,"/services/000000000000000000000000/capabilities",undefined,"GET",8000);
+    return {required:reply?.diskQuotaRequired===true,configured:reply?.diskQuotaConfigured===true,status:typeof reply?.diskQuotaStatus==="string"?reply.diskQuotaStatus:"unsupported"};
+  }
   async setAgentTarget(id:string,commit:unknown,actorId:string){
     if(typeof commit!=="string"||!/^[a-f0-9]{40}$/.test(commit))throw new BadRequestException("Enter the exact 40-character reviewed main-branch commit SHA");
     const node=await this.nodes.findOneAndUpdate({_id:id,recycledAt:null,status:{$in:["active","maintenance"]}},{$set:{agentTargetCommit:commit,agentTargetSetAt:new Date()}},{new:true});

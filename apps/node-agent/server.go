@@ -173,7 +173,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serviceID, op := parts[1], parts[2]
-	if op == "capabilities" && r.Method == http.MethodGet { writeJSON(w, map[string]bool{"minecraftPortPublishing": true}); return }
+	if op == "capabilities" && r.Method == http.MethodGet { quota,status:=s.quotaStatus(s.cfg.DataDir); writeJSON(w, map[string]any{"minecraftPortPublishing": true,"diskQuotaRequired":s.cfg.RequireDiskQuota,"diskQuotaConfigured":quota,"diskQuotaStatus":status}); return }
 	if op == "metrics" && r.Method == http.MethodGet { s.serviceMetrics(w, r, serviceID); return }
 	// Serialize lifecycle operations, including a timed-out install still running.
 	if (op == "delete" || op == "presence" || op == "prepare-reinstall") && !regexp.MustCompile("^[a-fA-F0-9]{24}$").MatchString(serviceID) {
@@ -185,6 +185,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.serviceLocks.Delete(serviceID)
+	if op == "migration-verify" {s.migrationVerify(w,r,serviceID);return}
 	if op == "delete" || op == "presence" || op == "prepare-reinstall" {
 		if ((op == "delete" || op == "prepare-reinstall") && r.Method != http.MethodPost) || (op == "presence" && r.Method != http.MethodGet) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -267,6 +268,12 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 
 	switch op {
 	case "install":
+        if s.cfg.RequireDiskQuota {
+            if !quotaService.MatchString(serviceID)||r.Method!=http.MethodPost {http.Error(w,"invalid quota install request",http.StatusBadRequest);return}
+            ctx,cancel:=context.WithTimeout(r.Context(),120*time.Second)
+            err:=s.ensureDiskQuota(ctx,serviceID,dir,req.DiskGb);cancel()
+            if err!=nil{http.Error(w,"required disk quota could not be verified; installation refused",http.StatusConflict);return}
+        }
         if req.DockerImage == "itzg/minecraft-server" || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server:") || strings.HasPrefix(req.DockerImage, "itzg/minecraft-server@") {
             if err := seedMinecraftMOTD(dir); err != nil { http.Error(w, "could not initialize Minecraft server properties", http.StatusInternalServerError); return }
         }
@@ -275,8 +282,10 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 			"--cpus", fmt.Sprintf("%.2f", float64(req.CPUPercent)/100.0),
 			"--restart", "no",
 			"--security-opt", "no-new-privileges",
+            "--log-driver","json-file","--log-opt","max-size=10m","--log-opt","max-file=3",
 			"-v", dir + ":/data",
 			"-w", "/data"}
+		if s.cfg.RequireDiskQuota {args=append(args,"--storage-opt",fmt.Sprintf("size=%dG",req.DiskGb))}
 		if req.HostPort != 0 {
 			if req.HostPort < 1024 || req.HostPort > 65535 { http.Error(w, "invalid host port", http.StatusBadRequest); return }
 			args = append(args, "-p", fmt.Sprintf("%d:25565/tcp", req.HostPort))

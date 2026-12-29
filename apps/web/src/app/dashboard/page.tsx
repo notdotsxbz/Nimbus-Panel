@@ -46,7 +46,7 @@ export default function CustomerDashboard() {
     <div className="space-y-6">
       <header>
         <h1 className="text-2xl font-semibold">Welcome back</h1>
-        <p className="mt-1 text-sm text-muted">Your services at a glance.</p>
+        <p className="mt-1 text-sm text-muted">Your services at a glance.</p><Link href="/dashboard/recycle-bin" className="btn-ghost mt-3 inline-block">Recycle bin</Link>
       </header>
 
       <PortalLinks compact/>

@@ -32,6 +32,9 @@ export class NodesController {
     return this.nodes.list();
   }
 
+  @Get(":id/disk-quota")
+  @Roles("owner","admin")
+  quota(@Param("id") id:string){return this.nodes.quotaCapabilities(id);}
   @Post(":id/agent-target")
   @Roles("owner","admin")
   agentTarget(@Param("id") id:string,@Body() dto:{commit?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.setAgentTarget(id,dto?.commit,actor.id);}
