@@ -35,5 +35,4 @@ maintenance mode. A node in maintenance mode accepts no new assignments.
 
 ## Removal
 
-Put the node in **Maintenance**, migrate its services, then remove it. The node
-credential is revoked automatically when the node is retired.
+Put the node in **Maintenance**, back up its services and verify restoration on the destination before removing it. Cross-node migration is not yet an automated operation in this release; plan a manual transfer and verify all service data and allocations before retiring the source. The node credential is revoked automatically when the node is retired.
