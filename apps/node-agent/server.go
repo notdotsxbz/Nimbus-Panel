@@ -33,6 +33,7 @@ type AgentServer struct {
 func NewAgentServer(cfg *Config) *AgentServer {
 	s := &AgentServer{cfg: cfg}
 	s.mux = http.NewServeMux()
+	s.mux.Handle("/node/diagnostics", s.auth(http.HandlerFunc(handleNodeDiagnostics)))
 	s.mux.Handle("/services/", s.auth(http.HandlerFunc(s.handleService)))
 	s.mux.Handle("/backups/", s.auth(http.HandlerFunc(s.handleBackup)))
 	s.mux.Handle("/files/", s.auth(http.HandlerFunc(handleFiles(s))))

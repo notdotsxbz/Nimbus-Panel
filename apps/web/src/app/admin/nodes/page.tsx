@@ -1,6 +1,6 @@
 "use client";
 
-import { HoldToConfirm } from "@/components/action-confirmation";
+import { HoldToConfirm, confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, currentUser } from "@/lib/api";
 import { GlassCard, Modal, StatusBadge, Toast, useToast } from "@/components/glass";
@@ -82,6 +82,14 @@ interface HealthInfo {
 const GB = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
 export default function AdminNodes() {
+  const [diagnostic,setDiagnostic]=useState("");
+  const [diagBusy,setDiagBusy]=useState(false);
+  const runDiagnostic=async(id:string,action:string)=>{setDiagBusy(true);setDiagnostic("");try{const result=await api.post<{output:string}>(`/nodes/${id}/diagnostics`,{action});setDiagnostic(result.output||"No output");}catch(e){setDiagnostic(e instanceof Error?e.message:"Diagnostic failed");}finally{setDiagBusy(false);}};
+  const [bin,setBin]=useState<{_id:string;name:string;recycledAt:string}[]|null>(null);
+  const [binOpen,setBinOpen]=useState(false);
+  const [binError,setBinError]=useState("");
+  const loadBin=async()=>{setBin(null);setBinError("");try{setBin(await api.get<{_id:string;name:string;recycledAt:string}[]>("/nodes/recycle"));}catch(e){setBinError(e instanceof Error?e.message:"Recycle bin unavailable");}};
+  const binAction=async(id:string,action:"restore"|"purge")=>{if(action==="purge"&&!await confirmDeletion("Permanently remove this empty node registration? The remote machine is not wiped."))return;try{await api.post(`/nodes/${id}/recycle/${action}`,{});await loadBin();await load();show(action==="restore"?"Node restored in maintenance mode":"Node registration removed","ok");}catch(e){show(e instanceof Error?e.message:"Recycle action failed","err");}};
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [nodesLoadError, setNodesLoadError] = useState(false);
   const loadSequence = useRef(0);
@@ -135,7 +143,7 @@ export default function AdminNodes() {
   }, [load]);
 
   const openDetails = async (n: NodeRow) => {
-    setDetail(n);
+    setDetail(n);setDiagnostic("");
     setHealth(null);
     setWorkloads(null);
     setAllocs(null);
@@ -268,14 +276,14 @@ export default function AdminNodes() {
     }
     setBusy(true);
     try {
-      const result = await api.del<{ note?: string }>(`/nodes/${detail._id}`, {
+      const result = deleteMode==="safe"?await api.post<{note?:string}>(`/nodes/${detail._id}/recycle`,{}):await api.del<{ note?: string }>(`/nodes/${detail._id}`, {
         mode: deleteMode,
         confirmName: deleteMode === "force" ? confirmName : undefined,
         password: deleteMode === "force" ? reauthPassword : undefined,
       });
       setDeleteOpen(false);
       setDetail(null);
-      show(result.note ?? "Node registration deleted", "ok");
+      show(result.note ?? "Node moved to recycle bin in maintenance mode", "ok");
       await load();
     } catch (err) {
       show(err instanceof Error ? `Delete failed: ${err.message}` : "Delete failed", "err");
@@ -326,9 +334,10 @@ export default function AdminNodes() {
           <h1 className="text-2xl font-semibold">Nodes</h1>
           <p className="mt-1 text-sm text-muted">Remote compute nodes running the Go agent.</p>
         </div>
-        <button className="btn-primary" onClick={() => setOpen(true)}>Add Node</button>
+        <div className="flex gap-2"><button className="btn-ghost" onClick={()=>{setBinOpen(!binOpen);if(!binOpen)void loadBin();}}>Recycle bin</button><button className="btn-primary" onClick={() => setOpen(true)}>Add Node</button></div>
       </header>
 
+      {binOpen&&<GlassCard className="p-4"><h2 className="font-semibold">Node recycle bin</h2><p className="text-sm text-muted">Empty nodes remain in maintenance mode until restored or permanently removed.</p>{binError?<p className="text-err">{binError}</p>:bin===null?<p>Loading…</p>:!bin.length?<p className="text-muted">No recycled nodes.</p>:bin.map(row=><div key={row._id} className="flex flex-wrap gap-2 items-center border-t border-white/10 py-2"><span className="flex-1">{row.name}</span><button className="btn-ghost text-xs" onClick={()=>void binAction(row._id,"restore")}>Restore</button><button className="btn-danger text-xs" onClick={()=>void binAction(row._id,"purge")}>Permanently remove</button></div>)}</GlassCard>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {nodes.map((n) => (
           <GlassCard key={n._id} className="animate-rise p-5">
@@ -353,7 +362,7 @@ export default function AdminNodes() {
             <div className="mt-4 flex gap-2">
               <button className="btn-ghost flex-1 text-xs" onClick={() => void openDetails(n)}>Details</button>
               <button className="btn-ghost flex-1 text-xs" onClick={() => void toggleMaintenance(n)}>
-                {n.maintenanceMode ? "Exit maint." : "Maintenance"}
+                {n.maintenanceMode ? "Exit drain" : "Drain node"}
               </button>
             </div>
           </GlassCard>
@@ -415,6 +424,7 @@ export default function AdminNodes() {
               <div className="glass-soft p-2.5"><dt className="text-muted">Status</dt><dd><NodeConnection connection={nodesLoadError ? undefined : detail.connection} /> {detail.maintenanceMode ? "· maintenance" : ""}</dd></div>
             </dl>
 
+            {["owner","admin"].includes(role??"")&&<div className="glass-soft p-3"><h3 className="font-semibold">Maintenance console</h3><p className="text-xs text-muted">Audited, read-only commands. No arbitrary host shell.</p><div className="my-2 flex flex-wrap gap-2">{["uptime","memory","disk","containers"].map(action=><button key={action} className="btn-ghost text-xs" disabled={diagBusy} onClick={()=>void runDiagnostic(detail._id,action)}>{action}</button>)}</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs" aria-live="polite">{diagBusy?"Running…":diagnostic}</pre></div>}
             <div className="glass-soft p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-muted">Agent → panel heartbeat</span>
@@ -528,8 +538,7 @@ export default function AdminNodes() {
             <div className="space-y-2 text-sm">
               <label className={`block cursor-pointer rounded-xl p-3 ${deleteMode === "safe" ? "bg-white/10" : "glass-soft"}`}>
                 <input type="radio" name="delmode" checked={deleteMode === "safe"} onChange={() => setDeleteMode("safe")} className="mr-2 accent-white" />
-                <strong>Safe Delete</strong> — requires zero workloads and no in-use allocations. Removes only the
-                Control-Plane registration and revokes credentials. Customer data and the remote machine are untouched.
+                <strong>Move to recycle bin</strong> — requires zero workloads and no in-use allocations. Retains the registration in maintenance mode until restored or permanently removed.
               </label>
               {role === "owner" ? (
                 <label className={`block cursor-pointer rounded-xl p-3 ${deleteMode === "force" ? "bg-white/10" : "glass-soft"}`}>
@@ -568,7 +577,7 @@ export default function AdminNodes() {
                 disabled={busy || (deleteMode === "safe" && (!deleteInfo || deleteInfo.workloads.length > 0 || deleteInfo.allocationsInUse > 0)) || (deleteMode === "force" && (confirmName !== detail.name || !reauthPassword))}
                 onConfirm={deleteNodeWithBody}
               >
-                {busy ? "Deleting…" : deleteMode === "force" ? "Force Delete Node" : "Safe Delete Node"}
+                {busy ? "Deleting…" : deleteMode === "force" ? "Force Delete Node" : "Move to recycle bin"}
               </HoldToConfirm>
             </div>
           </div>

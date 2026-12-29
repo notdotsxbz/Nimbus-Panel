@@ -32,6 +32,21 @@ export class NodesController {
     return this.nodes.list();
   }
 
+  @Post(":id/diagnostics")
+  @Roles("owner","admin")
+  diagnostics(@Param("id") id:string,@Body() dto:{action?:unknown},@CurrentUser() actor:AuthUser){return this.nodes.diagnostics(id,dto?.action,actor.id);}
+  @Get("recycle")
+  @Roles("owner","admin")
+  recycleList(){return this.nodes.listRecycled();}
+  @Post(":id/recycle")
+  @Roles("owner","admin")
+  recycle(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.recycleNode(id,actor.id);}
+  @Post(":id/recycle/restore")
+  @Roles("owner","admin")
+  restore(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.restoreNode(id,actor.id);}
+  @Post(":id/recycle/purge")
+  @Roles("owner","admin")
+  purge(@Param("id") id:string,@CurrentUser() actor:AuthUser){return this.nodes.purgeNode(id,actor);}
   @SkipThrottle()
   @Get("capacity")
   @Roles("owner", "admin", "staff")

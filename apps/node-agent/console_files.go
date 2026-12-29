@@ -59,6 +59,7 @@ func handleFiles(s *AgentServer) http.HandlerFunc {
 		}
 		op := parts[2]
 		rel := r.URL.Query().Get("path")
+		if op=="recycle"||op=="recycle-list"||op=="recycle-restore"||op=="recycle-purge" {handleRecycle(w,r,s,parts[1],dir,op,rel);return}
 		if op == "rename" || op == "move" || op == "copy" || op == "compress" || op == "download" {
 			handleManagedFileOperation(w, r, dir, op, rel)
 			return

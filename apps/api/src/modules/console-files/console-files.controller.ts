@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { BadRequestException, Body, Controller, Get, HttpException, Param, Post, Query, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { CurrentUser, type AuthUser } from "../../common/auth.decorators";
+import { CurrentUser, Roles, type AuthUser } from "../../common/auth.decorators";
 import { AuditService } from "../audit/audit.service";
 import { NodesService } from "../nodes/nodes.service";
 import { parsePlayerList, parsePlayerData, playerName, playerRoster, playerActionCommand } from "./minecraft-players";
@@ -288,11 +288,37 @@ export class ConsoleFilesController {
     @Body() dto: { path?: string },
   ) {
     const { service, node } = await this.agentTarget(id,user,"files");
-    const out = await this.nodes.agentCall(node, `/files/${service._id}/delete?path=${encodeURIComponent(dto.path ?? "/")}`, {});
-    await this.audit.log({ actorId: user.id, action: "files.delete", targetId: id, detail: dto.path, sensitive: true });
+    const path=this.filePath(dto?.path);
+    let out;
+    try{out=await this.nodes.agentCall(node, `/files/${service._id}/recycle?path=${encodeURIComponent(path)}`, {}, "POST",27000);}catch(error){this.fileFailure(error);}
+    if(out?.ok!==true)throw new BadRequestException("Node did not confirm recycling; no permanent-delete fallback");
+    await this.audit.log({ actorId: user.id, action: "files.recycle", targetId: id, detail: dto.path, sensitive: true });
     return out;
   }
 
+  @Get("services/:id/files/recycle")
+  async recycleList(@Param("id") id:string,@CurrentUser() user:AuthUser){
+    const {service,node}=await this.agentTarget(id,user,"files");
+    try{return await this.nodes.agentCall(node,`/files/${service._id}/recycle-list`,undefined,"GET");}catch(error){this.fileFailure(error);}
+  }
+  @Post("services/:id/files/recycle/restore")
+  async recycleRestore(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{id?:string}){
+    return this.recycleAction(id,user,dto?.id,"restore");
+  }
+  @Post("services/:id/files/recycle/purge")
+  @Roles("owner","admin")
+  async recyclePurge(@Param("id") id:string,@CurrentUser() user:AuthUser,@Body() dto:{id?:string}){
+    return this.recycleAction(id,user,dto?.id,"purge");
+  }
+  private async recycleAction(id:string,user:AuthUser,entry:unknown,action:"restore"|"purge"){
+    if(typeof entry!=="string"||!/^[a-f0-9]{32}$/.test(entry))throw new BadRequestException("Invalid recycle entry");
+    const {service,node}=await this.agentTarget(id,user,"files");
+    let result;
+    try{result=await this.nodes.agentCall(node,`/files/${service._id}/recycle-${action}`,{id:entry},"POST",27000);}catch(error){this.fileFailure(error);}
+    if(result?.ok!==true)throw new BadRequestException("Node did not confirm recycle operation");
+    await this.audit.log({actorId:user.id,action:"files.recycle."+action,targetType:"service",targetId:id,sensitive:true});
+    return result;
+  }
   private filePath(value: unknown): string {
     if (typeof value !== "string" || !value.startsWith("/") || value.length > 4096 ||
         /[\\\x00-\x1f\x7f]/.test(value) ||

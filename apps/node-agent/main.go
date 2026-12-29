@@ -80,6 +80,7 @@ func main() {
 
 	srv := NewAgentServer(cfg)
 	go heartbeatLoop(cfg, client)
+	go recycleLoop(cfg.DataDir)
 
 	log.Printf("NIMBUS agent listening on %s", cfg.ListenAddr)
 	if err := http.ListenAndServeTLS(cfg.ListenAddr, "/etc/nimbus/agent.crt", "/etc/nimbus/agent.key", srv.mux); err != nil {

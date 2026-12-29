@@ -112,6 +112,7 @@ export default function AdminDashboard() {
           <Stat label="5xx responses" value={health.serverErrors} />
         </div>}
       </GlassCard>
+      <GlassCard className="p-6"><h2 className="font-semibold">Security alert centre</h2><p className="my-2 text-sm text-muted">Review failed authentication, credential changes and backup verification alerts.</p><a className="btn-ghost" href="/admin/security">View security events</a></GlassCard>
       <GlassCard className="p-6">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted">Quick actions</h2>
         <div className="flex flex-wrap gap-3">

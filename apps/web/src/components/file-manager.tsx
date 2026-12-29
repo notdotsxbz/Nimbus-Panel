@@ -3,7 +3,8 @@
 import { confirmDeletion } from "@/components/action-confirmation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "@/lib/api";
+import { api, currentUser } from "@/lib/api";
+type RecycleItem={id:string;path:string;deletedAt:string;expiresAt:string};
 import { GlassCard, Modal, useToast } from "@/components/glass";
 
 interface FileEntry {
@@ -33,6 +34,10 @@ export function FileManager({
     if (initialPath) onPathConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const [binOpen,setBinOpen]=useState(false);
+  const [bin,setBin]=useState<RecycleItem[]|null>(null);
+  const [binError,setBinError]=useState("");
+  const [binBusy,setBinBusy]=useState(false);
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [editor, setEditor] = useState<{ path: string; content: string; dirty: boolean } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -121,6 +126,20 @@ export function FileManager({
     }
   };
 
+  const loadBin=async()=>{
+    setBin(null);setBinError("");
+    try{const result=await api.get<{entries:RecycleItem[]}>(`/services/${serviceId}/files/recycle`);setBin(result.entries??[]);}
+    catch(error){setBinError(error instanceof Error?error.message:"Recycle bin unavailable");}
+  };
+  const binAction=async(entry:RecycleItem,action:"restore"|"purge")=>{
+    if(binBusy)return;
+    if(action==="purge"&&!await confirmDeletion("Permanently delete "+entry.path+"?"))return;
+    setBinBusy(true);try{
+      await api.post(`/services/${serviceId}/files/recycle/${action}`,{id:entry.id});
+      show(action==="restore"?"File restored":"File permanently removed","ok");
+      await loadBin();await load(path);
+    }catch(error){show(error instanceof Error?error.message:"Recycle operation failed","err");}finally{setBinBusy(false);}
+  };
   const runAction = async (action: string, entry: FileEntry) => {
     setMenu(null);
     menuAnchor.current?.focus();
@@ -129,7 +148,7 @@ export function FileManager({
     const source = join(path,entry.name);
     let to: string | undefined;
     if (action === "Delete") {
-      if (!await confirmDeletion('Delete "' + entry.name + '"? This cannot be undone.')) return;
+      if (!await confirmDeletion('Move "' + entry.name + '" to the recycle bin? It is automatically removed after 24 hours.')) return;
     } else if (action === "Rename") {
       const name = prompt("New name:",entry.name);
       if (!name || name === entry.name) return;
@@ -165,7 +184,7 @@ export function FileManager({
         } finally { clearTimeout(timer); }
       } else {
         await api.post("/services/"+serviceId+"/files/"+action.toLowerCase(),{path:source,to});
-        show(action+" completed","ok");
+        show(action==="Delete"?"Moved to recycle bin for 24 hours":action+" completed","ok");
         await load(path);
       }
     } catch (err) {
@@ -207,11 +226,17 @@ export function FileManager({
             </span>
           ))}
         </div>
+        <button className="btn-ghost !px-3 text-xs" disabled={!!activeAction || uploading} onClick={()=>{setBinOpen(true);void loadBin();}}>Recycle bin</button>
         <button className="btn-ghost !px-3 text-xs" disabled={!!activeAction || uploading} onClick={() => setCreateOpen(true)}>+ New</button>
         <button className="btn-ghost !px-3 text-xs" disabled={uploading || !!activeAction} onClick={() => fileInput.current?.click()}>{uploading ? "Uploading…" : "Upload (100 MiB)"}</button>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
       </div>
 
+      {binOpen&&<section className="mt-4 rounded-xl border border-white/10 p-4">
+        <div className="flex items-center justify-between"><h3 className="font-semibold">Recycle bin</h3><button className="btn-ghost text-xs" onClick={()=>setBinOpen(false)}>Close</button></div>
+        <p className="my-2 text-xs text-muted">Files expire 24 hours after deletion. Restores never overwrite an existing file; recreate a missing parent directory first.</p>
+        {binError?<p role="alert" className="text-sm text-err">{binError} <button className="btn-ghost" onClick={()=>void loadBin()}>Retry</button></p>:bin===null?<p className="text-sm text-muted">Loading…</p>:!bin.length?<p className="text-sm text-muted">Recycle bin is empty.</p>:bin.map(entry=><div key={entry.id} className="flex flex-wrap items-center gap-2 border-t border-white/10 py-2"><div className="min-w-0 flex-1"><p className="break-all text-sm">{entry.path}</p><p className="text-xs text-muted">Expires {new Date(entry.expiresAt).toLocaleString()}</p></div><button className="btn-ghost text-xs" disabled={binBusy} onClick={()=>void binAction(entry,"restore")}>Restore</button>{["owner","admin"].includes(currentUser()?.role??"")&&<button className="btn-danger text-xs" disabled={binBusy} onClick={()=>void binAction(entry,"purge")}>Permanently delete</button>}</div>)}
+      </section>}
       {activeAction ? <p role="status" className="mt-2 text-xs text-muted">{activeAction} in progress…</p> : null}
       {/* listing */}
       <div className="mt-3 overflow-x-auto">

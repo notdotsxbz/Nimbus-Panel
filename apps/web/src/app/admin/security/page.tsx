@@ -1,0 +1,10 @@
+"use client";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+import {GlassCard} from "@/components/glass";
+type Event={_id:string;action:string;actorId?:string;targetType?:string;targetId?:string;createdAt:string}
+export default function SecurityCentre(){
+ const [page,setPage]=useState(1),[rows,setRows]=useState<Event[]|null>(null),[error,setError]=useState(""),[hasMore,setMore]=useState(false),[refresh,setRefresh]=useState(0);
+ useEffect(()=>{let active=true;setRows(null);setError("");api.get<{items:Event[];hasMore:boolean}>(`/audit/security?page=${page}`).then(r=>{if(active){setRows(r.items);setMore(r.hasMore);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Unable to load events");});return()=>{active=false;};},[page,refresh]);
+ return <div className="space-y-4"><header className="flex flex-wrap items-center justify-between"><div><h1 className="text-2xl font-semibold">Security alert centre</h1><p className="text-sm text-muted">Security-relevant audit events. Failed sign-ins handled entirely by Firebase may not reach this panel.</p></div><button className="btn-ghost" onClick={()=>setRefresh(r=>r+1)}>Refresh</button></header><GlassCard className="p-4"><div aria-live="polite">{error?<p className="text-err">{error}</p>:rows===null?<p className="text-muted">Loading events…</p>:rows.length===0?<p className="text-muted">No security events recorded.</p>:rows.map(row=><div key={row._id} className="grid gap-1 border-b border-white/10 py-3 sm:grid-cols-3"><strong className="break-all text-sm">{row.action}</strong><span className="break-all text-xs text-muted">{row.targetType??"Authentication"} · {row.targetId??row.actorId??"Unidentified"}</span><time className="text-xs text-muted">{new Date(row.createdAt).toLocaleString()}</time></div>)}</div><div className="mt-4 flex items-center gap-3"><button className="btn-ghost" disabled={page===1||rows===null} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page}</span><button className="btn-ghost" disabled={!hasMore||rows===null} onClick={()=>setPage(p=>p+1)}>Next</button></div></GlassCard></div>;
+}

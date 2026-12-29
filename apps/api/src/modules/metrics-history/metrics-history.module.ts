@@ -18,6 +18,8 @@ class Sample {
   @Prop() cpuPercent?: number;
   @Prop() memoryBytes?: number;
   @Prop() diskBytes?: number;
+  @Prop() networkRxBytes?: number;
+  @Prop() networkTxBytes?: number;
   @Prop() running?: boolean;
 }
 const SampleSchema=SchemaFactory.createForClass(Sample);
@@ -50,7 +52,8 @@ class History implements OnModuleInit,OnModuleDestroy {
         if(!node.online||node.status!=="active"||node.maintenanceMode||!node.lastHeartbeatAt||Date.now()-new Date(node.lastHeartbeatAt).getTime()>60000)return;
         const metric=await this.nodes.agentCall(node,`/services/${service._id}/metrics`,undefined,"GET",12000);
         const cpu=typeof metric?.cpu==="string"?Number(metric.cpu.replace("%","")):NaN;
-        const data={cpuPercent:Number.isFinite(cpu)&&cpu>=0?cpu:undefined,memoryBytes:sizeBytes(metric?.memory),diskBytes:typeof metric?.diskBytes==="number"&&metric.diskBytes>=0?metric.diskBytes:undefined,running:typeof metric?.running==="boolean"?metric.running:undefined};
+        const network=typeof metric?.network==="string"?metric.network.split("/"):[];
+        const data={networkRxBytes:network.length===2?sizeBytes(network[0]):undefined,networkTxBytes:network.length===2?sizeBytes(network[1]):undefined,cpuPercent:Number.isFinite(cpu)&&cpu>=0?cpu:undefined,memoryBytes:sizeBytes(metric?.memory),diskBytes:typeof metric?.diskBytes==="number"&&metric.diskBytes>=0?metric.diskBytes:undefined,running:typeof metric?.running==="boolean"?metric.running:undefined};
         if(Object.values(data).every(v=>v===undefined))return;
         await this.samples.updateOne({serviceId:service._id,at},{$setOnInsert:data},{upsert:true});
         if(service.subscriptionStatus!=="active"||service.deletionPending||planExpired(service))return;
@@ -80,7 +83,7 @@ class History implements OnModuleInit,OnModuleDestroy {
     const service=await this.access.get(id,actor);
     const since=new Date(Date.now()-hours*3600000);
     const bucketMs=Math.max(60000,Math.ceil(hours*60/240)*60000);
-    return this.samples.aggregate([{$match:{serviceId:service._id,at:{$gte:since}}},{$group:{_id:{$subtract:[{$toLong:"$at"},{$mod:[{$toLong:"$at"},bucketMs]}]},cpuPercent:{$avg:"$cpuPercent"},memoryBytes:{$avg:"$memoryBytes"},diskBytes:{$avg:"$diskBytes"},samples:{$sum:1}}},{$sort:{_id:1}},{$project:{_id:0,time:"$_id",cpuPercent:1,memoryBytes:1,diskBytes:1,samples:1}}]);
+    return this.samples.aggregate([{$match:{serviceId:service._id,at:{$gte:since}}},{$sort:{at:1}},{$group:{_id:{$subtract:[{$toLong:"$at"},{$mod:[{$toLong:"$at"},bucketMs]}]},cpuPercent:{$avg:"$cpuPercent"},memoryBytes:{$avg:"$memoryBytes"},diskBytes:{$avg:"$diskBytes"},networkRxBytes:{$last:"$networkRxBytes"},networkTxBytes:{$last:"$networkTxBytes"},samples:{$sum:1}}},{$sort:{_id:1}},{$project:{_id:0,time:"$_id",cpuPercent:1,memoryBytes:1,diskBytes:1,networkRxBytes:1,networkTxBytes:1,samples:1}}]);
   }
 }
 @Controller("metrics-history")
