@@ -64,16 +64,27 @@ enrolls, and registers the systemd service `nimbus-agent`.
 ## 3. Management commands (control plane)
 
 ```bash
-sudo bash /opt/nimbus/installer/upgrade.sh                        # backup → update → build → restart
-sudo bash /opt/nimbus/installer/backup.sh [DEST_DIR]              # mongodump + .env snapshot + sha256
-sudo bash /opt/nimbus/installer/recovery.sh <archive> --confirm   # restore (checksum-verified, explicit)
+sudo bash /opt/nimbus/installer/upgrade.sh                       # automated update; can reset local tracked changes
+sudo bash /opt/nimbus/installer/backup.sh                        # MongoDB + .env + unit snapshot + sha256
+
 sudo bash /opt/nimbus/installer/uninstall.sh                      # remove app, KEEP all data
 sudo bash /opt/nimbus/installer/uninstall.sh --purge-data         # also delete data — requires typing DESTROY
 ```
 
-Notes: `upgrade.sh` backs up MongoDB before touching anything. `recovery.sh`
-keeps a pre-restore safety dump. `uninstall.sh` never deletes customer data
-without the explicit `--purge-data` + `DESTROY` confirmation.
+Use the [safe update workflow](../README.md#9-upgrade-back-up-and-diagnose) to preserve local tracked changes; the automated upgrade uses a hard reset. Use the [restore guide](BACKUP_GUIDE.md#restore) before attempting a recovery: the recovery script requires a raw MongoDB archive, not the outer backup tarball. Recovery is destructive. Uninstall never deletes customer data without the explicit `--purge-data` + `DESTROY` confirmation.
+
+### Public status site (control plane)
+
+After DNS for `status.qubixhost.cyou` points at the panel VPS:
+
+```bash
+sudo bash /opt/nimbus/installer/enable-status-site.sh
+sudo certbot --nginx -d status.qubixhost.cyou --redirect
+curl -I https://status.qubixhost.cyou/
+curl -sS https://status.qubixhost.cyou/api/v1/operations/status
+```
+
+Install Certbot first if missing; see the [status site guide](../installer/status-site/README.md) for DNS, TLS, updates and verification.
 
 ## 4. Health & maintenance — diagnostics (command 3)
 

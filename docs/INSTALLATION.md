@@ -49,7 +49,7 @@ The wizard asks for:
 1. Panel domain or IP
 2. Hosting domain (used for free `*.nimbushost.com`-style subdomains)
 3. Administrator email
-4. Administrator password (blank accepts bootstrap `admin@gmail.com` / `admin`, **forced to change on first login**)
+4. Administrator password (use a unique strong password; the legacy bootstrap password requires typing `CONFIRM` and must be changed at first login)
 5. SSL via Let's Encrypt (domain must point at the server)
 6. Confirmation
 
@@ -86,20 +86,33 @@ curl -fsSL https://raw.githubusercontent.com/notdotsxbz/Nimbus-Panel/main/instal
   --api https://YOUR-PANEL-DOMAIN --token <TOKEN>
 ```
 
-4. The node appears ONLINE in Admin → Nodes within seconds.
+4. Check `sudo systemctl status nimbus-agent --no-pager` on the node. Verify a recent heartbeat, ONLINE status and a successful authorized service operation in Admin → Nodes / Services.
 
 ## Firewall
 
-Allow: `22/tcp` (SSH), `80,443/tcp` (panel), `4001–4050/tcp+udp` (service ports),
-`7443/tcp` (node agents, node-side only). Never expose MongoDB, Redis or the Docker API.
+Allow SSH only from trusted administrator networks. On the panel VPS allow HTTP/HTTPS (80/443); on each compute node allow only its allocated customer service ports (default pool 4001–4050, protocols as needed). Restrict node agent port 7443/tcp to the control plane's actual source IP or private network. Do not publicly expose ports 3000/4000, MongoDB, Redis or the Docker API. Apply these restrictions to both the cloud firewall and host firewall; preserve administrative access.
+
+## Public status page (optional)
+
+Create an A record named `status` in the `qubixhost.cyou` DNS zone pointing to the control-plane VPS public IPv4. Start with DNS-only. On the VPS, after the panel is installed:
+
+```bash
+sudo bash /opt/nimbus/installer/enable-status-site.sh
+sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d status.qubixhost.cyou --redirect
+curl -I https://status.qubixhost.cyou/
+curl -sS https://status.qubixhost.cyou/api/v1/operations/status
+```
+
+Use Cloudflare Full (strict) if enabling the proxy after HTTPS works. The installer and panel link currently target this exact hostname. For updates, security boundaries and diagnostics, see the [status site guide](../installer/status-site/README.md).
 
 ## Management commands
 
 | Task | Command |
 | --- | --- |
-| Upgrade | `sudo bash installer/upgrade.sh` |
+| Upgrade | [Safe update workflow](../README.md#9-upgrade-back-up-and-diagnose) |
 | Backup | `sudo bash installer/backup.sh` |
-| Recovery | `sudo bash installer/recovery.sh <archive> --confirm` |
+| Recovery | [Restore guide and limitations](BACKUP_GUIDE.md#restore) |
 | Uninstall | `sudo bash installer/uninstall.sh` |
 
 ## SSL notes

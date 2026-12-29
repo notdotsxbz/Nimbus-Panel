@@ -8,6 +8,30 @@ and a powerful admin panel for **you**.
 
 📖 **Every command in detail:** [docs/COMMANDS.md](docs/COMMANDS.md)
 
+## Deployment checklist
+
+Follow this order for a new production installation. Keep the control plane and
+customer compute nodes separate when possible.
+
+| Step | Where | Required? |
+| --- | --- | --- |
+| DNS, firewall and TLS | VPS / DNS provider | Yes |
+| Install control plane and sign in as owner | Panel VPS | Yes |
+| Firebase Email/Password and optional Google sign-in | Admin → Settings | Required for normal customer authentication |
+| Enroll compute nodes and verify agent connectivity | Admin → Nodes | Required to host container workloads |
+| Approve software, provision allocations and assign a test service | Admin → Software / Allocations / Services | Required before selling/assigning hosting |
+| Configure public status site | Panel VPS / DNS provider | Optional |
+| Configure email OTP, Discord, CAPTCHA, DNS, backups and branding | Admin settings | As needed |
+| Verify backups, recovery, permissions and logs | Panel and node VPSs | Before going live |
+
+**Control-plane URLs for the QubixHost deployment:** `https://panel.qubixhost.cyou`
+and `https://status.qubixhost.cyou`. In other deployments, use your own panel
+domain; the dedicated status installer currently targets the QubixHost hostname.
+
+For an existing deployment, start with [Updates and backups](#9-upgrade-back-up-and-diagnose).
+The [dedicated status site guide](installer/status-site/README.md) covers first-time setup,
+refreshing static files after a release, and troubleshooting.
+
 ---
 
 ## 🚀 Installation
@@ -84,7 +108,8 @@ which the panel requires you to change at first login. **Use a unique password
 instead whenever possible.**
 
 Firebase, Cloudflare and Google Drive credentials are not needed during installation.
-Configure optional integrations after signing in.
+Configure integrations after signing in. Do not share installer credentials or the
+contents of `/opt/nimbus/.env`.
 
 ### 4. What the installer does
 
@@ -124,7 +149,7 @@ used the temporary bootstrap password, change it immediately. If the panel does
 not load or SSL issuance fails, check the service logs and the
 [troubleshooting guide](docs/TROUBLESHOOTING.md).
 
-### 6. Configure optional integrations
+### 6. Configure authentication and integrations
 
 After signing in with an owner/admin account, open **Admin → Settings**. These
 integrations are configured in the website; they are not part of the VPS installer.
@@ -143,8 +168,46 @@ integrations are configured in the website; they are not part of the VPS install
   complete the authorization flow. Add the exact redirect URI shown by NIMBUS
   to the OAuth client in Google Cloud Console.
 
-For configuration details, see the
-[Admin Guide](docs/ADMIN_GUIDE.md) and [Backup Guide](docs/BACKUP_GUIDE.md).
+#### Authentication and sign-in checklist
+
+1. Set up Firebase Authentication Email/Password and add your actual panel host
+   to Authorized domains. Enable the Google provider in Firebase if you want
+   **Continue with Google**. Use the same Firebase project for both the Web
+   App config and Admin service account. Keep the Admin JSON on the server.
+2. Save the settings, then test a new customer registration and both sign-in
+   methods in a private browser while keeping your existing owner session.
+   A missing Google button can indicate a failed Firebase config fetch or a
+   disabled provider; do not disable unrelated security controls.
+3. Enable **Resend email OTP** (optional) from Admin → Customer Experience:
+   verify a sending domain in Resend, create a Sending access key, enter the
+   sender address, optionally publish a template with the `OTP` variable,
+   send a test email, then enable registration verification. See
+   [Resend setup](docs/resend-email-otp.md). It is registration-only.
+4. Configure **Discord MFA/OAuth2 and the hosting bot bridge** using
+   [Discord bot setup](docs/discord-bot-bridge.md). Generate a separate bridge
+   secret with `openssl rand -hex 32`, save it in Admin → Settings → Discord
+   hosting bot bridge and put the same secret in the bot's protected
+   environment. Configure the exact OAuth redirect displayed in the panel;
+   users enroll MFA and create a five-minute link code from Account Settings.
+   Deploy the trusted bot separately; the panel installer does not deploy it.
+5. Enable **Cloudflare Turnstile and Under Attack Mode** only after successful
+   CAPTCHA validation and the correct proxied panel DNS record. Follow
+   [Under Attack Mode](docs/under-attack-mode.md) for scoped token permissions,
+   origin filtering and verification. Do not use a global API key. Website
+   protection does not protect Minecraft TCP/UDP gameplay.
+6. Set the panel name, logo, font, default theme and background in
+   **Admin → Appearance**; configure the intro, terms and useful links under
+   **Admin → Customer Experience**. See [Customer Experience](docs/customer-experience.md).
+   Intro supports MP4 uploads or links, optional MP3/embedded audio, and a
+   2 GiB per-file limit via chunks; browser sound autoplay may be blocked.
+   On an existing VPS install `ffmpeg` before uploading custom intro media.
+7. Configure Google Drive backup credentials only if needed, authorize the
+   intended account and test an actual backup and restore. See
+   [Backup Guide](docs/BACKUP_GUIDE.md).
+
+Use the [Admin Guide](docs/ADMIN_GUIDE.md) for additional configuration. The
+panel's built-in Smart Search works without an Elasticsearch server or API key;
+it is not a replacement for a general external search engine.
 
 ### 7. Add a compute node
 
@@ -164,7 +227,58 @@ The node installer supports Ubuntu and Debian, installs Docker and the NIMBUS
 agent, and registers `nimbus-agent` as a systemd service. Check **Admin → Nodes**
 to verify the node comes online.
 
-### 8. Upgrade, back up and diagnose
+### 8. Set up the public status page
+
+The dedicated status site is optional and shares the panel VPS. It uses the
+same published default theme, background, font and original Nimbus N tab icon.
+It publishes registered node names, heartbeat-based state, observed uptime
+percentages, incident observations and a rolling node-agent uptime counter.
+Node names are public; IP and credential fields are not returned. The agent
+counter measures agent-process uptime, not system boot time. It stops when
+telemetry is stale. The separate public status site cannot independently
+measure a total panel VPS outage.
+
+**First-time setup (QubixHost):**
+
+1. In Cloudflare DNS add an **A** record named `status` in the
+   `qubixhost.cyou` zone, pointing at the panel VPS public IPv4. Use DNS only
+   while issuing the certificate. Confirm that the domain is spelled
+   `status.qubixhost.cyou`.
+2. Deploy the current merged release on the panel VPS.
+3. Run the status installer, then issue the separate TLS certificate:
+
+```bash
+cd /opt/nimbus
+sudo bash installer/enable-status-site.sh
+# If Certbot is not installed:
+# sudo apt-get update && sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d status.qubixhost.cyou --redirect
+```
+
+4. Confirm all three checks. The root and public status API should return
+   HTTP 200, while login should return 404:
+
+```bash
+curl -I https://status.qubixhost.cyou/
+curl -sS https://status.qubixhost.cyou/api/v1/operations/status
+curl -I https://status.qubixhost.cyou/login
+```
+
+5. Optionally enable the Cloudflare proxy after TLS works, using Full (strict)
+   encryption. Keep the status API uncached by custom CDN rules.
+
+After each release that changes the status page, rerun
+`sudo bash /opt/nimbus/installer/enable-status-site.sh`. It refreshes the static
+assets, preserves the managed TLS configuration and updates the dedicated
+Nginx vhost without changing the panel vhost. No new certificate is needed on
+ordinary updates. The status-only vhost is intentionally separate from the
+admin/customer panel. The exact hostname is currently configured in the
+installer and panel navigation; other deployments must adapt those hostnames
+before enabling a different public status domain.
+
+See [status site setup and troubleshooting](installer/status-site/README.md).
+
+### 9. Upgrade, back up and diagnose
 
 **Upgrade an existing NIMBUS installation** (the upgrade script backs up the
 MongoDB database and `.env` before updating code):
@@ -189,17 +303,21 @@ sudo -u nimbus git status --short
 sudo -u nimbus git branch --show-current
 ```
 
-Continue only if the working tree is clean and the current branch is `main`.
-If either check is not satisfied, stop and resolve the local changes first; do not
-use a hard reset.
+Continue only if the current branch is `main` and there are no local changes to
+tracked files. Review untracked runtime files separately; do not delete them
+blindly, and do not use a hard reset. The fast-forward merge refuses to overwrite
+conflicting untracked files.
 
 ```bash
-sudo bash /opt/nimbus/installer/backup.sh && \
 cd /opt/nimbus && \
-sudo -u nimbus git fetch origin --prune && \
-sudo -u nimbus git merge --ff-only origin/main && \
-sudo -u nimbus npm ci && \
-sudo -u nimbus npm run build
+  test "$(sudo -u nimbus git branch --show-current)" = main && \
+  sudo -u nimbus git diff --quiet && \
+  sudo -u nimbus git diff --cached --quiet && \
+  sudo bash installer/backup.sh && \
+  sudo -u nimbus git fetch origin --prune && \
+  sudo -u nimbus git merge --ff-only origin/main && \
+  sudo -u nimbus npm ci && \
+  sudo -u nimbus npm run build
 ```
 
 When the build succeeds, restart and verify the existing services:
@@ -208,7 +326,7 @@ When the build succeeds, restart and verify the existing services:
 sudo systemctl restart nimbus-api nimbus-web
 sleep 5
 sudo systemctl is-active nimbus-api nimbus-web
-git log -1 --oneline
+sudo -u nimbus git log -1 --oneline
 sudo journalctl -u nimbus-api -n 30 --no-pager
 sudo journalctl -u nimbus-web -n 30 --no-pager
 ```
@@ -216,8 +334,27 @@ sudo journalctl -u nimbus-web -n 30 --no-pager
 Keep the existing `.env`, database and service data. A build or migration failure
 must be diagnosed before restarting production services. If your installation uses
 a custom build-time API origin, preserve that configuration when building the web app.
-Update compute agents separately using the supported enrollment/update procedure
-before provisioning workloads requiring new agent features.
+If the public status site is already set up, refresh its static assets after
+the update:
+
+```bash
+sudo bash /opt/nimbus/installer/enable-status-site.sh
+curl -I https://status.qubixhost.cyou/
+```
+
+**Update compute agents separately on each enrolled node**, when a release changes
+agent functionality. This preserves existing enrollment credentials and service data;
+the upgrade script tests/builds the agent and restores the old executable if the
+new agent fails to start. Schedule a maintenance window for the brief agent restart.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/notdotsxbz/Nimbus-Panel/main/installer/upgrade-node.sh -o /tmp/nimbus-upgrade-node.sh
+sudo bash /tmp/nimbus-upgrade-node.sh
+sudo systemctl status nimbus-agent --no-pager
+```
+
+Do not rerun enrollment just to update an existing node. Verify both its heartbeat
+and authenticated command connectivity in Admin → Nodes.
 
 **Run a diagnostic report:**
 
@@ -237,6 +374,16 @@ curl -fsSL https://raw.githubusercontent.com/notdotsxbz/Nimbus-Panel/main/instal
 sudo bash /opt/nimbus/installer/backup.sh
 ```
 
+**Backup and recovery requirements:** The backup script writes a private
+`.tar.gz` bundle and SHA-256 file under `/var/backups/nimbus`. It contains
+MongoDB and control-plane service configuration (including secrets), not
+customer volumes, external VMs, or custom intro files under
+`/opt/nimbus/.nimbus-intro`. Back those up separately, and retain encrypted
+offsite copies. Verify checksums and test recovery on an isolated VPS.
+The legacy `recovery.sh` accepts a raw mongodump archive, not the tar bundle;
+extract and verify the bundle in an isolated recovery environment first.
+See [Backup Guide](docs/BACKUP_GUIDE.md).
+
 **Useful service commands:**
 
 ```bash
@@ -248,6 +395,43 @@ sudo journalctl -u nimbus-web -n 100 --no-pager
 See [docs/COMMANDS.md](docs/COMMANDS.md) for the complete command reference and
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for common issues.
 ---
+
+## Configure hosting and operations
+
+After enrolling nodes:
+
+- Verify **Admin → Nodes → Details → Test agent connection**. The heartbeat alone
+  does not prove the panel can reach the agent. Keep TCP 7443 restricted to the
+  control plane and use a private agent address if supported.
+- Enable/publish the approved software and versions needed for each customer
+  service. Create free, non-conflicting allocations in Admin → Allocations,
+  then assign services from Admin → Services. Test a real installation,
+  start/stop, console and customer ownership permissions before production.
+- For Java Minecraft custom domains, follow the
+  [Domain Guide](docs/DOMAIN_GUIDE.md) and [Minecraft Guide](docs/MINECRAFT_GUIDE.md).
+  Keep direct game DNS records DNS-only, use a separate scoped Minecraft DNS
+  token, and open only the actual allocated game ports.
+- In a customer's service overview, open **Smart diagnostics & automation → Manage**.
+  Diagnostics identify recognized errors in available logs; they do not guarantee
+  an automatic fix. Enable resource alerts (90% of allocated CPU/RAM/disk, with
+  a two-hour notification cooldown) and optional crash protection (up to three
+  attempts, five minutes apart; manual stops excluded). Add scheduled restart,
+  local backup or Minecraft console tasks. Minimum intervals: 5 minutes for
+  restart/console, 60 minutes for backup; maximum 7 days. Scheduled local backups
+  are capped at 10 per service and are not automatically deleted.
+- In Minecraft Plugins, manage and check installed JARs for compatible stable
+  Modrinth updates. Stop the server and take a backup first. Updates preserve
+  the old JAR and verify the replacement; third-party plugins not recognized
+  by Modrinth cannot be automatically matched.
+- Admin → Services supports reusable service configuration templates and
+  bulk restart, suspension and extension actions. Review target services,
+  resource allocations and the per-service results.
+- Account Settings → **Login sessions** lists individually revocable sessions
+  created after the feature was deployed. Older sessions become listed after
+  signing in again. Revoke unfamiliar sessions.
+- Service expiry pauses during detected node outages and resumes when the
+  node returns. Node migration and one-click modpack installation are not
+  implemented; do not treat them as working production features.
 
 ## 🎨 What's inside the panel
 
@@ -336,7 +520,9 @@ Tests: `bash installer/tests/syntax-check.sh` (and the other suites in
 [Node Guide](docs/NODE_GUIDE.md) · [Domains](docs/DOMAIN_GUIDE.md) ·
 [Minecraft](docs/MINECRAFT_GUIDE.md) · [Backups](docs/BACKUP_GUIDE.md) ·
 [Mobile/PWA](docs/MOBILE_GUIDE.md) · [API](docs/API_GUIDE.md) ·
-[Security](docs/SECURITY.md) · [Virtualization and Security](docs/VIRTUALIZATION_AND_SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+[Security](docs/SECURITY.md) · [Virtualization and Security](docs/VIRTUALIZATION_AND_SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) ·
+[Public Status](installer/status-site/README.md) · [Customer Experience](docs/customer-experience.md) ·
+[Resend OTP](docs/resend-email-otp.md) · [Discord Bot](docs/discord-bot-bridge.md) · [Under Attack Mode](docs/under-attack-mode.md)
 
 ## License
 
