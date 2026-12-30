@@ -34,6 +34,13 @@ export class ServicesController {
     return this.services.telemetry(id, user);
   }
 
+  @Post("linux-container")
+  @Roles("owner", "admin")
+  linuxContainer(@Body() dto:{name:string;ownerId:string;nodeId:string;ramMb:number;diskGb:number;cpuPercent:number;version:string;durationDays?:number},@CurrentUser() actor:AuthUser){
+    if(!dto||typeof dto.name!=="string"||!dto.name.trim()||dto.name.length>63||typeof dto.ownerId!=="string"||!/^[a-f0-9]{24}$/.test(dto.ownerId)||typeof dto.nodeId!=="string"||!/^[a-f0-9]{24}$/.test(dto.nodeId)||!Number.isInteger(dto.ramMb)||dto.ramMb<256||dto.ramMb>262144||!Number.isInteger(dto.diskGb)||dto.diskGb<1||dto.diskGb>100000||!Number.isInteger(dto.cpuPercent)||dto.cpuPercent<10||dto.cpuPercent>400||!["22.04","24.04"].includes(dto.version)) throw new BadRequestException("Invalid Linux container configuration");
+    return this.services.create({name:dto.name.trim(),ownerId:dto.ownerId,nodeId:dto.nodeId,ramMb:dto.ramMb,diskGb:dto.diskGb,cpuPercent:dto.cpuPercent,durationDays:dto.durationDays,type:"docker",dockerImage:"ubuntu:"+dto.version,software:"linux-container",softwareVersion:dto.version,startupCommand:["sleep","infinity"]},actor);
+  }
+
   @Post()
   @Roles("owner", "admin")
   create(@Body() dto: Parameters<ServicesService["create"]>[0], @CurrentUser() actor: AuthUser) {

@@ -15,6 +15,8 @@ import { nodeOutageAt, NODE_HEARTBEAT_GRACE_MS } from "../services/plan-clock";
 import { Allocation, AllocationDocument } from "../allocations/allocation.schema";
 
 /** Per-node credential issued at enrollment — hashed, never stored raw. */
+export const isNativeDedicated=(id:string)=>(process.env.NIMBUS_KVM_NODE_IDS??"").split(",").map(x=>x.trim()).includes(id);
+
 export const hashAgentToken = (token: string) =>
   createHmac("sha256", env.agentSharedSecret).update(token).digest("hex");
 
@@ -256,8 +258,18 @@ export class NodesService {
    * registration and revokes credentials; the remote machine, its software
    * and all customer data are untouched.
    */
+  async nativeCandidates(){
+    const ids=(process.env.NIMBUS_KVM_NODE_IDS??"").split(",").map(x=>x.trim()).filter(x=>/^[a-f0-9]{24}$/.test(x)).slice(0,100);
+    const rows=await this.nodes.find({_id:{$in:ids},online:true,status:"active",maintenanceMode:false,lastHeartbeatAt:{$gte:new Date(Date.now()-60000)}});
+    const result=await Promise.all(rows.map(async n=>await this.services.exists({nodeId:n._id})?null:{nodeId:n._id.toString(),name:n.name}));
+    return result.filter((n):n is NonNullable<typeof n>=>n!==null);
+  }
+  private async assertNoNativeVMs(id:string){
+    if(await this.nodes.db.collection("virtual_machines").findOne({nativeNodeId:new Types.ObjectId(id)}))throw new BadRequestException("Native KVM VM assignments remain; reconcile them before removing or recycling the node");
+  }
   async removeNode(id: string, mode: "safe" | "force", actor: { id: string; role: string }, confirmName?: string, password?: string, requireRecycled=false) {
     const node = await this.get(id);
+    await this.assertNoNativeVMs(id);
     if(requireRecycled&&(!node.recycledAt||node.status!=="maintenance"))throw new BadRequestException("Node is no longer in the recycle bin");
     if (node.status === "retired") throw new BadRequestException("Node is already deleted");
 
@@ -464,6 +476,7 @@ export class NodesService {
   }
   async listRecycled(){return this.nodes.find({recycledAt:{$type:"date"},status:"maintenance"}).select("name recycledAt status").sort({recycledAt:-1});}
   async recycleNode(id:string,actorId:string){
+    await this.assertNoNativeVMs(id);
     const node=await this.setMaintenance(id,true,actorId);
     const [services,allocations]=await Promise.all([this.services.countDocuments({nodeId:node._id}),this.allocations.countDocuments({nodeId:node._id,serviceId:{$ne:null}})]);
     if(services||allocations)throw new BadRequestException("Node is draining. Move or remove all workloads and allocations before recycling it.");
@@ -493,7 +506,7 @@ export class NodesService {
       cur.disk += s.diskGb;
       usage.set(key, cur);
     }
-    const verified = await Promise.all(nodes.map(async n => ({ n, connection: await this.connectionStatus(n) })));
+    const verified = await Promise.all(nodes.filter(n=>!isNativeDedicated(n._id.toString())).map(async n => ({ n, connection: await this.connectionStatus(n) })));
     return verified.filter(entry => entry.connection.status === "online").map(entry => entry.n)
       .filter((n) => {
         const used = usage.get(n._id!.toString()) ?? { ram: 0, disk: 0 };
@@ -541,7 +554,7 @@ export class NodesService {
   }
 
   /** Authenticated command to a node agent (never the control plane shell). */
-  async agentCall(node: NodeDocument, path: string, body?: unknown, method: "GET" | "POST" = "POST", timeoutMs = 15_000) {
+  async agentCall(node: NodeDocument, path: string, body?: unknown, method: "GET" | "POST" = "POST", timeoutMs = 15_000, verifiedCA?: Buffer) {
     const credential = await this.nodes.findById(node._id).select("+agentTokenEncrypted");
     const token = decryptAgentToken(credential?.agentTokenEncrypted);
     const res = await axios({
@@ -553,7 +566,7 @@ export class NodesService {
       maxRedirects: 0,
       proxy: false,
       // Agents use self-signed certificates scoped to their own IP
-      httpsAgent: new HttpsAgent({ rejectUnauthorized: false }),
+      httpsAgent: new HttpsAgent(verifiedCA ? { ca: verifiedCA, rejectUnauthorized: true } : { rejectUnauthorized: false }),
     });
     return res.data;
   }

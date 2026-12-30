@@ -74,17 +74,25 @@ export default function AdminServices() {
   const [catalog, setCatalog] = useState<SoftwareCatalogRow[]>([]);
   const [catalogVersions, setCatalogVersions] = useState<SoftwareVersionRow[]>([]);
   const [serviceType, setServiceType] = useState("minecraft");
+  const [vmBackend,setVmBackend]=useState<"native"|"proxmox"|"container">("proxmox");
+  const [pveNodes,setPveNodes]=useState<{node:string}[]>([]);
+  const [nativeNodes,setNativeNodes]=useState<{nodeId:string;name:string;templates:string[]}[]>([]);
+  const [nativeNode,setNativeNode]=useState("");
+  const [nativeLoading,setNativeLoading]=useState(false);
+  const [nativeError,setNativeError]=useState("");
+  const loadNative=async()=>{setNativeLoading(true);setNativeError("");setNativeNodes([]);setNativeNode("");try{const found=await api.get<{nodeId:string;name:string;templates:string[]}[]>("/virtual-machines/native/nodes");setNativeNodes(found);if(found.length===1)setNativeNode(found[0].nodeId);}catch(e){setNativeError(e instanceof Error?e.message:"Native KVM discovery failed");}finally{setNativeLoading(false);}};
   const [vmMode, setVmMode] = useState<"clone" | "attach">("clone");
   const [vmProviderReady, setVmProviderReady] = useState(false);
   const [vmTemplates, setVmTemplates] = useState<{vmid:number;name:string}[]>([]);
   const [vmLoading, setVmLoading] = useState(false);
   const [vmError, setVmError] = useState("");
   const loadVmProvider = async () => {
-    setVmLoading(true); setVmProviderReady(false); setVmTemplates([]); setVmError("");
+    setVmLoading(true); setVmProviderReady(false); setVmTemplates([]); setPveNodes([]); setVmError("");
     try {
       const provider = await api.get<{configured:boolean;templates:number[]}>("/virtual-machines/provider");
       if (!provider.configured) { setVmError("Connect a Proxmox KVM provider first."); return; }
-      const available = await api.get<{vmid:number;name:string}[]>("/virtual-machines/provider/templates");
+      const [available,clusterNodes] = await Promise.all([api.get<{vmid:number;name:string}[]>("/virtual-machines/provider/templates"),api.get<{node:string}[]>("/virtual-machines/provider/nodes")]);
+      setPveNodes(clusterNodes);
       setVmTemplates(available.filter(t => provider.templates.includes(t.vmid)));
       setVmProviderReady(true);
     } catch (e) { setVmError(e instanceof Error ? e.message : "Could not verify the VPS provider."); }
@@ -151,7 +159,7 @@ export default function AdminServices() {
   const changeServiceType = async (type: string) => {
     setServiceType(type);
     setExactVersion("");
-    if (type === "vps") { setVmMode("clone"); await loadVmProvider(); return; }
+    if (type === "vps") { setVmBackend("proxmox"); setVmMode("clone"); await loadVmProvider(); return; }
     const first = (type === "minecraft" ? catalog.find(item => item.enabled && item.identifier === "minecraft-vanilla" && item.installationConfig?.method === "docker-image-template") : undefined) ?? catalog.find(item => item.enabled && item.serviceTypes.includes(type) && item.installationConfig?.method === "docker-image-template");
     setSoftwareId(first?._id ?? "");
     setVersionId("");
@@ -238,13 +246,23 @@ export default function AdminServices() {
     setCreating(true);
     try {
       if (serviceType === "vps") {
+        if(vmBackend==="native"){
+          const target=nativeNodes.find(n=>n.nodeId===f.get("nativeNodeId"));
+          if(!target?.templates.includes(String(f.get("nativeTemplate")))){show("Choose a verified node and template","err");return;}
+          await api.post("/virtual-machines/native/clone",{nodeId:target.nodeId,template:f.get("nativeTemplate"),name:String(f.get("name")).trim(),vmid:Number(f.get("vmid")),ownerId:f.get("ownerId")});
+          setOpen(false);show("KVM clone confirmed. Configure guest access on the node before handover.","ok");return;
+        }
+        if(vmBackend==="container"){
+          const created=await api.post<ServiceRow>("/services/linux-container",{name:f.get("name"),ownerId:f.get("ownerId"),nodeId:f.get("containerNode"),version:f.get("ubuntuVersion"),ramMb:Number(f.get("containerRam")),diskGb:Number(f.get("containerDisk")),cpuPercent:Number(f.get("containerCpu"))});
+          setOpen(false);show(created.status==="online"?"Linux container installed":"Container record created; check installation status.",created.status==="online"?"ok":"info");void loadServices();return;
+        }
         if (!vmProviderReady || vmLoading) return;
         const templateId = Number(f.get("templateId"));
         if (vmMode === "clone" && !vmTemplates.some(t => t.vmid === templateId)) {
           show("Select an approved OS template.", "err"); return;
         }
         await api.post("/virtual-machines/" + vmMode, {
-          ownerId: f.get("ownerId"), vmid: Number(f.get("vmid")),
+          ownerId: f.get("ownerId"), vmid: Number(f.get("vmid")), node: f.get("pveNode"),
           ...(vmMode === "clone" ? { name: String(f.get("name")).trim(), templateId } : {}),
         });
         setOpen(false);
@@ -434,7 +452,7 @@ export default function AdminServices() {
           {wizardLoading && <p className="col-span-2 text-sm text-muted" role="status">Checking nodes and available software…</p>}
           {serviceType !== "vps" && !wizardLoading && !nodes.length && <p className="col-span-2 text-sm text-amber-300">No healthy node found. <a className="underline" href="/admin/nodes">Set up a compute node</a> first.</p>}
           <AssignCustomerPicker disabled={creating} />
-          {(serviceType !== "vps" || vmMode === "clone") && <div>
+          {(serviceType !== "vps" || vmBackend!=="proxmox" || vmMode === "clone") && <div>
             <label className="label" htmlFor="s-name">Service name</label>
             <input id="s-name" name="name" required className="input" placeholder={serviceType==="vps"?"ubuntu-vps":"mc-survival"} pattern={serviceType==="vps"?"[A-Za-z0-9][A-Za-z0-9-]{0,62}":undefined} />
           </div>}
@@ -442,7 +460,7 @@ export default function AdminServices() {
             <label className="label" htmlFor="s-type">Type</label>
             <select id="s-type" name="type" className="input" value={serviceType} onChange={event => void changeServiceType(event.target.value)}>
               <option value="minecraft">Minecraft</option>
-              <option value="vps">VPS (KVM / Ubuntu)</option>
+              <option value="vps">VPS / Linux hosting</option>
               <option value="discord">Discord Bot</option>
               <option value="website">Website</option>
               <option value="backend">Backend</option>
@@ -457,17 +475,39 @@ export default function AdminServices() {
           </div>
           {serviceType!=="vps"&&<div className="col-span-2 space-y-2"><label className="label">Server template<select className="input" defaultValue="" disabled={creating||wizardLoading} onChange={e=>{void applyTemplate(e.target.value,e.target.form);}}><option value="">Choose a saved template…</option>{templates.map(t=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label><button type="button" className="btn-ghost text-xs" disabled={creating||wizardLoading} onClick={e=>void saveTemplate(e.currentTarget.form)}>Save current configuration as template</button></div>}
           {serviceType === "vps" ? <div className="col-span-2 space-y-3">
-            <p className="text-sm text-muted">Real virtual machines use Proxmox KVM, not Docker. CPU, RAM, disk and network come from the template and can be managed in Virtual Machines.</p>
+            <label className="label">Provisioning provider<select className="input" value={vmBackend} onChange={e=>{const next=e.target.value as typeof vmBackend;setVmBackend(next);if(next==="native")void loadNative();if(next==="proxmox")void loadVmProvider();}} disabled={creating}><option value="native">1. Nimbus Node — native KVM</option><option value="proxmox">2. Proxmox cluster — KVM</option><option value="container">3. Nimbus Node — Linux container (Docker)</option></select></label>
+            {vmBackend==="native"&&<div className="space-y-3">
+              <p className="text-sm text-muted">Real KVM VM on a prepared Nimbus node. CPU, RAM and disk are inherited from a reviewed template; guest SSH/network access is configured separately.</p>
+              {nativeLoading?<p role="status">Checking KVM nodes…</p>:nativeError?<p role="alert">{nativeError}</p>:!nativeNodes.length?<p className="text-amber-300 text-sm">No trusted KVM-enabled Nimbus nodes with approved OS templates. Prepare the node and install the updated agent first.</p>:<>
+                <label className="label">Nimbus compute node<select name="nativeNodeId" className="input" required value={nativeNode} onChange={e=>setNativeNode(e.target.value)}><option value="">Select node</option>{nativeNodes.map(n=><option key={n.nodeId} value={n.nodeId}>{n.name}</option>)}</select></label>
+                <label className="label">Approved OS template<select key={nativeNode} name="nativeTemplate" className="input" required defaultValue=""><option value="">Select template</option>{nativeNodes.find(n=>n.nodeId===nativeNode)?.templates.map(t=><option key={t}>{t}</option>)}</select></label>
+                <label className="label">VM ID<input name="vmid" type="number" className="input" min={100} max={999999999} required /></label>
+                <button className="btn-primary w-full" disabled={creating||!nativeNode}>{creating?"Cloning…":"Create KVM VPS"}</button>
+              </>}
+            </div>}
+            {vmBackend==="container"&&<div className="space-y-3">
+              <p className="text-sm text-amber-300">Shared-kernel Linux container, not a VM. No dedicated kernel, public IP or SSH is automatically provided. Files use the Nimbus file manager.</p>
+              <label className="label">Nimbus compute node<select name="containerNode" className="input" required defaultValue=""><option value="">Select node</option>{nodes.map(n=><option key={n.nodeId} value={n.nodeId}>{n.name??n.nodeId}</option>)}</select></label>
+              <label className="label">Linux image<select name="ubuntuVersion" className="input"><option value="24.04">Ubuntu 24.04 LTS</option><option value="22.04">Ubuntu 22.04 LTS</option></select></label>
+              <label className="label">RAM (MiB)<input name="containerRam" className="input" type="number" min={256} max={262144} defaultValue={2048} required/></label>
+              <label className="label">Disk (GiB)<input name="containerDisk" className="input" type="number" min={1} max={100000} defaultValue={10} required/></label>
+              <label className="label">CPU (%)<input name="containerCpu" className="input" type="number" min={10} max={400} defaultValue={100} required/></label>
+              <button className="btn-primary w-full" disabled={creating||!nodes.length}>{creating?"Installing…":"Create Linux container"}</button>
+            </div>}
+            {vmBackend==="proxmox"&&<>
+            <p className="text-sm text-muted">Real KVM VM via Proxmox. CPU, RAM, disk and network come from the template.</p>
             {vmLoading && <p role="status">Checking Proxmox provider…</p>}
             {vmError && <p role="alert" className="text-sm text-amber-300">{vmError}</p>}
             <Link className="underline text-sm" href="/admin/virtual-machines">Configure provider / manage virtual machines</Link>
             {vmProviderReady && <>
               <label className="label">Provisioning method<select className="input" value={vmMode} onChange={e=>setVmMode(e.target.value as "clone"|"attach")}><option value="clone">Deploy an OS template</option><option value="attach">Assign an existing VM</option></select></label>
+              <label className="label">Proxmox cluster node<select name="pveNode" className="input" required defaultValue=""><option value="">Choose node</option>{pveNodes.map(n=><option key={n.node} value={n.node}>{n.node}</option>)}</select></label>
               <label className="label">VM ID<input className="input" type="number" name="vmid" required min={100} max={999999999} step={1} placeholder="Unused ID for a new VM" /></label>
               {vmMode === "clone" && <label className="label">Approved operating system<select className="input" name="templateId" required defaultValue=""><option value="">Choose an OS (e.g. Ubuntu)</option>{vmTemplates.map(t=><option key={t.vmid} value={t.vmid}>{t.name} (#{t.vmid})</option>)}</select></label>}
               {vmMode==="clone" && !vmTemplates.length && <p className="text-sm text-amber-300">Create and approve an Ubuntu QEMU template in the provider settings first.</p>}
               <p className="text-xs text-muted">VM plan expiry is not managed by Docker service expiry. Cloning creates a new VM with the selected template; it does not overwrite another VM.</p>
-              <button className="btn-primary w-full" disabled={creating || vmLoading || (vmMode==="clone"&&!vmTemplates.length)}>{creating?"Submitting…":vmMode==="clone"?"Deploy VPS":"Assign VPS"}</button>
+              <button className="btn-primary w-full" disabled={creating || vmLoading || !pveNodes.length || (vmMode==="clone"&&!vmTemplates.length)}>{creating?"Submitting…":vmMode==="clone"?"Deploy VPS":"Assign VPS"}</button>
+            </>}
             </>}
           </div> : <>
           <div className="col-span-2">

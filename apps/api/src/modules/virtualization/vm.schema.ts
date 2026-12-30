@@ -5,6 +5,7 @@ import { Types } from "mongoose";
 export class VirtualMachine {
   @Prop({ required: true, unique: true }) vmid!: number;
   @Prop({ required: true }) node!: string;
+  @Prop({ type: Types.ObjectId, index: true }) nativeNodeId?: Types.ObjectId;
   @Prop({ required: true }) name!: string;
   @Prop({ type: Types.ObjectId, required: true, index: true }) ownerId!: Types.ObjectId;
   @Prop({ required: true, enum: ["ready", "provisioning", "error"], default: "ready" }) state!: string;
