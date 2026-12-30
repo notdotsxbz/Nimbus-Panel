@@ -250,7 +250,7 @@ export default function AdminServices() {
           const target=nativeNodes.find(n=>n.nodeId===f.get("nativeNodeId"));
           if(!target?.templates.includes(String(f.get("nativeTemplate")))){show("Choose a verified node and template","err");return;}
           await api.post("/virtual-machines/native/clone",{nodeId:target.nodeId,template:f.get("nativeTemplate"),name:String(f.get("name")).trim(),vmid:Number(f.get("vmid")),ownerId:f.get("ownerId")});
-          setOpen(false);show("KVM clone confirmed. Configure guest access on the node before handover.","ok");return;
+          setOpen(false);show("KVM clone requested. Check Virtual Machines for progress and guest setup.","ok");return;
         }
         if(vmBackend==="container"){
           const created=await api.post<ServiceRow>("/services/linux-container",{name:f.get("name"),ownerId:f.get("ownerId"),nodeId:f.get("containerNode"),version:f.get("ubuntuVersion"),ramMb:Number(f.get("containerRam")),diskGb:Number(f.get("containerDisk")),cpuPercent:Number(f.get("containerCpu"))});

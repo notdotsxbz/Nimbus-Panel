@@ -44,13 +44,24 @@ export class VirtualizationService {
     if(!options.templates?.includes(body.template))throw new BadRequestException("Template not approved on this node");
     if(await this.vms.exists({$or:[{vmid},{replacementVmid:vmid},{retainedVms:vmid}]}))throw new ConflictException("VM ID is in use");
     const vm=await this.vms.create({name,vmid,ownerId,node:node.name,nativeNodeId:node._id,state:"provisioning",operation:"native-clone"});
-    try{
-      const result=await this.nativeCall(body.nodeId,"/virtual-machines/"+vm._id+"/clone",{template:body.template},"POST",540000) as {ready?:boolean};
-      if(result.ready!==true)throw new Error("Unverified clone");
-      await this.vms.updateOne({_id:vm._id},{$set:{state:"provisioning",operation:"native-setup"}});
-    }catch{await this.vms.updateOne({_id:vm._id},{$set:{state:"error"}});throw new BadRequestException("KVM clone not confirmed. VM record and ID retained; inspect the node before retrying.");}
-    await this.audit.log({actorId:actor.id,action:"vm.native.clone",targetId:vm._id.toString(),sensitive:true});
+    await this.audit.log({actorId:actor.id,action:"vm.native.clone.requested",targetId:vm._id.toString(),sensitive:true});
+    // The persistent row reserves the ID before the asynchronous agent call.
+    // An interrupted control-plane process must be reconciled by an operator,
+    // never blindly replayed against possibly existing guest disks.
+    void this.finishNativeClone(vm._id.toString(),body.nodeId,body.template,actor.id).catch(()=>{});
     return {id:vm._id,state:"provisioning",guestSetupRequired:true};
+  }
+  private async finishNativeClone(id:string,nodeId:string,template:string,actorId:string){
+    try{
+      const result=await this.nativeCall(nodeId,"/virtual-machines/"+id+"/clone",{template},"POST",540000) as {ready?:boolean};
+      if(result.ready!==true)throw new Error("Unverified clone");
+      await this.vms.updateOne({_id:id,state:"provisioning",operation:"native-clone"},{$set:{operation:"native-setup"}});
+    }catch{
+      await this.vms.updateOne({_id:id,state:"provisioning",operation:"native-clone"},{$set:{state:"error"}});
+      await this.audit.log({actorId,action:"vm.native.clone.failed",targetId:id,sensitive:true});
+      return;
+    }
+    await this.audit.log({actorId,action:"vm.native.clone",targetId:id,sensitive:true});
   }
   async confirmNativeGuest(id:string,body:{guestSetupConfirmed:boolean},actor:AuthUser){
     const vm=await this.owned(id,actor);
