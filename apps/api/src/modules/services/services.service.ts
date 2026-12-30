@@ -10,7 +10,7 @@ import type { PowerAction, ServiceStatus, ServiceType } from "@nimbus/shared";
 import { canTransition } from "@nimbus/shared";
 import { AuditService } from "../audit/audit.service";
 import { AllocationsService } from "../allocations/allocations.service";
-import { NodesService } from "../nodes/nodes.service";
+import { NodesService, isNativeDedicated } from "../nodes/nodes.service";
 import type { AuthUser } from "../../common/auth.decorators";
 import { isStaffRole } from "../../common/auth.decorators";
 import { Service, ServiceDocument } from "./service.schema";
@@ -242,6 +242,7 @@ export class ServicesService implements OnModuleInit, OnModuleDestroy {
     const customer = await this.users.findById(dto.ownerId);
     if (!customer || customer.role !== "customer" || customer.suspended || customer.deletedAt) throw new BadRequestException("Choose an active customer account");
     const node = await this.nodes.get(dto.nodeId);
+    if(isNativeDedicated(dto.nodeId))throw new BadRequestException("This node is reserved for native KVM virtual machines");
     if (!node.lastHeartbeatAt || Date.now() - new Date(node.lastHeartbeatAt).getTime() > 60_000) {
       throw new BadRequestException("Node Agent heartbeat is missing or stale. Bring the compute node online before provisioning.");
     }

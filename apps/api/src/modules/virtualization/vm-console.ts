@@ -18,10 +18,11 @@ export class VmConsoleTickets {
   constructor(private readonly vms:VirtualizationService,private readonly pve:ProxmoxClient){}
   async issue(id:string,actor:AuthUser){
     const vm=await this.vms.owned(id,actor);
+    if(vm.nativeNodeId) throw new ConflictException("Native KVM console is managed on the node");
     if(vm.state!=="ready"||vm.task)throw new ConflictException("VM not ready");
     for(const [key,value] of this.pending)if(value.expires<Date.now()||value.userId===actor.id)this.pending.delete(key);
     if(this.pending.size>=100)throw new ConflictException("Too many pending console sessions");
-    const result=await this.pve.request<{port:string|number;ticket:string;password?:string}>("POST",this.pve.path(vm.vmid,"/vncproxy"),{websocket:1});
+    const result=await this.pve.request<{port:string|number;ticket:string;password?:string}>("POST",this.pve.path(vm.vmid,"/vncproxy",vm.node),{websocket:1});
     const port=Number(result.port);
     if(!Number.isInteger(port)||port<5900||port>5999||typeof result.ticket!=="string"||!result.ticket)throw new BadGatewayException("Proxmox did not return a console ticket");
     const nonce=randomBytes(32).toString("base64url");
@@ -59,11 +60,12 @@ export class VmConsoleGateway implements OnGatewayConnection {
       const ticket=this.tickets.take(nonce,user._id.toString());
       const actor:AuthUser={id:user._id.toString(),role:user.role,email:user.email,username:user.username};
       const vm=await this.vms.owned(ticket.vmId,actor);
+      if(vm.nativeNodeId) throw new Error("Unsupported console provider");
       if(vm.vmid!==ticket.vmid||vm.state!=="ready"||vm.task)throw new Error("VM changed");
       const old=this.active.get(actor.id);if(old)old.close(1000,"Replaced by new console");
       this.active.set(actor.id,client);
       const cfg=this.pve.connection();
-      const target=new URL(cfg.origin+ "/api2/json"+this.pve.path(vm.vmid,"/vncwebsocket"));
+      const target=new URL(cfg.origin+ "/api2/json"+this.pve.path(vm.vmid,"/vncwebsocket",vm.node));
       target.protocol="wss:";target.searchParams.set("port",String(ticket.port));target.searchParams.set("vncticket",ticket.ticket);
       const upstream=new WebSocket(target,"binary",{headers:{Authorization:cfg.authorization},agent:cfg.agent,handshakeTimeout:8000,maxPayload:4*1024*1024,followRedirects:false});
       let cleaned=false;

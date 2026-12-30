@@ -33,6 +33,7 @@ type AgentServer struct {
 func NewAgentServer(cfg *Config) *AgentServer {
 	s := &AgentServer{cfg: cfg}
 	s.mux = http.NewServeMux()
+	s.mux.Handle("/virtual-machines/", s.auth(http.HandlerFunc(s.handleNativeVM)))
 	s.mux.Handle("/node/diagnostics", s.auth(http.HandlerFunc(handleNodeDiagnostics)))
 	s.mux.Handle("/services/", s.auth(http.HandlerFunc(s.handleService)))
 	s.mux.Handle("/backups/", s.auth(http.HandlerFunc(s.handleBackup)))
@@ -268,6 +269,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 
 	switch op {
 	case "install":
+        if os.Getenv("NIMBUS_KVM_ENABLED")=="true"{http.Error(w,"node reserved for native KVM",http.StatusConflict);return}
         if s.cfg.RequireDiskQuota {
             if !quotaService.MatchString(serviceID)||r.Method!=http.MethodPost {http.Error(w,"invalid quota install request",http.StatusBadRequest);return}
             ctx,cancel:=context.WithTimeout(r.Context(),120*time.Second)
@@ -381,6 +383,7 @@ func (s *AgentServer) handleService(w http.ResponseWriter, r *http.Request) {
 		_, err := docker("restart", "nimbus-"+serviceID)
 		reply(w, err, map[string]string{"status": "online"})
 	case "upgrade":
+        if os.Getenv("NIMBUS_KVM_ENABLED")=="true"{http.Error(w,"node reserved for native KVM",http.StatusConflict);return}
 		if req.DockerImage == "" { http.Error(w, "missing target Docker image", http.StatusBadRequest); return }
 		// Pull before touching the running container so registry failures are harmless.
 		if _, err := dockerWithTimeout(8*time.Minute, "pull", req.DockerImage); err != nil { http.Error(w, "could not pull target image: "+err.Error(), http.StatusBadGateway); return }

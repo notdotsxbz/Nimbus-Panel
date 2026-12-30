@@ -32,6 +32,22 @@ export class ProxmoxClient implements OnModuleInit {
     const v = this.validate(value);
     return { origin: v.origin, node: v.node, authorization: "PVEAPIToken=" + v.token, agent: new Agent({ rejectUnauthorized: true, ...(v.ca ? { ca: v.ca } : {}) }) };
   }
+  allowedNode(node: unknown): string {
+    const primary=this.provider()?.node;
+    const approved=[primary,...(process.env.PROXMOX_ALLOWED_NODES??"").split(",").map(n=>n.trim())];
+    if(typeof node!=="string"||!/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(node)||!approved.includes(node)) throw new BadRequestException("Unapproved Proxmox node");
+    return node;
+  }
+  async availableNodes() {
+    if(!this.configured()) return [];
+    const rows=await this.request<Array<{node:string;status:string}>>("GET","/nodes");
+    return rows.filter(row=>{try{return row.status==="online"&&this.allowedNode(row.node)===row.node;}catch{return false;}}).map(row=>({node:row.node}));
+  }
+  async requireOnlineNode(node: unknown) {
+    const selected=this.allowedNode(node??this.connection().node);
+    if(!(await this.availableNodes()).some(row=>row.node===selected))throw new ServiceUnavailableException("Selected Proxmox node is offline or inaccessible");
+    return selected;
+  }
   allowedTemplates(): number[] { return this.provider()?.templates ?? []; }
   status() {
     const v = this.provider();
@@ -66,12 +82,12 @@ export class ProxmoxClient implements OnModuleInit {
       return response.data.data;
     } catch { throw new BadGatewayException("Proxmox request failed; check cluster status, certificate and API permissions"); }
   }
-  path(vmid: number, suffix = "") {
+  path(vmid: number, suffix = "", node = this.connection().node) {
     if (!Number.isInteger(vmid) || vmid < 100 || vmid > 999999999) throw new BadRequestException("Invalid VM ID");
-    return "/nodes/" + encodeURIComponent(this.connection().node) + "/qemu/" + vmid + suffix;
+    return "/nodes/" + encodeURIComponent(this.allowedNode(node)) + "/qemu/" + vmid + suffix;
   }
   async taskStatus(node: string, upid: string) {
-    if (node !== this.connection().node || !upid.startsWith("UPID:")) throw new BadRequestException("Invalid task");
+    if (this.allowedNode(node) !== node || !upid.startsWith("UPID:")) throw new BadRequestException("Invalid task");
     return this.request<{status: string; exitstatus?: string}>("GET", "/nodes/" + encodeURIComponent(node) + "/tasks/" + encodeURIComponent(upid) + "/status");
   }
 }
